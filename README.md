@@ -154,6 +154,38 @@ use a separate copy of the complete game and its data, **without** the renamed D
 Extra, not in the original game: with our `KernelStandard_7c.dll`, start the game windowed with `-borderless`
 (or put `-borderless` into `trainzoptions.txt`) to get a borderless window that covers the whole monitor.
 
+### Win32 C++ navigation
+
+Use [jet_lsp.py](tools/jet_lsp.py) with Python 3 and clangd on PATH (tested with clangd 23.1.0).
+Keep the Visual Studio build. In an **x86** VS Developer PowerShell with CMake and Ninja on PATH,
+configure a separate compilation database from the six paths in the working Win32 cache:
+
+```powershell
+$paths = Get-Content build32/CMakeCache.txt | Where-Object { $_ -match '^(EXPORTS|IMPLIB|VCPKG_X86|ORIG_KS|ORIG_IS|ORIG_RS):' } | ForEach-Object { "-D$_" }
+cmake -S src/jet -B build32-clangd -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON @paths
+$inputs = ninja -C build32-clangd -t targets all | Where-Object { $_ -match '^(generated/.*\.h|[^:]+_forwards\.cpp): CUSTOM_COMMAND$' } | ForEach-Object { $_.Split(':')[0] }
+if ($inputs) { ninja -C build32-clangd @inputs }
+```
+
+In the local `src/jet/.clangd`, use the Win32 target even on an x64 host:
+
+```yaml
+CompileFlags:
+  CompilationDatabase: ../../build32-clangd
+  Add: [--target=i686-pc-windows-msvc]
+```
+
+```powershell
+$file = 'src/jet/graphics/WaterSystem_7c/WaterTiled.cpp'
+python -I tools/jet_lsp.py definition $file 93 GetCamera
+python -I tools/jet_lsp.py hover $file 87 Add
+python -I tools/jet_lsp.py references $file 87 Add
+```
+
+Use a 1-based column instead of a name for ambiguous lines. The first index can take minutes.
+Repeat configuration and input generation after changing build inputs. Check direct exports and
+virtual dispatch separately: a source reference search cannot find every binary caller.
+
 ## 🤝 How to help
 
 Pick the next step in `PORT_PLAN.md`, read the notes for its module, and follow the existing pattern: rewrite a
