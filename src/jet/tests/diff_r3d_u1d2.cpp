@@ -416,7 +416,7 @@ static void TestCylinder(int round, bool awkward)
     const V3* gc1 = Proc<const V3*(__cdecl*)(const CylinderL*)>(1, "?GetCenters@Cylinder@Jet@@QBAPBVVector3@2@XZ")(&dc[1]);
     CheckBytes(gc0, gc1, sizeof(V3) * 2, "Cylinder::GetCenters");
 
-    // virtual slots (local wrappers for the orig or the false stub)
+    // virtual slots
     BoxL box{};
     box.min = RV(awkward);
     box.max = RV(awkward);
@@ -559,6 +559,14 @@ static void TestEllipsoid(int round, bool awkward)
     }
     CheckBytes(reinterpret_cast<char*>(&dc[0]) + 4, reinterpret_cast<char*>(&dc[1]) + 4, sizeof(EllipsoidL) - 4,
                "Ellipsoid setters");
+    struct Matrix3L { float m[9]; };
+    using MatrixFn = Matrix3L(__cdecl Obj::*)() const;
+    Matrix3L matrices[2];
+    for (int s = 0; s < 2; ++s) {
+        const auto matrix = MemberProc<MatrixFn>(s, "?GetMatrix@Ellipsoid@Jet@@QBA?AVMatrix3@2@XZ");
+        matrices[s] = (reinterpret_cast<const Obj*>(&dc[s])->*matrix)();
+    }
+    CheckBytes(matrices, matrices + 1, sizeof(Matrix3L), "Ellipsoid::GetMatrix");
 
     BoxL box{};
     box.min = RV(awkward);
@@ -1032,6 +1040,23 @@ static void TestPolygon(int round, bool awkward)
     Check(dc[0].verts == nullptr && dc[1].verts == nullptr, "Polygon::~Polygon");
 }
 
+static void TestCylinderBoundaries()
+{
+    // At this radius the float ULP exceeds the tolerance. Test both x87 distance paths before rounding.
+    CylinderL cylinder{nullptr, {{0, 0, 0}, {0, 0, 2}}, 10000.0f};
+    using PointFn = bool(__cdecl*)(CylinderL*, const V3*);
+    using LineFn = bool(__cdecl*)(CylinderL*, const LineL*);
+    const char* pointName = "?TestCollision@Cylinder@Jet@@UAA_NABVVector3@2@@Z";
+    const char* lineName = "?TestCollision@Cylinder@Jet@@UAA_NABVLine@2@@Z";
+    for (const V3 p : {V3{0, 0, 0}, V3{0, 0, 2}, V3{10000, 0, 1}, V3{10000, 2, 1}}) {
+        Check(Proc<PointFn>(0, pointName)(&cylinder, &p) == Proc<PointFn>(1, pointName)(&cylinder, &p),
+              "Cylinder point boundary");
+    }
+    const LineL parallel{nullptr, {0, 0, 1}, {10000, 3, 0}};
+    Check(Proc<LineFn>(0, lineName)(&cylinder, &parallel) == Proc<LineFn>(1, lineName)(&cylinder, &parallel),
+          "Cylinder parallel line boundary");
+}
+
 int main(int argc, char** argv)
 {
     if (argc < 2) {
@@ -1055,6 +1080,7 @@ int main(int argc, char** argv)
         for (int s = 0; s < 2; ++s)
             vft[s][v] = reinterpret_cast<void*>(GetProcAddress(mod[s], vnames[v]));
 
+    TestCylinderBoundaries();
     for (int round = 0; round < rounds; ++round) {
         const bool awkward = (round % 7) == 0;
         TestCircle(round, awkward);

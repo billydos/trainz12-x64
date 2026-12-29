@@ -1,8 +1,7 @@
 // Render3DCore_7c wave 6 tails (Tails3): U1d2 leftovers. The original Ellipse::GetMatrix reads an uninitialised
 // 3x3 block from its own stack (its last Matrix3 multiply operand is never written), so its shipped output depends
 // on whatever the caller left below ESP; the body here builds the intended basis/scale/basis^T matrix instead and
-// the collision overloads use that. Ellipsoid::GetMatrix has the same shape but a deterministic stack block; the
-// same intended formula is used for it. Cone's two tests are plain cone/line and cone/sphere analytic tests.
+// the collision overloads use that. Cone's two tests are plain cone/line and cone/sphere analytic tests.
 #include <jet/Render3DCoreSolids.h>
 #include <jet/Render3DCoreLines.h>
 
@@ -106,19 +105,6 @@ Matrix3 __cdecl Ellipse::GetMatrix()
     EllipseBasis(normal, Vector3{SubSS(point.x, center.x), SubSS(point.y, center.y), SubSS(point.z, center.z)}, c0, c1,
                  c2);
     const Mat3 m = BasisScaleBasisT(c0, c1, c2, 1.0f / major, 1.0f / minor, 1.0f);
-    Matrix3 result;
-    for (int i = 0; i < 9; ++i)
-        result.m[i] = m.m[i];
-    return result;
-}
-
-// 0x100244e0: the intended basis * diag(1/major, 1/minor, 1/up) * basis^T.
-Matrix3 __cdecl Ellipsoid::GetMatrix() const
-{
-    Vector3 c0, c1, c2;
-    EllipseBasis(normal, Vector3{SubSS(point.x, center.x), SubSS(point.y, center.y), SubSS(point.z, center.z)}, c0, c1,
-                 c2);
-    const Mat3 m = BasisScaleBasisT(c0, c1, c2, 1.0f / major, 1.0f / minor, 1.0f / up);
     Matrix3 result;
     for (int i = 0; i < 9; ++i)
         result.m[i] = m.m[i];

@@ -1,16 +1,12 @@
 // Jet::Cylinder and Jet::Cone (U1d2).
 //
 // Cylinder is 0x20 bytes: vftable +0x00, centers[2] +0x04, radius +0x1c. Its vtable order in TS12 is
-// AxisAlignedBox (the shared "return false" stub), Ellipsoid, Cylinder, Sphere, Line, Vector3. The five
-// collision overloads that need Line/Ellipsoid maths are local wrappers that call the same export in
-// Render3DCore_7c_orig.dll (the .def would otherwise forward the identical name; the vtable needs an address).
-//
-// Cone is 0x20 bytes, no vftable: centers[2] +0x00, radius +0x18, cosTheta +0x1c. Only the point test is local;
-// the Line/Sphere overloads still forward.
+// AxisAlignedBox, Ellipsoid, Cylinder, Sphere, Line, Vector3. Only the point test clips to the two end caps.
+// Cone is 0x20 bytes, no vftable: centers[2] +0x00, radius +0x18, cosTheta +0x1c.
+#include <jet/Render3DCoreLines.h>
 #include <jet/Render3DCoreSolids.h>
 
 #include <cmath>
-#include <cstring>
 
 namespace Jet {
 
@@ -18,17 +14,33 @@ namespace {
 
 constexpr float kTolerance = 9.9999997e-05f;  // 0x38d1b717
 
-template <class Fn>
-Fn Orig(const char* name)
+// The distance is still in ST(0) when TS12 subtracts the radii. Rounding either to float can create a hit.
+template <class T>
+bool WithinRadius(const Line& axis, const T& other, float radius, float otherRadius = 0.0f)
 {
-    return reinterpret_cast<Fn>(SolidsDetail::OrigProc(name));
+#if defined(_M_IX86)
+    float (__cdecl Line::*distance)(const T&) const = &Line::Distance;
+    static_assert(sizeof distance == sizeof(void*));
+    bool hit;
+    __asm {
+        mov eax, distance
+        push other
+        push axis
+        call eax
+        add esp, 8
+        fld dword ptr [otherRadius]
+        fadd dword ptr [radius]
+        fsubp st(1), st
+        fld dword ptr [kTolerance]
+        fcomip st, st(1)
+        fstp st(0)
+        seta hit
+    }
+    return hit;
+#else
+    return axis.Distance(other) - (static_cast<double>(otherRadius) + radius) < kTolerance;
+#endif
 }
-
-using CylEllipsoidFn = bool(__cdecl*)(const Cylinder*, const Ellipsoid&);
-using CylCylinderFn = bool(__cdecl*)(const Cylinder*, const Cylinder&);
-using CylSphereFn = bool(__cdecl*)(const Cylinder*, const Sphere&);
-using CylLineFn = bool(__cdecl*)(Cylinder*, const Line&);
-using CylVectorFn = bool(__cdecl*)(Cylinder*, const Vector3&);
 
 }  // namespace
 
@@ -106,32 +118,38 @@ bool __cdecl Cylinder::TestCollision(const AxisAlignedBox&) const
 
 bool __cdecl Cylinder::TestCollision(const Ellipsoid& ellipsoid) const
 {
-    static CylEllipsoidFn fn = Orig<CylEllipsoidFn>("?TestCollision@Cylinder@Jet@@UBA_NABVEllipsoid@2@@Z");
-    return fn != nullptr && fn(this, ellipsoid);
+    return ellipsoid.TestCollision(*this);  // 0x10021c40: dispatch to the other object's slot 2.
 }
 
 bool __cdecl Cylinder::TestCollision(const Cylinder& cylinder) const
 {
-    static CylCylinderFn fn = Orig<CylCylinderFn>("?TestCollision@Cylinder@Jet@@UBA_NABV12@@Z");
-    return fn != nullptr && fn(this, cylinder);
+    const Line axis(centers);
+    return WithinRadius(axis, Line(cylinder.centers), radius, cylinder.radius);
 }
 
 bool __cdecl Cylinder::TestCollision(const Sphere& sphere) const
 {
-    static CylSphereFn fn = Orig<CylSphereFn>("?TestCollision@Cylinder@Jet@@UBA_NABVSphere@2@@Z");
-    return fn != nullptr && fn(this, sphere);
+    return WithinRadius(Line(centers), sphere.center, radius, sphere.radius);
 }
 
 bool __cdecl Cylinder::TestCollision(const Line& line)
 {
-    static CylLineFn fn = Orig<CylLineFn>("?TestCollision@Cylinder@Jet@@UAA_NABVLine@2@@Z");
-    return fn != nullptr && fn(this, line);
+    return WithinRadius(Line(centers), line, radius);
 }
 
 bool __cdecl Cylinder::TestCollision(const Vector3& point)
 {
-    static CylVectorFn fn = Orig<CylVectorFn>("?TestCollision@Cylinder@Jet@@UAA_NABVVector3@2@@Z");
-    return fn != nullptr && fn(this, point);
+    const Vector3& a = centers[0];
+    const Vector3& b = centers[1];
+    const Vector3 axis{b.x - a.x, b.y - a.y, b.z - a.z};
+    if (!WithinRadius(Line(axis, a), point, radius))
+        return false;
+
+    // Both strict cap tests use the unnormalised displacement, in z, y, x order.
+    const auto projection = [&](const Vector3& end) {
+        return ((point.z - end.z) * axis.z + (point.y - end.y) * axis.y) + (point.x - end.x) * axis.x;
+    };
+    return projection(a) > 0.0f && projection(b) < 0.0f;
 }
 
 // ---------------------------------------------------------------------------------------------------------------

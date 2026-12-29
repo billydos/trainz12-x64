@@ -4,19 +4,11 @@
 // constructors and the assignment __thiscall. Several bodies use x87 double arithmetic in the original (the
 // float values are promoted for the whole expression and rounded once at the end); that is kept here.
 #include <jet/Render3DCoreLines.h>
+#include <jet/Render3DCoreSolids.h>
 
 #include <cmath>
-#include <cstdint>
-#include <cstring>
 
 namespace Jet {
-
-// KernelStandard_7c's exported s_sqrtLUT (a pointer variable); the import is bound by the loader exactly as the
-// original module's is. The alternatename maps our C name onto the import.
-extern "C" unsigned int* JetSqrtLutPtr;
-#if defined(_M_IX86)
-#pragma comment(linker, "/alternatename:_JetSqrtLutPtr=__imp_?s_sqrtLUT@StdMath@Jet@@0PAIA")
-#endif
 
 namespace {
 
@@ -35,40 +27,24 @@ struct SphereFields {
 static_assert(offsetof(SphereFields, center) == 0x4, "Sphere centre");
 static_assert(offsetof(SphereFields, radius) == 0x10, "Sphere radius");
 
-// TS12's normalise (0x10008b50): s = (x*x + y*y) + z*z; r = 1/sqrt(s) from s_sqrtLUT and two Newton steps, all
-// in x87 double, rounded to float once, then the components are scaled. StdMath::InvSqrt is the same worker
-// (KernelStandard 0x10014500) and its float-typed result is that rounded r.
-void NormalizeDirection(Vector3& v)
+// 0x100295e0: parallel lines use the full point separation, not the perpendicular distance.
+double __cdecl LineSeparation(const Line& a, const Line& b)
 {
-    const float s = (v.x * v.x + v.y * v.y) + v.z * v.z;
-    const float r = StdMath::InvSqrt(s);
-    v.x *= r;
-    v.y *= r;
-    v.z *= r;
-}
+    using namespace SolidsDetail;
+    const Vector3& u = a.direction;
+    const Vector3& v = b.direction;
+    const float cx = SubSS(MulSS(u.y, v.z), MulSS(u.z, v.y));
+    const float cy = SubSS(MulSS(v.x, u.z), MulSS(u.x, v.z));
+    const float cz = SubSS(MulSS(u.x, v.y), MulSS(v.x, u.y));
+    const float len2 = AddSS(AddSS(cz * cz, cy * cy), cx * cx);
+    const Vector3 diff{a.point.x - b.point.x, a.point.y - b.point.y, a.point.z - b.point.z};
+    if (len2 < 0.0001)  // double at 0x10086710
+        return Length(diff);
 
-// TS12's approximate magnitude of a three-float vector (0x10008ab0), used by Distance(Line) for parallel lines.
-// One seed from the same table, two Newton steps in x87 double, times the squared length, rounded to float.
-float ApproxMagnitude(const Vector3& v)
-{
-    const float s = (v.x * v.x + v.y * v.y) + v.z * v.z;
-    const unsigned int* lut = JetSqrtLutPtr;
-    const uint32_t bits = [&] {
-        uint32_t u;
-        std::memcpy(&u, &s, sizeof u);
-        return u;
-    }();
-    const uint32_t e = (bits >> 23) & 0xff;
-    const uint32_t seedBits = (((0x17cu - e) << 22) & 0xff800000u) | (lut ? lut[(bits >> 15) & 0x1ff] : 0u);
-    const double h = 0.5 * static_cast<double>(s);
-    double y = [&] {
-        float f;
-        std::memcpy(&f, &seedBits, sizeof f);
-        return static_cast<double>(f);
-    }();
-    y = y * (1.5 - (y * y) * h);
-    y = y * (1.5 - (y * y) * h);
-    return static_cast<float>(y * static_cast<double>(s));
+    const float inv = 1.0f / SqrtF(len2);
+    const float dot = AddSS(AddSS(MulSS(diff.z, MulSS(inv, cz)), MulSS(diff.y, MulSS(inv, cy))),
+                            MulSS(diff.x, MulSS(inv, cx)));
+    return std::fabs(dot);
 }
 
 // Row-vector times the row-major matrix, the grouping of Line::Rotate's direction (0x10029200).
@@ -95,7 +71,7 @@ Line::Line()
 // 0x10029080: (direction, point); the direction is normalised.
 Line::Line(const Vector3& d, const Vector3& p) : direction(d), point(p)
 {
-    NormalizeDirection(direction);
+    SolidsDetail::Normalize(direction);
 }
 
 // 0x100290c0: two points; direction = p1 - p0 (SSE subtraction, no double promotion), point = p0.
@@ -103,7 +79,7 @@ Line::Line(const Vector3 points[2])
     : direction(Vector3{points[1].x - points[0].x, points[1].y - points[0].y, points[1].z - points[0].z}),
       point(points[0])
 {
-    NormalizeDirection(direction);
+    SolidsDetail::Normalize(direction);
 }
 
 // 0x10029140
@@ -224,7 +200,7 @@ Line& __cdecl Line::SelfRotate(const Matrix3& m)
 // 0x10029390
 Line& __cdecl Line::Normalize()
 {
-    NormalizeDirection(direction);
+    SolidsDetail::Normalize(direction);
     return *this;
 }
 
@@ -252,7 +228,66 @@ float __cdecl Line::DistanceSquared(const Vector3& testPoint) const
     return static_cast<float>(sum - static_cast<double>(dot) * dot);
 }
 
-// 0x10029520: sqrt(sum - projection^2 / |direction|^2), all but the projection in x87 double.
+// 0x10029520: the projection is rounded by SSE. Keep the remaining arithmetic, including the return,
+// in x87: sqrt(|delta|^2 - projection^2 / |direction|^2).
+#if defined(_M_IX86)
+__declspec(naked) float __cdecl Line::Distance(const Vector3&) const
+{
+    __asm {
+        mov eax, [esp + 4]
+        mov ecx, [esp + 8]
+        movss xmm0, dword ptr [ecx]
+        movss xmm1, dword ptr [ecx + 4]
+        movss xmm2, dword ptr [ecx + 8]
+        subss xmm0, dword ptr [eax + 16]
+        subss xmm1, dword ptr [eax + 20]
+        subss xmm2, dword ptr [eax + 24]
+
+        push ecx
+        movss dword ptr [esp], xmm2
+        fld dword ptr [esp]
+        fmul st, st
+        movss dword ptr [esp], xmm1
+        fld dword ptr [esp]
+        fmul st, st
+        faddp st(1), st
+        movss dword ptr [esp], xmm0
+        fld dword ptr [esp]
+        fmul st, st
+        faddp st(1), st
+
+        movss xmm3, dword ptr [eax + 12]
+        movss xmm4, dword ptr [eax + 8]
+        movss xmm5, dword ptr [eax + 4]
+        mulss xmm3, xmm2
+        mulss xmm4, xmm1
+        mulss xmm5, xmm0
+        addss xmm3, xmm4
+        addss xmm3, xmm5
+        movss dword ptr [esp], xmm3
+        fld dword ptr [esp]
+        pop ecx
+        fmul st, st
+        fld dword ptr [eax + 4]
+        fmul st, st
+        fld dword ptr [eax + 8]
+        fmul st, st
+        faddp st(1), st
+        fld dword ptr [eax + 12]
+        fmul st, st
+        faddp st(1), st
+        fdivp st(1), st
+        fsubp st(1), st
+        fsqrt
+        ret
+    }
+}
+
+__declspec(naked) float __cdecl Line::Distance(const Line&) const
+{
+    __asm jmp LineSeparation
+}
+#else
 float __cdecl Line::Distance(const Vector3& p) const
 {
     const float dx = p.x - point.x;
@@ -266,23 +301,11 @@ float __cdecl Line::Distance(const Vector3& p) const
     return static_cast<float>(std::sqrt(sum - static_cast<double>(dot) * dot / dirsum));
 }
 
-// 0x100295e0: |(p1 - p2) . normalise(d1 x d2)|; for parallel lines the approximate |p1 - p2|.
 float __cdecl Line::Distance(const Line& line) const
 {
-    const float cx = direction.y * line.direction.z - direction.z * line.direction.y;
-    const float cy = direction.z * line.direction.x - direction.x * line.direction.z;
-    const float cz = direction.x * line.direction.y - direction.y * line.direction.x;
-    const float len2 = (cz * cz + cy * cy) + cx * cx;
-    const Vector3 diff{point.x - line.point.x, point.y - line.point.y, point.z - line.point.z};
-    if (len2 < 1e-4f)
-        return ApproxMagnitude(diff);
-    const float inv = 1.0f / static_cast<float>(std::sqrt(static_cast<double>(len2)));
-    const float nx = cx * inv;
-    const float ny = cy * inv;
-    const float nz = cz * inv;
-    const float dot = (diff.z * nz + diff.y * ny) + diff.x * nx;
-    return std::fabs(dot);
+    return static_cast<float>(LineSeparation(*this, line));
 }
+#endif
 
 // 0x10029750: distance from the centre line minus the radius, against 1e-4.
 bool __cdecl Line::TestCollision(const Sphere& sphere) const
