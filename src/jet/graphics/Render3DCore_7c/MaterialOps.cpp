@@ -95,11 +95,7 @@ struct MaterialView : Material {
 struct OneTextureFactoryView : OneTextureMaterial {
     void CopyTexture(OneTextureMaterial& target) const
     {
-        Texture* const texture = const_cast<OneTextureFactoryView*>(this)->texture.Get();
-        if (texture) texture->AddReference();
-        Texture* const old = target.texture.Get();
-        target.texture = texture;  // AutoReference takes over the reference added above
-        if (old) old->ReleaseReference();
+        target.texture = texture;
     }
 };
 struct MVHFactoryView : MVHSelectMaterial {
@@ -219,10 +215,7 @@ void SetOneTexture(void* self, Material::Result* out, int type, const AutoRefere
         *out = Material::Result(3);
         return;
     }
-    Texture* const old = material.texture.Get();
-    material.texture = texture;
-    texture->AddReference();
-    if (old) old->ReleaseReference();
+    material.texture = *ref;
     texture->SetResourcePriority(Field<float>(self, 0x94));
     Field<TextureAlpha>(self, 0xa0) = static_cast<TextureAlpha>(-1);
     SetDefinition(self, 1, Field<PString>(texture, 0x10), X87(amount));
@@ -525,8 +518,6 @@ void OneTexture_set_texture_db(void* self, Material::Result* out, int type, cons
     Texture* const texture = reinterpret_cast<Texture* (__cdecl*)(TextureManager*, const ResourceDatabase*,
                                                                   const PString*, const void*)>(vtable[3])(textures, db, name,
                                                                                                             request);
-    Texture* const old = material.texture.Get();
-    if (old) old->ReleaseReference();
     material.texture = texture;
     if (!texture) {
         *out = Material::Result(3);
@@ -557,8 +548,6 @@ void OneTextureNoAlpha_set_texture_db(void* self, Material::Result* out, int typ
     Texture* const texture = reinterpret_cast<Texture* (__cdecl*)(TextureManager*, const ResourceDatabase*,
                                                                   const PString*, const void*)>(vtable[3])(textures, db, name,
                                                                                                             request);
-    Texture* const old = material.texture.Get();
-    if (old) old->ReleaseReference();
     material.texture = texture;
     if (!texture) {
         *out = Material::Result(3);
@@ -589,9 +578,7 @@ void OneTexture_duplicate_texture(void* self, Material::Result* out, int type)
         *out = Material::Result(3);
         return;
     }
-    Texture* const copy = DuplicateTextureObject(old);
-    old->ReleaseReference();
-    ref = copy;
+    ref = DuplicateTextureObject(old);
     *out = Material::Result(0);
 }
 
@@ -610,14 +597,15 @@ void Reflective_set_texture_db(void* self, Material::Result* out, int type, cons
     Texture* const texture = reinterpret_cast<Texture* (__cdecl*)(TextureManager*, const ResourceDatabase*,
                                                                   const PString*, const void*)>(vtable[3])(textures, db, name,
                                                                                                             request);
-    texture->AddReference();
-    Texture* const old = material.cubeTexture.Get();
-    if (old) old->ReleaseReference();
-    material.cubeTexture = texture;
     if (!texture) {
         *out = Material::Result(3);
         return;
     }
+    // Keep the manager's reference alive across the definition callback.
+    AutoReference<Texture> acquired;
+    acquired = texture;
+    texture->AddReference();
+    material.cubeTexture = texture;
     texture->SetResourcePriority(Field<float>(self, 0x94));
     material.reflectivity = amount;
     SetDefinition(self, 9, *name, X87(amount));
@@ -637,10 +625,7 @@ void Reflective_set_texture_ref(void* self, Material::Result* out, int type, con
         *out = Material::Result(3);
         return;
     }
-    Texture* const old = material.cubeTexture.Get();
-    material.cubeTexture = texture;
-    texture->AddReference();
-    if (old) old->ReleaseReference();
+    material.cubeTexture = *ref;
     texture->SetResourcePriority(Field<float>(self, 0x94));
     material.reflectivity = amount;
     SetDefinition(self, 9, Field<PString>(texture, 0x10), X87(amount));
@@ -659,9 +644,7 @@ void Reflective_duplicate_texture(void* self, Material::Result* out, int type)
         *out = Material::Result(3);
         return;
     }
-    Texture* const copy = DuplicateTextureObject(old);
-    old->ReleaseReference();
-    material.cubeTexture = copy;
+    material.cubeTexture = DuplicateTextureObject(old);
     *out = Material::Result(0);
 }
 

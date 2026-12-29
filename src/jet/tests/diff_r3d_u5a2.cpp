@@ -196,6 +196,8 @@ struct FakeTexture {
 };
 void* texVtable[32];
 FakeTexture fakeTextures[4];
+int textureDeletes;
+void __cdecl TexDelete(void*) { ++textureDeletes; }
 int textureAvailable = 1;
 int textureDimension = 0;
 int textureAlpha = 2;
@@ -233,6 +235,7 @@ void* __cdecl TexDuplicate(void* self)
 void InitTextures()
 {
     for (void*& slot : texVtable) slot = reinterpret_cast<void*>(&Noop);
+    texVtable[0] = reinterpret_cast<void*>(&TexDelete);
     texVtable[2] = reinterpret_cast<void*>(&TexDuplicate);
     texVtable[3] = reinterpret_cast<void*>(&TexAvailable);
     texVtable[9] = reinterpret_cast<void*>(&TexAlpha);
@@ -585,7 +588,7 @@ int main(int argc, char** argv)
 
     DuplicateFn duplicateOne[2], duplicateRefl[2];
     SetRefFn setOneRef[2], setOneNoAlphaRef[2], setReflRef[2], setGlossRef[2];
-    SetDbFn setOneDb[2];
+    SetDbFn setOneDb[2], setNoAlphaDb[2], setReflDb[2];
     for (int s = 0; s < 2; ++s) {
         HMODULE m = s ? orig : ours;
         const char* const dupOne =
@@ -594,6 +597,10 @@ int main(int argc, char** argv)
             "?DuplicateTexture@ReflectiveMaterial@Jet@@UAA?AV?$ResultClass@$1?results@Material@Jet@@2QBUResultTable@2@BW4Results@Material@Jet@@@2@H@Z";
         const char* const setDb =
             "?SetTexture@OneTextureMaterial@Jet@@UAA?AV?$ResultClass@$1?results@Material@Jet@@2QBUResultTable@2@BW4Results@Material@Jet@@@2@HPBVResourceDatabase@2@ABVPString@2@MABVString@2@@Z";
+        const char* const setNoAlphaDbName =
+            "?SetTexture@OneTextureNoAlphaMaterial@Jet@@UAA?AV?$ResultClass@$1?results@Material@Jet@@2QBUResultTable@2@BW4Results@Material@Jet@@@2@HPBVResourceDatabase@2@ABVPString@2@MABVString@2@@Z";
+        const char* const setReflDbName =
+            "?SetTexture@ReflectiveMaterial@Jet@@UAA?AV?$ResultClass@$1?results@Material@Jet@@2QBUResultTable@2@BW4Results@Material@Jet@@@2@HPBVResourceDatabase@2@ABVPString@2@MABVString@2@@Z";
         const char* const setOneRefName =
             "?SetTexture@OneTextureMaterial@Jet@@UAA?AV?$ResultClass@$1?results@Material@Jet@@2QBUResultTable@2@BW4Results@Material@Jet@@@2@HABV?$AutoReference@VTexture@Jet@@@2@M@Z";
         const char* const setOneNoAlphaRefName =
@@ -605,11 +612,59 @@ int main(int argc, char** argv)
         duplicateOne[s] = Proc<DuplicateFn>(m, dupOne, s ? "orig" : "ours");
         duplicateRefl[s] = Proc<DuplicateFn>(m, dupRefl, s ? "orig" : "ours");
         setOneDb[s] = Proc<SetDbFn>(m, setDb, s ? "orig" : "ours");
+        setNoAlphaDb[s] = Proc<SetDbFn>(m, setNoAlphaDbName, s ? "orig" : "ours");
+        setReflDb[s] = Proc<SetDbFn>(m, setReflDbName, s ? "orig" : "ours");
         setOneRef[s] = Proc<SetRefFn>(m, setOneRefName, s ? "orig" : "ours");
         setOneNoAlphaRef[s] = Proc<SetRefFn>(m, setOneNoAlphaRefName, s ? "orig" : "ours");
         setReflRef[s] = Proc<SetRefFn>(m, setReflRefName, s ? "orig" : "ours");
         setGlossRef[s] = Proc<SetRefFn>(m, setGlossRefName, s ? "orig" : "ours");
     }
+
+    // The material image alone misses an extra release of a shared texture.
+    auto compareTextures = [&](Kind k, const char* what, auto call) {
+        Image object[] = {img[0][k], img[1][k]};
+        int result[] = {-1, -1};
+        int counts[2][5];
+        DefinitionCall def[2];
+        for (int s = 0; s < 2; ++s) {
+            ResetHooks();
+            for (auto& t : fakeTextures) t.refcount = 1;
+            textureDeletes = 0;
+            call(s, object[s].b, &result[s]);
+            for (int i = 0; i < 4; ++i) counts[s][i] = fakeTextures[i].refcount;
+            counts[s][4] = textureDeletes;
+            def[s] = definition;
+        }
+        Check(result[0] == result[1], what);
+        CheckBytes(object[0].b, object[1].b, kindSize[k], what);
+        Check(Same(counts[0], counts[1], sizeof counts[0]), what);
+        Check(def[0].count == def[1].count && def[0].type == def[1].type && def[0].name == def[1].name &&
+                  def[0].amountBits == def[1].amountBits, what);
+    };
+
+    compareTextures(OneTex, "CreateInstance shared texture", [&](int s, void* obj, int*) {
+        Image source = img[s][OneTex];
+        *reinterpret_cast<void**>(source.b + 0x98) = nullptr;  // skip manager registration
+        *reinterpret_cast<void**>(source.b + 0x9c) = &fakeTextures[1];
+        factoryResult = obj;
+        Check(create[s][OneTex](source.b) == obj, "CreateInstance destination");
+        // InitInstance allocates a unique name per object.
+        auto& node = *reinterpret_cast<void**>(static_cast<unsigned char*>(obj) + 0x24);
+        if (node) {
+            HMODULE ks = GetModuleHandleA("KernelStandard_7c.dll");
+            auto cache = Proc<void**>(ks, "?cache@PString@Jet@@0PAVPStringCache@2@A", "KS");
+            auto destroy = Proc<void(__cdecl*)(void*, void*)>(ks, "?Destroy@PStringCache@Jet@@QAAXPAUNode@12@@Z", "KS");
+            destroy(*cache, node);
+            node = nullptr;
+        }
+    });
+    for (int type : {1, 9}) {
+        compareTextures(Reflective, "SetTexture self reference", [&](int s, void* obj, int* result) {
+            const auto* slot = static_cast<unsigned char*>(obj) + (type == 1 ? 0x9c : 0xa8);
+            setReflRef[s](obj, result, type, slot, 1.0f);
+        });
+    }
+    InitTextures();
 
     for (int round = 0; round < rounds; ++round) {
         const bool awkward = (round % 7) == 0;
@@ -652,9 +707,7 @@ int main(int argc, char** argv)
             }
         }
 
-        // ---- CreateInstance: only the NoTexture body is a bare factory call; the others run Material::InitInstance
-        // on the created object, which needs a real manager, so their call shape is checked by the same code path in
-        // the production implementation and is not exercised with the stand-in manager here.
+        // NoTexture needs no manager initialization.
         for (int k = 0; k < 1; ++k) {
             ResetHooks();
             static unsigned char scratch[2][0x400];
@@ -834,60 +887,31 @@ int main(int argc, char** argv)
         {
             const int type = Pick(0, 10);
             const float amount = awkward ? Awkward() : 2.5f;
-            for (int k : {1, 2, 7, 8}) {
-                Image a = img[0][k], b = img[1][k];
-                ResetHooks();
-                int r0 = -1, r1 = -1;
-                if (k == 1) {
-                    duplicateOne[0](a.b, &r0, type);
-                    duplicateOne[1](b.b, &r1, type);
-                } else if (k == 7) {
-                    duplicateRefl[0](a.b, &r0, type);
-                    duplicateRefl[1](b.b, &r1, type);
-                }
-                Check(r0 == r1, "DuplicateTexture result");
-                CheckBytes(a.b, b.b, kindSize[k], "DuplicateTexture object");
+            for (Kind k : {OneTex, Reflective}) {
+                compareTextures(k, "DuplicateTexture", [&](int s, void* obj, int* result) {
+                    (k == OneTex ? duplicateOne : duplicateRefl)[s](obj, result, type);
+                });
             }
-            for (int k : {1, 2, 7, 8}) {
-                Image a = img[0][k], b = img[1][k];
-                void* const texture = &fakeTextures[1];
-                ResetHooks();
-                int r0 = -1, r1 = -1;
-                if (k == 1) {
-                    setOneRef[0](a.b, &r0, type, &texture, amount);
-                    setOneRef[1](b.b, &r1, type, &texture, amount);
-                } else if (k == 2) {
-                    setOneNoAlphaRef[0](a.b, &r0, type, &texture, amount);
-                    setOneNoAlphaRef[1](b.b, &r1, type, &texture, amount);
-                } else if (k == 7) {
-                    setReflRef[0](a.b, &r0, type, &texture, amount);
-                    setReflRef[1](b.b, &r1, type, &texture, amount);
-                } else {
-                    setGlossRef[0](a.b, &r0, type, &texture, amount);
-                    setGlossRef[1](b.b, &r1, type, &texture, amount);
-                }
-                Check(r0 == r1, "SetTexture ref result");
-                CheckBytes(a.b, b.b, kindSize[k], "SetTexture ref object");
-                Check(definition.count == 0 || definition.count == definition.count, "definition fired");
+            for (Kind k : {OneTex, OneTexNoAlpha, Reflective, Gloss}) {
+                const auto set = k == OneTex ? setOneRef : k == OneTexNoAlpha ? setOneNoAlphaRef :
+                                 k == Reflective ? setReflRef : setGlossRef;
+                compareTextures(k, "SetTexture ref", [&](int s, void* obj, int* result) {
+                    void* const texture = &fakeTextures[1];
+                    set[s](obj, result, type, &texture, amount);
+                });
             }
-            // db version through the fake TextureManager
             static unsigned char nameNode[0x20] = {};
-            Image a = img[0][OneTex], b = img[1][OneTex];
-            *reinterpret_cast<void**>(a.b + 0x98) = managerBytes;
-            *reinterpret_cast<void**>(b.b + 0x98) = managerBytes;
-            tmResult = &fakeTextures[2];
-            ResetHooks();
-            int r0 = -1, r1 = -1;
-            setOneDb[0](a.b, &r0, type, reinterpret_cast<void*>(0x30), nameNode, amount, reinterpret_cast<void*>(0x40));
-            const DefinitionCall def0 = definition;
-            ResetHooks();
-            setOneDb[1](b.b, &r1, type, reinterpret_cast<void*>(0x30), nameNode, amount, reinterpret_cast<void*>(0x40));
-            const DefinitionCall def1 = definition;
-            Check(r0 == r1, "SetTexture db result");
-            CheckBytes(a.b, b.b, kindSize[OneTex], "SetTexture db object");
-            Check(def0.count == def1.count && def0.type == def1.type && def0.name == def1.name &&
-                      def0.amountBits == def1.amountBits,
-                  "SetTexture db definition");
+            for (Kind k : {OneTex, OneTexNoAlpha, Reflective}) {
+                const auto set = k == OneTex ? setOneDb : k == OneTexNoAlpha ? setNoAlphaDb : setReflDb;
+                for (bool missing : {false, true}) {
+                    tmResult = missing ? nullptr : &fakeTextures[2];
+                    compareTextures(k, "SetTexture db", [&](int s, void* obj, int* result) {
+                        set[s](obj, result, type, reinterpret_cast<void*>(0x30), nameNode, amount,
+                               reinterpret_cast<void*>(0x40));
+                    });
+                }
+            }
+            InitTextures();
         }
 
         // ---- GenericShader ring leaves ----

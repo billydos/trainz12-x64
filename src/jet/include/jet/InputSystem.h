@@ -176,10 +176,10 @@ public:
     }
     AutoReference& operator=(const AutoReference& o)
     {
-        T* const n = o.object;
-        if (object) object->ReleaseReference();
-        object = n;
+        T* const old = object;
+        object = o.object;
         if (object) object->AddReference();
+        if (old) old->ReleaseReference();
         return *this;
     }
     // takes over the reference the new object was created with
