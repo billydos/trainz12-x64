@@ -1,7 +1,7 @@
 # U9b2 `modifiers`: report
 
 Status: **64/64 local**. The first 55 exports cover object state, arrays and wrappers. The secondary-base
-`SkeletonModifier::Update` adaptor and the eight batch 7 methods are listed in `implemented.d/tails2.txt`.
+`SkeletonModifier::Update` override and the eight batch 7 methods are listed in `implemented.d/tails2.txt`.
 
 ## Files
 

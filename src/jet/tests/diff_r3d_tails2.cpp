@@ -260,6 +260,26 @@ void TestSplineResource(const Module& mine, const Module& orig)
 }
 
 // ---- SkeletonModifier::Update export ------------------------------------------------------------------------
+void* __cdecl DerivedUpdate(void*, void* result, float)
+{
+    *static_cast<int*>(result) = 123;
+    return result;
+}
+
+int CallBaseUpdate(UpdateExportFn update, unsigned char* object, float dt)
+{
+    auto& table = *reinterpret_cast<void***>(object + 0x18);
+    void** original = table;
+    void* derived[9];
+    std::memcpy(derived, original, sizeof derived);
+    derived[8] = reinterpret_cast<void*>(&DerivedUpdate);
+    table = derived;
+    int result = -1;
+    update(object + 0x18, &result, dt);
+    table = original;
+    return result;
+}
+
 void TestSkeletonUpdate(const Module& mine, const Module& orig)
 {
     UpdateExportFn mineUpdate = reinterpret_cast<UpdateExportFn>(
@@ -294,8 +314,9 @@ void TestSkeletonUpdate(const Module& mine, const Module& orig)
         mineUpdate(mineObj + 0x18, &mineResult, dt);
         origUpdate(origObj + 0x18, &origResult, dt);
         Check(mineResult == origResult, "SkeletonModifier::Update result");
-        // The constructors leave host/name/list pointers in the object; the exported Update's observable result is
-        // the code above (the U9b2 test already covers the body against the original with its stand-ins).
+        // A derived override can call the imported base body without dispatching back to itself.
+        Check(CallBaseUpdate(mineUpdate, mineObj, dt) == CallBaseUpdate(origUpdate, origObj, dt),
+              "SkeletonModifier::Update on derived modifier");
         mineDtor(mineObj);
         origDtor(origObj);
     }

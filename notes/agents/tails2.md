@@ -37,11 +37,9 @@ These units already had local definitions (and local vtables use them) but the n
 Tails2 moves the exports into this image; their bodies keep calling the original module where the unit needs
 Display/ViewPoint/RTTI, which is the same pattern U8 documented for its 12 delegated bodies.
 
-The `SkeletonModifier::Update` export needed an ABI adjustor: the original export takes the secondary `Modifier*`
-(object+0x18), while the local override takes `SkeletonModifier*`. `Tails2Simple.cpp` defines a cdecl member of a
-small adaptor class with the same hidden-`ResultClass` layout and aliases the export to it. The vtable still points
-at the local `SkeletonModifier::Update`. The export's machine code was checked: it reads `this` at `[ebp+8]`, the
-hidden result at `[ebp+0xc]` and the float at `[ebp+0x10]`.
+Both the exported `SkeletonModifier::Update` and secondary `Modifier` vtable slot 8 take `Modifier*`
+(object+0x18). The override already adjusts `this`; export it directly. Dispatching through slot 8
+again re-enters a derived class's override when it calls the imported base implementation.
 
 ## Remaining forwarded (27) and why
 
@@ -61,7 +59,7 @@ hidden result at `[ebp+0xc]` and the float at `[ebp+0x10]`.
 - locality of all 43 tail exports (GetProcAddress must land in this image, not in the forwarder);
 - `SplineSegment::GetRatio` raw bits over 4,000 random/awkward inputs;
 - `SplineResource` ctor/copy/dtor locality and `CreateInstance` through a stand-in definition vtable;
-- the `SkeletonModifier::Update` export's result code over 100 constructed modifiers.
+- the `SkeletonModifier::Update` export on 100 constructed modifiers, including derived dispatch tables.
 
 ```
 cmake -S src/jet -B build32-r3d-tails2-shadow -A Win32
@@ -98,7 +96,6 @@ parallel wave-5 units compile; no CMake or shared file was edited here.
 
 - `src/jet/graphics/Render3DCore_7c/Tails2.h` (new: SplineResource)
 - `src/jet/graphics/Render3DCore_7c/Tails2Splines.cpp` (new)
-- `src/jet/graphics/Render3DCore_7c/Tails2Simple.cpp` (new: SkeletonModifier::Update ABI adaptor)
 - `src/jet/graphics/Render3DCore_7c/implemented.d/tails2.txt` (new: 43 names)
 - `src/jet/tests/diff_r3d_tails2.cpp` (new)
 
