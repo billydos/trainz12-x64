@@ -13,9 +13,8 @@
 // aspect +0x70/+0x74, visible list +0x78, embedded ViewPoint +0x84 (0x70 bytes).
 // DebugViewPort adds the source viewport at +0xf4 and a flag word at +0xf8 (0xfc bytes).
 //
-// Ordinary members are __cdecl (this on the stack); constructors and the assignments are __thiscall. The embedded
-// ViewPoint is another unit (U9 scene): only its 0x70-byte block is addressed here and its copy/assignment go to
-// the original's exports until U9 moves. The bounding volume behind Particle is U3 and is likewise the original's.
+// Ordinary members are __cdecl (this on the stack); constructors and assignments are __thiscall.
+// ViewPort manages its embedded ViewPoint explicitly in the storage at +0x84.
 #pragma once
 
 #include <jet/DynamicArray.h>
@@ -38,6 +37,7 @@ using ElementPtrList = FastDynamicArray<Element*>;
 class Camera;
 class DebugViewPort;
 class LayerGroup;
+class Portal;
 class RenderKernel;
 class Ray;
 struct VisibleElement;
@@ -59,6 +59,53 @@ struct VisibleElement {
 };
 JET_LAYOUT32(sizeof(VisibleElement) == 0x48);
 JET_LAYOUT32(offsetof(VisibleElement, element) == 0x40);
+
+// ---- ViewPoint (0x70 bytes) --------------------------------------------------------------------------------------
+// +0x00 RenderKernel*, +0x04 Camera*, +0x08 Array<VisibleElement,128>*, +0x0c next sibling of a child chain,
+// +0x10 first child, +0x14 Portal*, +0x18 ViewPort const*, +0x1c Matrix4, +0x5c depth argument, +0x60 first
+// visible index, +0x64 visible count, +0x68 portal depth, +0x6c pixel size at the near plane.
+class ViewPoint {
+public:
+    ViewPoint(Array<VisibleElement, 128>* visibleList, RenderKernel* kernel, const ViewPort* viewPort);
+    ViewPoint& operator=(const ViewPoint& o);
+    ~ViewPoint();
+
+    void __cdecl Add(Element* element, const Matrix4& matrix);
+    void __cdecl Add(Element* element, const Matrix4& matrix, unsigned long key);
+    void __cdecl AddPortal(Portal* portal, const Matrix4& matrix, unsigned int depth);
+    static int __cdecl CalcWantedMipLevelsForCull(ViewPoint& view, Particle& particle, float f);
+    const Camera* __cdecl GetCamera() const;
+    const Portal* __cdecl GetPortal() const;
+    RenderKernel* __cdecl GetRenderKernel() const;
+    unsigned int CurrentFrame() const { return renderKernel->GetDisplay()->GetCurrentFrame(); }
+    const ViewPort* __cdecl GetViewPort() const;
+    void __cdecl RemoveAll();
+    void __cdecl Render(ViewPort& port);
+    void __cdecl Update(Camera* camera);
+
+private:
+    ViewPoint(ViewPoint& parent, Portal* portal, const Matrix4& matrix, unsigned int depth, ViewPoint* next);
+    void __cdecl TraversePortal(Camera* camera);
+
+public:
+    RenderKernel* renderKernel;                  // +0x00
+    Camera* camera;                              // +0x04
+    Array<VisibleElement, 128>* visibleList;     // +0x08
+    ViewPoint* next;                             // +0x0c
+    ViewPoint* child;                            // +0x10
+    Portal* portal;                              // +0x14
+    const ViewPort* viewPort;                    // +0x18
+    Matrix4 matrix;                              // +0x1c
+    unsigned int depthArgument;                  // +0x5c
+    unsigned int visibleFirst;                   // +0x60
+    unsigned int visibleCount;                   // +0x64
+    unsigned int depth;                          // +0x68
+    float pixelSize;                             // +0x6c
+};
+JET_LAYOUT32(sizeof(ViewPoint) == 0x70);
+JET_LAYOUT32(offsetof(ViewPoint, matrix) == 0x1c);
+JET_LAYOUT32(offsetof(ViewPoint, pixelSize) == 0x6c);
+JET_LAYOUT32(offsetof(ViewPoint, camera) == 0x04);
 
 class Camera : public Particle {
 public:

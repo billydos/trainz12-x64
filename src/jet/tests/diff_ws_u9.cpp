@@ -157,6 +157,8 @@ struct Size {
 enum { FRONT_ = 1, BACK_ = 2 };
 
 static int clipResult[2] = {FRONT_, FRONT_};
+static void* expectedCamera;
+static void* expectedView;
 
 static void* geomVt[8];
 static void* matVt[8];
@@ -207,12 +209,14 @@ static void __cdecl NoopStub()
 
 static int __cdecl Clip1Stub(void* self, const Vec3* position, float radius)
 {
+    Check(self == expectedCamera, "sphere clip uses the viewpoint camera");
     Log("  clip1 %08x %08x %08x r=%08x\n", Bits(position->x), Bits(position->y), Bits(position->z), Bits(radius));
     return clipResult[cur];
 }
 
 static int __cdecl Clip2Stub(void* self, const Vec3* points, int count)
 {
+    Check(self == expectedCamera, "grid clip uses the viewport camera");
     Log("  clip2 n=%d", count);
     for (int i = 0; i < count; ++i)
         Log(" [%08x %08x %08x]", Bits(points[i].x), Bits(points[i].y), Bits(points[i].z));
@@ -231,6 +235,7 @@ static LONG WINAPI CrashFilter(EXCEPTION_POINTERS* ep)
 
 static void __cdecl AddStub(void* self, void* element, const Mat4* matrix)
 {
+    Check(self == expectedView, "visible water added to the supplied viewpoint");
     Log("  viewpoint add");
     for (int i = 0; i < 16; ++i) Log(" %08x", Bits(matrix->m[i]));
     Log("\n");
@@ -424,7 +429,9 @@ static void WaterTileCullRun()
     Vec3 tilePos{1.25f, -3.5f, 8.0f};
     setPosition(tile, &tilePos);
     std::memset(view, 0, sizeof view);
-    *reinterpret_cast<void**>(view + 4) = reinterpret_cast<void*>(0x3333);  // camera
+    expectedView = view;
+    expectedCamera = reinterpret_cast<void*>(0x3333);
+    *reinterpret_cast<void**>(view + 4) = expectedCamera;
     Mat4 m;
     for (int i = 0; i < 16; ++i) m.m[i] = 1.0f + float(i);
     Vec3 origin{10.0f, 20.0f, 30.0f};
@@ -510,7 +517,9 @@ static void WaterRun()
     // cull: two tiles, patched clip and viewpoint
     alignas(8) unsigned char view[0x10];
     std::memset(view, 0, sizeof view);
-    *reinterpret_cast<void**>(view + 4) = reinterpret_cast<void*>(0x4444);
+    expectedView = view;
+    expectedCamera = reinterpret_cast<void*>(0x4444);
+    *reinterpret_cast<void**>(view + 4) = expectedCamera;
     Mat4 m;
     for (int i = 0; i < 16; ++i) m.m[i] = 0.25f * float(i + 1);
     cull(water, view, &m);
@@ -603,15 +612,21 @@ static void WaterTiledRenderRun()
     *reinterpret_cast<float*>(camera + 0x30) = -4.1f;
     *reinterpret_cast<float*>(camera + 0x34) = 0.0f;
     *reinterpret_cast<void**>(viewport + 0x20) = camera;
+    expectedCamera = camera;
     *reinterpret_cast<void**>(display) = dispVt;
 
     Mat4 m;
     for (int i = 0; i < 16; ++i) m.m[i] = 0.5f * float(i) - 3.0f;
     render(tiled, display, viewport, &m);
+    // Cross cell boundaries on both axes: the first position truncates to (0, 0).
+    *reinterpret_cast<float*>(camera + 0x2c) = 17.3f;
+    *reinterpret_cast<float*>(camera + 0x30) = -27.1f;
+    render(tiled, display, viewport, &m);
 
     alignas(8) unsigned char view[0x10];
     std::memset(view, 0, sizeof view);
     *reinterpret_cast<void**>(view + 4) = camera;
+    expectedView = view;
     cull(tiled, view, &m);
 
     dtor(tiled);

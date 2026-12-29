@@ -6,9 +6,8 @@
 #include <jet/WaterTile.h>
 
 #include <jet/KernelStandard.h>
+#include <jet/Render3DCoreCamera.h>
 #include <jet/WaterGeometry.h>
-
-#include "WaterUnit9Shell.h"
 
 namespace Jet {
 

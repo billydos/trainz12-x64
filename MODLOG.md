@@ -4151,3 +4151,11 @@ The vtable comparison flagged 30 names, down from 39. Twelve differential execut
 `RenderCylinder::GetGeometryRadius` returned NaN bits `ffc00001` vs `7fc00000`, also reproduced
 before the integration fixes. A separate WaterSystem build hit C2011, `ParticleVisibleBoundingBox`
 redefined in `WaterUnit9Shell.h:29`. Neither result is a full-project pass.
+
+## 2026-12-29 — WaterSystem_7c: shared U9 view types
+
+Removed the private U9 class definitions that caused C2011. Water tiles and render primitives now
+use the same `ViewPoint` definition as the camera code. The Win32 layout checks cover the camera
+at +0x04 and the 0xdc-byte `ParticleVisibleBoundingBox`. `diff_ws_u9` checks which camera receives
+each clip call, which view receives visible elements, and the grid origin after crossing cells on
+both axes.

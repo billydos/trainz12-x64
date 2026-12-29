@@ -6,14 +6,14 @@
 #include <jet/WaterTiled.h>
 
 #include <jet/KernelStandard.h>  // Alloc
+#include <jet/Render3DCoreBounds.h>
+#include <jet/Render3DCoreCamera.h>
 #include <jet/VCall.h>
 #include <jet/WaterGeometry.h>
 #include <jet/WaterTile.h>
 
 #include <cstring>
 #include <new>
-
-#include "WaterUnit9Shell.h"
 
 namespace Jet {
 
@@ -31,12 +31,6 @@ void Multiply4(const Matrix4& a, Matrix4& b)
         b.m[8 + j] = ((A[11] * B[12 + j] + A[10] * B[8 + j]) + A[8] * B[j]) + A[9] * B[4 + j];
         b.m[12 + j] = ((A[15] * B[12 + j] + A[14] * B[8 + j]) + A[12] * B[j]) + A[13] * B[4 + j];
     }
-}
-
-// the ViewPort's camera pointer at +0x20
-Camera* ViewCamera(ViewPort& viewport)
-{
-    return *reinterpret_cast<Camera* const*>(reinterpret_cast<char*>(&viewport) + 0x20);
 }
 
 }  // namespace
@@ -58,13 +52,11 @@ WaterTiled::WaterTiled(WaterMaterial* material, WaterGeometry* geometry, const S
     t->SetMaterial(material);
     t->SetGeometry(geometry);
 
-    void* memory = Alloc::New(0xdc);
+    void* memory = Alloc::New(sizeof(ParticleVisibleBoundingBox));
     ParticleVisibleBoundingBox* volume =
         memory ? ::new (memory) ParticleVisibleBoundingBox(this) : nullptr;
-    if (!Particle::SetBoundingVolume(reinterpret_cast<ParticleBoundingVolume*>(volume)) && volume) {
-        using DtorFn = void*(__thiscall*)(void*, unsigned);
-        (*reinterpret_cast<DtorFn* const*>(volume))[0](volume, 1);
-    }
+    if (!Particle::SetBoundingVolume(volume) && volume)
+        VDelete(volume);
 }
 
 // 0x100173e0
@@ -98,9 +90,8 @@ void __cdecl WaterTiled::Cull(ViewPoint& view, const Matrix4& matrix)
 // 0x10017450
 void __cdecl WaterTiled::Render(Display* display, ViewPort& viewport, Matrix4& matrix)
 {
-    Camera* camera = ViewCamera(viewport);
-    const Vector3& cameraPosition = *reinterpret_cast<const Vector3*>(reinterpret_cast<char*>(camera) + 0x2c);
-    const Vector2 cameraXY(cameraPosition);
+    const Camera* camera = viewport.GetCamera();
+    const Vector2 cameraXY(camera->GetPosition());
 
     WaterGeometry* geometry = tile->GetGeometry();
     const Size& gridSize = geometry->GetSize();

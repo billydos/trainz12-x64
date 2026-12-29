@@ -16,8 +16,6 @@
 #include <cstring>
 #include <new>
 
-#pragma comment(lib, "D:/trainz12-decomp/implib/Render3DCore_7c.lib")
-
 extern "C" void* WsMakeGeometryChunkFlagsImport;
 extern "C" void* WsGetViewTransformImport;
 extern "C" void* WsMaterialCreateByUidImport;

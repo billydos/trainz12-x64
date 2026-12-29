@@ -5,6 +5,7 @@
 // last reference releases every item through ReferenceCount::ReleaseReference and frees the block with Jet::Alloc
 // (the originals 0x22540/0x225b0).
 #include <jet/Render3DCorePrimitives.h>
+#include <jet/Render3DCoreCamera.h>
 
 #include <windows.h>
 
@@ -13,12 +14,6 @@
 #include <new>
 
 namespace Jet {
-
-// ViewPoint is U8's class; only Add is reached from a primitive's Cull.
-class ViewPoint {
-public:
-    void __cdecl Add(Element* element, const Matrix4& m);
-};
 
 namespace {
 
