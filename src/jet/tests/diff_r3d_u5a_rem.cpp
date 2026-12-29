@@ -536,44 +536,61 @@ int main(int argc, char** argv)
             unsigned char pad[3];
             unsigned a, b, c, d;
         };
-        const char* names[] = {
-            "?CreateGeometryChunk@NoTextureMaterial@Jet@@UBAPAVGeometryChunk@2@IIIIW4GeometryType@Material@2@PAVGeometryChunkCreateHint@2@@Z",
-            "?CreateGeometryChunk@OneTextureMaterial@Jet@@UBAPAVGeometryChunk@2@IIIIW4GeometryType@Material@2@PAVGeometryChunkCreateHint@2@@Z",
-            "?CreateGeometryChunk@OneTextureNoAlphaMaterial@Jet@@UBAPAVGeometryChunk@2@IIIIW4GeometryType@Material@2@PAVGeometryChunkCreateHint@2@@Z",
-            "?CreateGeometryChunk@ColorOneTextureMaterial@Jet@@UBAPAVGeometryChunk@2@IIIIW4GeometryType@Material@2@PAVGeometryChunkCreateHint@2@@Z",
-            "?CreateGeometryChunk@AutoTexMaterial@Jet@@UBAPAVGeometryChunk@2@IIIIW4GeometryType@Material@2@PAVGeometryChunkCreateHint@2@@Z",
+        const char* reflective =
+            "?CreateGeometryChunk@ReflectiveMaterial@Jet@@UBAPAVGeometryChunk@2@IIIIW4GeometryType@Material@2@PAVGeometryChunkCreateHint@2@@Z";
+        struct Factory {
+            const char* name;
+            int reflectionFlags = -1;
+            int dimension = 0;
+        };
+        const Factory factories[] = {
+            {"?CreateGeometryChunk@NoTextureMaterial@Jet@@UBAPAVGeometryChunk@2@IIIIW4GeometryType@Material@2@PAVGeometryChunkCreateHint@2@@Z"},
+            {"?CreateGeometryChunk@OneTextureMaterial@Jet@@UBAPAVGeometryChunk@2@IIIIW4GeometryType@Material@2@PAVGeometryChunkCreateHint@2@@Z"},
+            {"?CreateGeometryChunk@OneTextureNoAlphaMaterial@Jet@@UBAPAVGeometryChunk@2@IIIIW4GeometryType@Material@2@PAVGeometryChunkCreateHint@2@@Z"},
+            {"?CreateGeometryChunk@ColorOneTextureMaterial@Jet@@UBAPAVGeometryChunk@2@IIIIW4GeometryType@Material@2@PAVGeometryChunkCreateHint@2@@Z"},
+            {"?CreateGeometryChunk@AutoTexMaterial@Jet@@UBAPAVGeometryChunk@2@IIIIW4GeometryType@Material@2@PAVGeometryChunkCreateHint@2@@Z"},
+            {reflective, 0}, {reflective, 1}, {reflective, 0, 1}, {reflective, 2, 1},
         };
         using Release = bool(__thiscall*)(void*);
         auto release = Proc<Release>(GetModuleHandleA("KernelStandard_7c.dll"),
                                      "?ReleaseReference@ReferenceCount@Jet@@QBE_NXZ", "KernelStandard");
         displayVtable[0x140 / 4] = reinterpret_cast<void*>(&GetProgramManager);
         managerVtable[3] = reinterpret_cast<void*>(&CreateProgram);
-        for (const char* name : names) {
-            CreateFn fn[2] = {Proc<CreateFn>(ours, name, "ours"), Proc<CreateFn>(orig, name, "orig")};
+        for (const auto& factory : factories) {
+            const bool reflection = factory.reflectionFlags >= 0;
+            texDimension = factory.dimension;
+            CreateFn fn[2] = {Proc<CreateFn>(ours, factory.name, "ours"), Proc<CreateFn>(orig, factory.name, "orig")};
             static unsigned char createManager[0x20];
             *reinterpret_cast<void**>(createKernel + 0x7c) = displayBytes;
             *reinterpret_cast<void**>(createManager + 8) = createKernel;
-            for (int round = 0; round < rounds + 32; ++round) {
-                InitMaterial(0, 0x120);
-                InitMaterial(1, 0x120);
-                *reinterpret_cast<void**>(materialBytes[0] + 0x98) = createManager;
-                *reinterpret_cast<void**>(materialBytes[1] + 0x98) = createManager;
+            const int fixedRounds = reflection ? 4 : rounds;
+            for (int round = 0; round < fixedRounds + 32; ++round) {
+                for (int s = 0; s < 2; ++s) {
+                    InitMaterial(s, 0x120);
+                    *reinterpret_cast<void**>(materialBytes[s] + 0x98) = createManager;
+                    if (reflection) {
+                        *reinterpret_cast<void**>(materialBytes[s] + 0xa8) = &fakeTextures[1];
+                        materialBytes[s][0xb8] = static_cast<unsigned char>(factory.reflectionFlags);
+                    }
+                }
                 Hint hint;
                 std::memset(&hint, 0, sizeof hint);
                 hint.version = 2;
                 hint.size = (round & 2) ? 1 : 2;
-                hint.system = (round & 1) ? 1 : 0;
-                const int shaderCase = round - rounds;
+                hint.system = reflection ? round != 0 : (round & 1);
+                const int shaderCase = round - fixedRounds;
                 displayBytes[0x211] = shaderCase >= 0;
                 createResult = shaderCase >= 28 ? 1 : 0;
                 if (shaderCase < 0) {
-                    hint.bits = static_cast<unsigned char>(Pick(0, 3));
+                    hint.bits = static_cast<unsigned char>(reflection ? round : Pick(0, 3));
                 } else {
                     hint.system = 1;
                     hint.version = 1 + (shaderCase & 1);
                     hint.bits = static_cast<unsigned char>(2 | (shaderCase & 1) | ((shaderCase & 2) << 2));
                     if (shaderCase >= 24 && shaderCase < 28) hint.bits |= 4;
                     hint.a = (shaderCase / 4) % 6;
+                    // Packed weights index the reflective program table without a bounds check.
+                    if (reflection && !(hint.bits & 8) && (hint.a < 1 || hint.a > 4)) continue;
                     hint.b = shaderCase + 5;
                 }
                 const unsigned v = 5 + round % 4, p = 2 + round % 3, i = 1 + round % 5, f = round % 4;
@@ -591,10 +608,12 @@ int main(int argc, char** argv)
                 if (!c[0] || !c[1]) {
                     Check(c[0] == c[1], "CreateGeometryChunk null");
                     for (void* chunk : c) if (chunk) release(chunk);
+                    Check(program.refs == 1, "CreateGeometryChunk failed program references");
                     continue;
                 }
                 auto* b0 = static_cast<unsigned char*>(c[0]);
                 auto* b1 = static_cast<unsigned char*>(c[1]);
+                CheckBytes(b0 + 4, b1 + 4, 4, "CreateGeometryChunk references");
                 CheckBytes(b0 + 0x18, b1 + 0x18, 0x14, "CreateGeometryChunk counts");
                 CheckBytes(b0 + 0x38, b1 + 0x38, 0x08, "CreateGeometryChunk tail");
                 const unsigned* blk0 = *reinterpret_cast<const unsigned**>(b0 + 0x5c);
@@ -604,6 +623,9 @@ int main(int argc, char** argv)
                 for (int slot : {42, 43})
                     Check((*reinterpret_cast<VertexInfo**>(c[0]))[slot](c[0], 0) ==
                           (*reinterpret_cast<VertexInfo**>(c[1]))[slot](c[1], 0), "CreateGeometryChunk vertex layout");
+                using ItemOffset = int(__cdecl*)(void*, int, int);
+                Check((*reinterpret_cast<ItemOffset**>(c[0]))[44](c[0], 0x10, 0) ==
+                      (*reinterpret_cast<ItemOffset**>(c[1]))[44](c[1], 0x10, 0), "CreateGeometryChunk UV2 offset");
                 for (int s = 0; s < 2; ++s) {
                     HMODULE owner = nullptr;
                     GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
@@ -617,6 +639,7 @@ int main(int argc, char** argv)
                 Check(program.refs == 1, "CreateGeometryChunk released program");
             }
         }
+        texDimension = 0;
         ResetDisplay();
     }
 

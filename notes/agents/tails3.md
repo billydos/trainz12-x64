@@ -85,9 +85,11 @@ The exact names are in `implemented.d/tails3.txt` (26 lines).
   factory calls the local `StdMaterialPluginTemplate<AutoTexMaterial>::CreateInstance`, so the caches and
   material construction follow the template. (The old u5a2 test compares the vtable address itself against the
   original's, which cannot pass once the table is local.)
-- `ReflectiveMaterial::CreateGeometryChunk` and `GenericShaderMaterial::CreateGeometryChunk` build the local
-  one-texture (PCT/nml) and no-texture (PN) chunk classes with `MakeGeometryChunkFlags`. Their original
-  shader/cache branches are not reproduced; the exports are local and usable.
+- `ReflectiveMaterial::CreateGeometryChunk` (also inherited by Gloss) now shares the factory in `U5aRem.cpp`.
+  The original hint and mapping flags select normals, colors, UV count and the animation program. Forcing PCT
+  for every chunk darkened the metro roofs in Elevated Railroad. `diff_r3d_u5a_rem` compares the actual chunks.
+- `GenericShaderMaterial::CreateGeometryChunk` still uses the local no-texture PN chunk with
+  `MakeGeometryChunkFlags`; its original shader/cache branches are not reproduced.
 
 ## Test
 
@@ -127,7 +129,7 @@ missing/wrong/extra. No CMake, `implemented.txt`, `notes/Render3DCore.md` or oth
 - `src/jet/graphics/Render3DCore_7c/Tails3Solids.cpp` (new: matrices, ellipse/cone tests)
 - `src/jet/graphics/Render3DCore_7c/Tails3Splines.cpp` (new: config and text I/O)
 - `src/jet/graphics/Render3DCore_7c/Tails3ViewPort.cpp` (new: the two projection helpers)
-- `src/jet/graphics/Render3DCore_7c/Tails3Materials.cpp` (new: AutoTex vtable/dtor and the two chunk paths)
+- `src/jet/graphics/Render3DCore_7c/Tails3Materials.cpp` (AutoTex vtable/dtor and GenericShader chunk path)
 - `src/jet/graphics/Render3DCore_7c/implemented.d/tails3.txt` (new: 26 names)
 - `src/jet/tests/diff_r3d_tails3.cpp` (new)
 - `src/jet/include/jet/Render3DCoreSplines.h` (SplineDefinition config declarations, forward declarations)

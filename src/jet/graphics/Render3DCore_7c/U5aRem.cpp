@@ -120,13 +120,28 @@ GeometryChunk* FinishChunk(GeometryChunk* chunk, const GeometryChunkCreateHint* 
     return chunk;
 }
 
-// The three program tables at 0xd9fe0 are contiguous. Packed weights use the same chunk for every
-// count; the default count of zero selects the last name of the preceding table.
-enum class AnimationTable : unsigned { NoAlpha = 0, Texture = 16, Plain = 32 };
+// Packed weights use the same chunk for every count, but index contiguous program tables.
+// Count zero reads the preceding entry, which is null before the first table.
+enum class AnimationTable : unsigned { Reflective = 0, Sphere = 16, Cube = 32, NoAlpha = 48, Texture = 64, Plain = 80 };
 
-const char* AnimationProgram(AnimationTable table, unsigned bits, unsigned weights)
+const char* AnimationProgram(unsigned slot)
 {
     static constexpr const char* names[] = {
+        nullptr,
+        "anim1bBasicLightTex2", "anim2bBasicLightTex2", "anim3bBasicLightTex2", "anim4bBasicLightTex2",
+        "anim1basicLightTex2", "anim2basicLightTex2", "anim3basicLightTex2", "anim4basicLightTex2",
+        "anim1bColoredTex2", "anim2bColoredTex2", "anim3bColoredTex2", "anim4bColoredTex2",
+        "anim1ColoredTex2", "anim2ColoredTex2", "anim3ColoredTex2", "anim4ColoredTex2",
+        "anim1bBasicLightTex1sphere2", "anim2bBasicLightTex1sphere2",
+        "anim3bBasicLightTex1sphere2", "anim4bBasicLightTex1sphere2",
+        "anim1basicLightTex1sphere2", "anim2basicLightTex1sphere2",
+        "anim3basicLightTex1sphere2", "anim4basicLightTex1sphere2",
+        "anim1bColoredTex1sphere2", "anim2bColoredTex1sphere2", "anim3bColoredTex1sphere2", "anim4bColoredTex1sphere2",
+        "anim1ColoredTex1sphere2", "anim2ColoredTex1sphere2", "anim3ColoredTex1sphere2", "anim4ColoredTex1sphere2",
+        "anim1bBasicLightTex1cube2", "anim2bBasicLightTex1cube2", "anim3bBasicLightTex1cube2", "anim4bBasicLightTex1cube2",
+        "anim1basicLightTex1cube2", "anim2basicLightTex1cube2", "anim3basicLightTex1cube2", "anim4basicLightTex1cube2",
+        "anim1bColoredTex1cube2", "anim2bColoredTex1cube2", "anim3bColoredTex1cube2", "anim4bColoredTex1cube2",
+        "anim1ColoredTex1cube2", "anim2ColoredTex1cube2", "anim3ColoredTex1cube2", "anim4ColoredTex1cube2",
         "anim1bBasicLightTex1", "anim2bBasicLightTex1", "anim3bBasicLightTex1", "anim4bBasicLightTex1",
         "anim1basicLightTex1", "anim2basicLightTex1", "anim3basicLightTex1", "anim4basicLightTex1",
         "anim1bColoredTex1", "anim2bColoredTex1", "anim3bColoredTex1", "anim4bColoredTex1",
@@ -136,11 +151,8 @@ const char* AnimationProgram(AnimationTable table, unsigned bits, unsigned weigh
         "anim1bColored", "anim2bColored", "anim3bColored", "anim4bColored",
         "anim1Colored", "anim2Colored", "anim3Colored", "anim4Colored",
     };
-    const unsigned base = static_cast<unsigned>(table) + ((bits & 1) ? 8 : 0) + ((bits & 8) ? 4 : 0);
-    if (weights > 48 - base) return nullptr;
-    const unsigned slot = base + weights;
-    if (!slot) return "anim4ColoredTex1cube2";
-    return names[slot - (slot > 16 ? 17 : 1)];
+    // NoAlpha and Texture have identical names.
+    return names[slot > static_cast<unsigned>(AnimationTable::Texture) ? slot - 16 : slot];
 }
 
 GeometryChunk* CreateMaterialChunk(AnimationTable table, const Material* material, unsigned vertices,
@@ -163,14 +175,37 @@ GeometryChunk* CreateMaterialChunk(AnimationTable table, const Material* materia
         {MakeChunk<PackedVertexPCTGeometryNmlChunk>, MakeChunk<PackedVertexPWb4ICTGeometryNmlChunk>,
          MakeChunk<PackedVertexPW1ICTGeometryNmlChunk>, MakeChunk<PackedVertexPW2ICTGeometryNmlChunk>,
          MakeChunk<PackedVertexPW3ICTGeometryNmlChunk>, MakeChunk<PackedVertexPW4ICTGeometryNmlChunk>},
+        {MakeChunk<PackedVertexPNTTGeometryChunk>, MakeChunk<PackedVertexPWb4INTTGeometryChunk>,
+         MakeChunk<PackedVertexPW1INTTGeometryChunk>, MakeChunk<PackedVertexPW2INTTGeometryChunk>,
+         MakeChunk<PackedVertexPW3INTTGeometryChunk>, MakeChunk<PackedVertexPW4INTTGeometryChunk>},
+        {MakeChunk<PackedVertexPCTTGeometryNmlChunk>, MakeChunk<PackedVertexPWb4ICTTGeometryNmlChunk>,
+         MakeChunk<PackedVertexPW1ICTTGeometryNmlChunk>, MakeChunk<PackedVertexPW2ICTTGeometryNmlChunk>,
+         MakeChunk<PackedVertexPW3ICTTGeometryNmlChunk>, MakeChunk<PackedVertexPW4ICTTGeometryNmlChunk>},
+        // Generated reflection coordinates need inline normals for colored fixed and packed vertices.
+        {MakeChunk<PackedVertexPCNTGeometryChunk>, MakeChunk<PackedVertexPWb4ICNTGeometryChunk>,
+         MakeChunk<PackedVertexPW1ICTGeometryNmlChunk>, MakeChunk<PackedVertexPW2ICTGeometryNmlChunk>,
+         MakeChunk<PackedVertexPW3ICTGeometryNmlChunk>, MakeChunk<PackedVertexPW4ICTGeometryNmlChunk>},
     };
     RenderKernel* const kernel = material->materialManager->kernel;
     Display* const display = kernel->GetDisplay();
     const ChunkSpec spec{vertices, primitives, indices, faceNormals, Material::MakeGeometryChunkFlags(type, hint)};
     const auto* standard = StandardHint(hint);
     const unsigned bits = standard ? standard->bits : 0;
-    const auto& make = factories[(textured ? 2 : 0) + (bits & 1)];
-    if (!ShaderChunkPath(bits, display)) return FinishChunk(make[0](spec), hint, bits, false);
+    const bool hardware = ShaderChunkPath(bits, display);
+    unsigned row = (textured ? 2 : 0) + (bits & 1);
+    if (table == AnimationTable::Reflective) {
+        const auto* reflection = static_cast<const ReflectiveMaterial*>(material);
+        const bool cube = hardware && reflection->cubeTexture.Get()->GetDimension() == static_cast<TextureDimension>(1);
+        const bool sphereGen = (reflection->flags2 & 1) != 0;
+        const bool cubeGen = cube && (reflection->flags2 & 2);
+        // The layout accepts either generator, but the program must match the texture dimension.
+        if (!sphereGen && !cubeGen) row = 4 + (bits & 1);
+        else if (bits & 1) row = 6;
+        if (cubeGen) table = AnimationTable::Cube;
+        else if (!cube && sphereGen) table = AnimationTable::Sphere;
+    }
+    const auto& make = factories[row];
+    if (!hardware) return FinishChunk(make[0](spec), hint, bits, false);
 
     PreProcessorArray defines;
     const unsigned weights = standard->a;
@@ -178,8 +213,9 @@ GeometryChunk* CreateMaterialChunk(AnimationTable table, const Material* materia
     std::snprintf(value, sizeof value, "%d", static_cast<int>(standard->b * 3 + (textured ? 20 : 19)));
     defines.Add(PreProcessorDefine("%MAXCONST", value));
     if ((bits & 8) && (weights < 1 || weights > 4)) return nullptr;
-    const char* const name = AnimationProgram(table, bits, weights);
-    if (!name) return nullptr;
+    const unsigned base = static_cast<unsigned>(table) + ((bits & 1) ? 8 : 0) + ((bits & 8) ? 4 : 0);
+    if (weights > 96 - base) return nullptr;
+    const char* const name = AnimationProgram(base + weights);
     GeometryChunk* const chunk = make[(bits & 8) ? weights + 1 : 1](spec);
     if (!chunk) return nullptr;
     auto* const manager = VCall<VertexProgramManager*>(display, 0x140);
@@ -749,6 +785,13 @@ void __cdecl MVHSelectMaterial::RenderPrimitives(
 
 // ---------------------------------------------------------------------------------------------------------------
 // ReflectiveMaterial / GlossMaterial state
+
+GeometryChunk* __cdecl ReflectiveMaterial::CreateGeometryChunk(unsigned int vertices, unsigned int primitives,
+                                                               unsigned int indices, unsigned int faceNormals,
+                                                               GeometryType type, GeometryChunkCreateHint* hint) const
+{
+    return CreateMaterialChunk(AnimationTable::Reflective, this, vertices, primitives, indices, faceNormals, type, hint);
+}
 
 void __cdecl ReflectiveMaterial::Bind(Display* display, ViewPort*, unsigned int pass)
 {
