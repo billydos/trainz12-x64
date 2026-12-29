@@ -1,8 +1,5 @@
 # Unit U5a wave 5 (u5a_final): the material/plugin data, destructors, factories and Reflective render paths.
-# Every symbol is compiler-emitted or implemented in U5aFinal.cpp. Still forwarded (see notes/agents/u5a_final.md):
-# AutoTexMaterialPlugin's vftable/dtor (VS18 emits no vftable without an unexported base ctor), MultiPass (U5b),
-# StdMaterialPluginTemplate<AutoTexMaterial> (Templates unit), and the Reflective/GenericShader CreateGeometryChunk
-# bodies (U6 generic chunk classes + display shader cache).
+# Material caches and shader chunk creation are in U5aRem.cpp; MultiPass is in U5b.
 
 ??1AutoTexMaterial@Jet@@UAE@XZ
 ??1BillboardMaterial@Jet@@UAE@XZ

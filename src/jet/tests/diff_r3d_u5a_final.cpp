@@ -14,17 +14,24 @@
 #include <jet/Geometry.h>
 #include <jet/Math.h>
 #include <jet/PString.h>
+#include <jet/RenderTypes.h>
 
 using Jet::Matrix4;
 
 namespace {
 
-LONG CALLBACK VectoredHandler(EXCEPTION_POINTERS* info)
+HMODULE ModuleOf(const void* address)
 {
     HMODULE module = nullptr;
-    const void* address = info->ExceptionRecord->ExceptionAddress;
     GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
                        static_cast<LPCSTR>(address), &module);
+    return module;
+}
+
+LONG CALLBACK VectoredHandler(EXCEPTION_POINTERS* info)
+{
+    const void* address = info->ExceptionRecord->ExceptionAddress;
+    HMODULE module = ModuleOf(address);
     char name[MAX_PATH] = "?";
     if (module) GetModuleFileNameA(module, name, sizeof name);
     std::printf("FAULT %p code %08x in %s+%x\n", address, info->ExceptionRecord->ExceptionCode, name,
@@ -145,14 +152,16 @@ unsigned char displayState[0x400];
 void* displayVtable[0x280 / 4];
 struct DisplayCall {
     int slot;            // byte offset
-    unsigned arg0, arg1, arg2;
-    float f0;
+    int arg0;
     const void* p0;
+    const void* p1;
+    Matrix4 matrix;
 };
 DisplayCall displayCalls[64];
 int displayCallCount;
 int displayAnswer[0x40];
-const void* stageResult = reinterpret_cast<const void*>(0x5a5a0000);
+int stageResults[64];
+int failStage;
 
 int __cdecl SlotNoop() { return 0; }
 int __cdecl SlotFormat(const void* display, int id) { (void)display; return displayAnswer[id & 0x3f]; }
@@ -162,15 +171,15 @@ int __cdecl SlotStage(const void* display, int flag, const void* first, const vo
     c.slot = 0x11c;
     c.arg0 = flag;
     c.p0 = first;
-    c.arg1 = static_cast<unsigned>(reinterpret_cast<std::uintptr_t>(second));
+    c.p1 = second;
     (void)display;
-    return reinterpret_cast<int>(stageResult);
+    return displayCallCount == failStage ? 0 : reinterpret_cast<int>(&stageResults[displayCallCount - 1]);
 }
 int __cdecl SlotMatrix(const void* display, const void* matrix)
 {
     DisplayCall& c = displayCalls[displayCallCount++];
     c.slot = 0x64;
-    c.p0 = matrix;
+    std::memcpy(&c.matrix, matrix, sizeof c.matrix);
     (void)display;
     return 0;
 }
@@ -179,7 +188,7 @@ int __cdecl SlotMatrix1(const void* display, int unit, const void* matrix)
     DisplayCall& c = displayCalls[displayCallCount++];
     c.slot = 0x74;
     c.arg0 = unit;
-    c.p0 = matrix;
+    std::memcpy(&c.matrix, matrix, sizeof c.matrix);
     (void)display;
     return 0;
 }
@@ -436,7 +445,8 @@ void TestData()
 unsigned char fakeTexture[0x40];
 void* textureVtable[0x80 / 4];
 int __cdecl TexAvailable(const void*) { return 1; }
-int __cdecl TexDimension(const void*) { return 0; }
+int textureDimension;
+int __cdecl TexDimension(const void*) { return textureDimension; }
 
 void InitFakeTexture()
 {
@@ -578,7 +588,7 @@ void TestDestructors()
 // ---------------------------------------------------------------------------------------------------------------
 // Reflective render paths
 
-void TestReflectiveRender()
+void TestReflectiveRender(bool cube, bool dirty)
 {
     const char* const names[3] = {
         "?RenderChunk@ReflectiveMaterial@Jet@@UBAXPAVDisplay@2@PAVViewPort@2@PAVGeometryChunk@2@PBV?$FastDyna"
@@ -590,26 +600,24 @@ void TestReflectiveRender()
         "tDynamicArray@PAVDisplayLight@Jet@@$0N@U?$Less@PAVDisplayLight@Jet@@PAV12@@2@@2@PBVMatrix4@2@IPBGIW4"
         "DPrimitive@2@H@Z"
     };
-    // The mangled names above are easy to get wrong; fall back to a scan for the three render entries.
+    textureDimension = cube ? 1 : 0;
     for (int i = 0; i < 3; ++i) {
-        const void* f0 = Optional(ours, names[i]);
-        const void* f1 = Optional(orig, names[i]);
-        if (!f0 || !f1) {
-            std::printf("skip render export %d (%s)\n", i, f0 ? "orig" : "ours");
-            continue;
-        }
+        const void* f0 = Proc<void*>(ours, names[i], "ours");
+        const void* f1 = Proc<void*>(orig, names[i], "orig");
         alignas(16) unsigned char material[0x180];
         std::memset(material, 0, sizeof material);
         *reinterpret_cast<unsigned*>(material + 0x80) = 0x3f000000;  // opacity 0.5
-        *reinterpret_cast<unsigned char*>(material + 0xb8) = 1;     // flags2 bit 0: no spherical path
+        material[0xb8] = cube ? 2 : 1;
         *reinterpret_cast<unsigned*>(material + 0xa0) = 0xffffffffu;  // alphaHint
         *reinterpret_cast<void**>(material + 0xa8) = fakeTexture;    // the render body dereferences the cube map
 
-        Matrix4 view, modelView;
+        Matrix4 view, modelView, cubeMatrix;
         for (int j = 0; j < 16; ++j) {
-            view.m[j] = 0.5f * j;
-            modelView.m[j] = -0.25f * j;
+            view.m[j] = std::uniform_real_distribution<float>(-5.0f, 5.0f)(rng);
+            modelView.m[j] = std::uniform_real_distribution<float>(-5.0f, 5.0f)(rng);
+            cubeMatrix.m[j] = std::uniform_real_distribution<float>(-5.0f, 5.0f)(rng);
         }
+        std::memcpy(material + 0xbc, &cubeMatrix, sizeof cubeMatrix);
         const unsigned lightBytes[2] = {0x11111111u, 0x22222222u};
         const unsigned lightBytes2[2] = {0x33333333u, 0x44444444u};
         const void* lights[2] = {lightBytes, lightBytes2};
@@ -619,6 +627,9 @@ void TestReflectiveRender()
             // ClearDisplayState is virtual for the one-texture family: the render body calls it through the
             // material's own vtable, so the image must carry the module's table.
             *reinterpret_cast<void**>(material) = Optional(module, "??_7ReflectiveMaterial@Jet@@6BMaterial@1@@");
+            std::memcpy(cameraBytes + 0x1b8, &view, sizeof view);
+            std::memcpy(cameraBytes + 0x238, &view, 9 * sizeof(float));
+            cameraBytes[0x25c] = dirty;
             ResetDisplay();
             ResetLighting();
             ResetChunk(0.25f, program1);
@@ -628,7 +639,7 @@ void TestReflectiveRender()
             } else if (i == 1) {
                 void* chunks[2] = {chunkBytes, chunkBytes};
                 const void* const lightLists[2] = {lights[0], lights[1]};
-                const Matrix4* const matrices[2] = {&modelView, &modelView};
+                const Matrix4* const matrices[2] = {&modelView, &cubeMatrix};
                 const void* const* const lightListPtrs = lightLists;
                 const Matrix4* const* const matrixPtrs = matrices;
                 reinterpret_cast<void(__cdecl*)(void*, void*, void*, void**, const void* const*, const Matrix4* const*, unsigned,
@@ -640,13 +651,15 @@ void TestReflectiveRender()
                                               const void*, unsigned, int, int)>(const_cast<void*>(fn))(
                     material, Display(), viewBytes, chunkBytes, lights[0], &modelView, 3, indices, 2, 4, -1);
             }
-            (void)module;
+            Check(cameraBytes[0x25c] == 0, "Reflective camera cache refreshed");
         };
         call(ours, f0);
         const LightingCall l0 = lighting;
         const int dc0 = displayCallCount;
-        const DisplayCall d0[8] = {displayCalls[0], displayCalls[1], displayCalls[2], displayCalls[3],
-                                   displayCalls[4], displayCalls[5], displayCalls[6], displayCalls[7]};
+        DisplayCall d0[64];
+        std::memcpy(d0, displayCalls, dc0 * sizeof(DisplayCall));
+        Matrix4 cached;
+        std::memcpy(&cached, cameraBytes + 0x1b8, sizeof cached);
         const int rc0 = renderCalls, pc0 = primitiveCalls;
         const unsigned ni0 = lastNumIndices, np0 = lastNumPrimitives;
         call(orig, f1);
@@ -657,22 +670,45 @@ void TestReflectiveRender()
                   l1.program == program1 && l0.opacityBits == l1.opacityBits && l0.flag == l1.flag,
               "Reflective render lighting");
         Check(dc0 == displayCallCount, "Reflective render display calls");
-        bool sameCalls = true;
-        for (int j = 0; j < dc0 && j < 8; ++j)
-            if (d0[j].slot != displayCalls[j].slot) sameCalls = false;
-        Check(sameCalls, "Reflective render display slots");
+        CheckBytes(&cached, cameraBytes + 0x1b8, sizeof cached, "Reflective camera transform");
+        int matrices = 0;
+        for (int j = 0; j < dc0 && j < displayCallCount; ++j) {
+            Check(d0[j].slot == displayCalls[j].slot, "Reflective render display slots");
+            if (d0[j].slot == 0x64 || d0[j].slot == 0x74) {
+                ++matrices;
+                if (d0[j].slot == 0x74) Check(d0[j].arg0 == displayCalls[j].arg0, "cube texture unit");
+                CheckBytes(&d0[j].matrix, &displayCalls[j].matrix, sizeof(Matrix4), "cube matrix");
+            }
+        }
+        Check(matrices == (cube ? (i == 1 ? 6 : 2) : 0), "Reflective cube matrix calls");
         Check(rc0 == renderCalls && pc0 == primitiveCalls && ni0 == lastNumIndices && np0 == lastNumPrimitives,
               "Reflective render chunk calls");
     }
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Plugin resource construction: fake kernel with a real RenderingCacheManager at +0x6c and a display at +0x7c.
+// Plugin resource construction.
 
 // The real cache manager's ring is only valid inside a RenderKernel; the factories only ask it for a cache by name,
 // so the imports are replaced with a miss + a no-op insert (the caches themselves are the real objects).
 Jet::RenderingCache* __cdecl StubFindCache(void*, const Jet::PString*) { return nullptr; }
 void __cdecl StubAddCache(void*, Jet::RenderingCache*) {}
+
+// TextureArgs copies the constructor's stack padding after each TexArg::minus. Compare every defined byte.
+void CheckDescriptor(const void* a, const void* b)
+{
+    const bool local = ModuleOf(a) == ours && ModuleOf(b) == orig;
+    Check(local, "plugin descriptor owner");
+    if (!local) return;
+    unsigned char left[sizeof(Jet::TextureArgs)], right[sizeof(Jet::TextureArgs)];
+    std::memcpy(left, a, sizeof left);
+    std::memcpy(right, b, sizeof right);
+    for (unsigned off = 0xc; off < 0x3c; off += sizeof(Jet::TexArg)) {
+        std::memset(left + off + 1, 0, 3);
+        std::memset(right + off + 1, 0, 3);
+    }
+    CheckBytes(left, right, sizeof left, "plugin TextureArgs");
+}
 
 void TestPluginResources()
 {
@@ -682,25 +718,45 @@ void TestPluginResources()
     void* const f1 = PatchImport(orig, kFind, reinterpret_cast<void*>(StubFindCache));
     void* const a0 = PatchImport(ours, kAdd, reinterpret_cast<void*>(StubAddCache));
     void* const a1 = PatchImport(orig, kAdd, reinterpret_cast<void*>(StubAddCache));
-    if (!f0 || !f1 || !a0 || !a1) {
-        std::printf("skip plugin resources: imports not patched\n");
-        return;
-    }
+    Check(f0 && f1 && a0 && a1, "plugin cache imports");
+    if (!f0 || !f1 || !a0 || !a1) return;
 
     alignas(16) unsigned char kernelA[0x100];
     alignas(16) unsigned char kernelB[0x100];
-    struct PluginInfo { const char* cls; int size; bool isAutoTex; };
-    const PluginInfo plugins[8] = {
-        {"NoTextureMaterialPlugin", 0x2c, false},
-        {"OneTextureMaterialPlugin", 0x34, false},
-        {"OneTextureNoAlphaMaterialPlugin", 0x34, false},
-        {"ColorOneTextureMaterialPlugin", 0x34, false},
-        {"GenericShaderMaterialPlugin", 0x28, false},
-        {"MVHSelectMaterialPlugin", 0x5c, false},
-        {"ReflectiveMaterialPlugin", 0x5c, false},
-        {"GlossMaterialPlugin", 0x5c, false},
+    struct PluginInfo { const char* cls; int stages; int fail; };
+    const PluginInfo plugins[] = {
+        {"NoTextureMaterialPlugin", 1, 0},
+        {"OneTextureMaterialPlugin", 1, 0},
+        {"OneTextureNoAlphaMaterialPlugin", 1, 0},
+        {"ColorOneTextureMaterialPlugin", 1, 0},
+        {"GenericShaderMaterialPlugin", 0, 0},
+        {"MVHSelectMaterialPlugin", 2, 0},
+        {"ReflectiveMaterialPlugin", 3, 0},
+        {"GlossMaterialPlugin", 3, 0},
+        {"ReflectiveMaterialPlugin", 2, 2},
+        {"ReflectiveMaterialPlugin", 3, 3},
+        {"GlossMaterialPlugin", 2, 2},
+        {"GlossMaterialPlugin", 3, 3},
     };
-    for (int i = 0; i < 8; ++i) {
+    const auto release = Proc<bool(__thiscall*)(void*)>(GetModuleHandleA("KernelStandard_7c.dll"),
+        "?ReleaseReference@ReferenceCount@Jet@@QBE_NXZ", "KernelStandard");
+    const void* descriptors[16][2]{};
+    int seen = 0;
+    auto compare = [&](const void* left, const void* right) {
+        CheckDescriptor(left, right);
+        for (int i = 0; i < seen; ++i) {
+            if (descriptors[i][0] == left || descriptors[i][1] == right) {
+                Check(descriptors[i][0] == left && descriptors[i][1] == right, "plugin descriptor identity");
+                return;
+            }
+        }
+        Check(seen < 16, "plugin descriptor count");
+        if (seen < 16) {
+            descriptors[seen][0] = left;
+            descriptors[seen++][1] = right;
+        }
+    };
+    for (const PluginInfo& info : plugins) {
         std::memset(kernelA, 0, sizeof kernelA);
         std::memset(kernelB, 0, sizeof kernelB);
         *reinterpret_cast<void**>(kernelA + 0x7c) = Display();
@@ -710,42 +766,77 @@ void TestPluginResources()
         std::memset(a, 0xcd, sizeof a);
         std::memset(b, 0xcd, sizeof b);
         // Construct through the exported default constructor (base ctor only registers; no manager needed).
-        std::snprintf(nameBuffer, sizeof nameBuffer, "??0%s@Jet@@QAE@XZ", plugins[i].cls);
+        std::snprintf(nameBuffer, sizeof nameBuffer, "??0%s@Jet@@QAE@XZ", info.cls);
         auto ctor0 = Proc<void(__thiscall*)(void*)>(ours, nameBuffer, "ours");
         auto ctor1 = Proc<void(__thiscall*)(void*)>(orig, nameBuffer, "orig");
         ctor0(a);
         ctor1(b);
-        // The exported CreatePluginResources (non-virtual for the one-texture family, virtual for Std-only).
+        const bool noTexture = std::strcmp(info.cls, "NoTextureMaterialPlugin") == 0;
+        const bool color = std::strcmp(info.cls, "ColorOneTextureMaterialPlugin") == 0;
         std::snprintf(nameBuffer, sizeof nameBuffer, "?CreatePluginResources@%s@Jet@@IBAXPAVRenderKernel@2@@Z",
-                      plugins[i].cls);
-        void* const cp0 = Optional(ours, nameBuffer);
-        void* const cp1 = Optional(orig, nameBuffer);
-        if (!cp0 || !cp1) { // StdMaterialPlugin's is MBAX (protected virtual); try that form
-            std::snprintf(nameBuffer, sizeof nameBuffer, "?CreatePluginResources@%s@Jet@@MBAXPAVRenderKernel@2@@Z",
-                          plugins[i].cls);
-        }
-        if (!cp0 || !cp1) continue;
-        ResetDisplay();
-        reinterpret_cast<void(__cdecl*)(void*, void*)>(cp0)(a, kernelA);
+                      color ? "OneTextureMaterialPlugin" : info.cls);
+        auto create = [&](HMODULE module, unsigned char* plugin, void* kernel) {
+            ResetDisplay();
+            if (!noTexture) {
+                Proc<void(__cdecl*)(void*, void*)>(module, nameBuffer, info.cls)(plugin, kernel);
+                return;
+            }
+            // NoTexture builds its stage inside CreateInstance. Keep the factory library referenced during release.
+            int library[6]{0, 0, 1};
+            *reinterpret_cast<void**>(plugin + 0x18) = library;
+            auto factory = Proc<unsigned char*(__cdecl*)(void*, void*, void*)>(module,
+                "?CreateInstance@NoTextureMaterialPlugin@Jet@@UBAPAVMaterial@2@PAVMaterialManager@2@PAVRenderKernel@2@@Z",
+                info.cls);
+            unsigned char* material = factory(plugin, nullptr, kernel);
+            Check(material && *reinterpret_cast<void**>(material + 0x9c) == &stageResults[0] && library[2] == 2,
+                  "NoTexture material stage and factory");
+            if (material) Check(release(material + 0xa4) && library[2] == 1, "NoTexture material release");
+            *reinterpret_cast<void**>(plugin + 0x18) = nullptr;
+        };
+        failStage = info.fail;
+        create(ours, a, kernelA);
         const int calls0 = displayCallCount;
-        ResetDisplay();
-        reinterpret_cast<void(__cdecl*)(void*, void*)>(cp1)(b, kernelB);
-        Check(calls0 == displayCallCount, "plugin resource stage calls");
+        DisplayCall calls[64];
+        std::memcpy(calls, displayCalls, calls0 * sizeof(DisplayCall));
+        create(orig, b, kernelB);
+        Check(calls0 == displayCallCount && calls0 == info.stages + (info.fail == 3), "plugin resource stage calls");
+        for (int j = 0; j < calls0 && j < displayCallCount; ++j) {
+            const DisplayCall& other = displayCalls[j];
+            Check(calls[j].slot == other.slot, "plugin stage slot");
+            if (j < info.stages) {
+                Check(calls[j].slot == 0x11c && calls[j].arg0 == other.arg0, "plugin stage index");
+                compare(calls[j].p0, other.p0);
+                compare(calls[j].p1, other.p1);
+            } else {
+                Check(calls[j].slot == 0x124 && calls[j].p0 == other.p0 && other.p0 == &stageResults[1],
+                      "plugin failed second stage releases first");
+            }
+        }
+        if (info.stages > 1)
+            CheckBytes(a + 0x2c, b + 0x2c, 0x30, "plugin context count, stages and display");
         // cache slots at +0x20/+0x24/+0x28 are non-null on both (the objects differ, their priority/name must not)
         for (unsigned off = 0x20; off <= 0x28; off += 4) {
             const bool present0 = *reinterpret_cast<void**>(a + off) != nullptr;
             const bool present1 = *reinterpret_cast<void**>(b + off) != nullptr;
             if (present0 != present1) {
-                std::printf("plugin %s +0x%x ours %p orig %p\n", plugins[i].cls, off,
+                std::printf("plugin %s +0x%x ours %p orig %p\n", info.cls, off,
                             *reinterpret_cast<void**>(a + off), *reinterpret_cast<void**>(b + off));
             }
             Check(present0 == present1, "plugin resource cache");
         }
         // calling again must reuse the slots (same pointers)
         void* const keep = *reinterpret_cast<void**>(a + 0x20);
-        reinterpret_cast<void(__cdecl*)(void*, void*)>(cp0)(a, kernelA);
-        Check(*reinterpret_cast<void**>(a + 0x20) == keep, "plugin resource reuse");
+        failStage = 0;
+        create(ours, a, kernelA);
+        const int retryCalls = displayCallCount;
+        create(orig, b, kernelB);
+        Check(*reinterpret_cast<void**>(a + 0x20) == keep && retryCalls == displayCallCount,
+              "plugin resource reuse");
+        std::snprintf(nameBuffer, sizeof nameBuffer, "??1%s@Jet@@UAE@XZ", info.cls);
+        Proc<void(__thiscall*)(void*)>(ours, nameBuffer, info.cls)(a);
+        Proc<void(__thiscall*)(void*)>(orig, nameBuffer, info.cls)(b);
     }
+    Check(seen == 16, "all eight plugin descriptor pairs");
 }
 
 }  // namespace
@@ -789,7 +880,10 @@ int main(int argc, char** argv)
     TestData();
     TestVtableDispatch();
     TestDestructors();
-    for (int round = 0; round < rounds; ++round) TestReflectiveRender();
+    for (int round = 0; round < rounds; ++round) {
+        TestReflectiveRender(false, false);
+        TestReflectiveRender(true, (round & 1) != 0);
+    }
     TestPluginResources();
 
     std::printf("%llu checks, %llu mismatches\n", checks, bad);

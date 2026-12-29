@@ -7,22 +7,18 @@
 // which is also what GetProcAddress returns to the outside).
 //
 // The behaviour below follows the U5a assembly: the same member offsets, the same U4 cache APIs, the same RenderSystem
-// calls and the same x87/SSE orders. The plugin factories are the wave-4 blocker made possible by U4's local cache
-// constructors and cache IDs; the only thing they still take from Render3DCore_7c_orig.dll is the address of the
-// texture-stage descriptor statics (0x100dcd60 etc.) that Display slot 0x11c builds a stage from - they are anonymous
-// .bss objects built by the original's static init and are not exported.
+// calls and the same x87/SSE orders. The plugin factories own the static color/alpha pairs built by RenderSystem.
 #include <jet/Geometry.h>
 #include <jet/Render3DCoreCamera.h>
 #include <jet/Render3DCoreCaches.h>
 #include <jet/Render3DCoreMaterials.h>
+#include <jet/RenderTypes.h>
 #include <jet/RenderSystem.h>
 #include <jet/VCall.h>
 
 #include <windows.h>
 
 #include <cstddef>
-#include <cstring>
-#include <xmmintrin.h>
 
 namespace Jet {
 
@@ -39,21 +35,12 @@ const T& Field(const void* p, unsigned offset)
     return *reinterpret_cast<const T*>(static_cast<const unsigned char*>(p) + offset);
 }
 
-HMODULE OriginalModule()
-{
-    static HMODULE module = [] {
-        HMODULE m = GetModuleHandleA("Render3DCore_7c_orig.dll");
-        return m ? m : LoadLibraryA("Render3DCore_7c_orig.dll");
-    }();
-    return module;
-}
-
 HMODULE ThisModule()
 {
     static HMODULE module = [] {
         HMODULE h = nullptr;
         GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                           reinterpret_cast<LPCSTR>(&OriginalModule), &h);
+                           reinterpret_cast<LPCSTR>(&ThisModule), &h);
         return h;
     }();
     return module;
@@ -63,14 +50,6 @@ template <class F>
 F Proc(HMODULE module, const char* name)
 {
     return module ? reinterpret_cast<F>(GetProcAddress(module, name)) : nullptr;
-}
-
-// The original's static texture-stage descriptors, addressed by their RVA in Render3DCore_7c_orig.dll.
-void* OriginalRva(unsigned int rva)
-{
-    HMODULE const module = OriginalModule();
-    return module ? reinterpret_cast<void*>(reinterpret_cast<unsigned char*>(module) + (rva - 0x10000000u))
-                  : nullptr;
 }
 
 void ReleaseCache(void* cache)
@@ -112,57 +91,6 @@ void FreeTextureRing(void* headSlot)
         block = next;
         if (!block || block == first) break;
     }
-}
-
-// 0x1001ab30: out = a * b with the assembly's SSE operand order (the first product of every ADDSS survives a NaN).
-void MultiplyMatrices(Matrix4& out, const Matrix4& a, const Matrix4& b)
-{
-    float result[16];
-    for (int row = 0; row < 4; ++row) {
-        for (int column = 0; column < 4; ++column) {
-            __m128 value = _mm_mul_ss(_mm_load_ss(&a.m[row * 4 + 1]), _mm_load_ss(&b.m[4 + column]));
-            value = _mm_add_ss(value, _mm_mul_ss(_mm_load_ss(&a.m[row * 4 + 3]), _mm_load_ss(&b.m[12 + column])));
-            value = _mm_add_ss(value, _mm_mul_ss(_mm_load_ss(&a.m[row * 4 + 2]), _mm_load_ss(&b.m[8 + column])));
-            value = _mm_add_ss(value, _mm_mul_ss(_mm_load_ss(&a.m[row * 4 + 0]), _mm_load_ss(&b.m[column])));
-            _mm_store_ss(&result[row * 4 + column], value);
-        }
-    }
-    std::memcpy(out.m, result, sizeof result);
-}
-
-// 0x1001aaf0: out = cubeMatrix * viewTransform.
-void MultiplyCubeMatrix(Matrix4& out, const Matrix4& cubeMatrix, const Matrix4& viewTransform)
-{
-    Matrix4 copy = viewTransform;
-    MultiplyMatrices(out, cubeMatrix, copy);
-}
-
-// The camera's cell-space view transform (0x10009f80): a 4x3 transform the original transposes into a Matrix4 with
-// the last row (0,0,0,1) before the cube multiply.
-const Matrix4* CellSpaceViewTransform(Camera* camera)
-{
-    using F = const Matrix4*(__cdecl*)(const Camera*);
-    static F fn = Proc<F>(OriginalModule(), "?GetCellSpaceViewTransform@Camera@Jet@@QBAABVMatrix4@2@XZ");
-    if (!fn) return nullptr;
-    return fn(camera);
-}
-
-void BuildCellSpaceMatrix(Matrix4& matrix, const float* source)
-{
-    std::memset(&matrix, 0, sizeof matrix);
-    matrix.m[0] = source[0];
-    matrix.m[1] = source[4];
-    matrix.m[2] = source[8];
-    matrix.m[4] = source[1];
-    matrix.m[5] = source[5];
-    matrix.m[6] = source[9];
-    matrix.m[8] = source[2];
-    matrix.m[9] = source[6];
-    matrix.m[10] = source[10];
-    matrix.m[12] = source[3];
-    matrix.m[13] = source[7];
-    matrix.m[14] = source[11];
-    matrix.m[15] = 1.0f;
 }
 
 }  // namespace
@@ -628,15 +556,86 @@ void* EnsureCache(void* self, void* kernel, unsigned fieldOffset, const PString&
     void* const memory = Alloc::New(sizeof(Cache));
     Cache* const cache = memory ? Construct<Cache>(memory) : nullptr;
     slot = cache;
-    if (cache) manager.AddCache(cache);
+    manager.AddCache(cache);
     return slot;
 }
 
-// The display's texture-stage node from the original's two static descriptors (Display slot 0x11c).
-void* BuildStage(Display* display, unsigned int firstRva, unsigned int secondRva)
+// 0x1007a310..0x1007b1e0: each material has its own pair, even when the operations are identical.
+struct StagePair {
+    TextureArgs color, alpha;
+};
+
+const auto replace = static_cast<DTexFuncType>(0);
+const auto modulate = static_cast<DTexFuncType>(1);
+const auto add = static_cast<DTexFuncType>(2);
+const auto interpolate = static_cast<DTexFuncType>(7);
+const TexArg prevColor{false, {}, MODE_COLOR, static_cast<Source>(0)};
+const TexArg prevAlpha{false, {}, MODE_ALPHA, static_cast<Source>(0)};
+const TexArg primColor{false, {}, MODE_COLOR, static_cast<Source>(1)};
+const TexArg primAlpha{false, {}, MODE_ALPHA, static_cast<Source>(1)};
+const TexArg texColor{false, {}, MODE_COLOR, static_cast<Source>(2)};
+const TexArg texAlpha{false, {}, MODE_ALPHA, static_cast<Source>(2)};
+const TexArg constColor{false, {}, MODE_COLOR, static_cast<Source>(3)};
+const TexArg constAlpha{false, {}, MODE_ALPHA, static_cast<Source>(3)};
+const TexArg unused{false, {}, MODE_NONE, static_cast<Source>(3)};
+
+StagePair ModulatedTexture()
 {
-    if (!display) return nullptr;
-    return Slot<void*>(display, 0x11c, 0, OriginalRva(firstRva), OriginalRva(secondRva));
+    return {{0, 2, MODE_COLOR, modulate, prevColor, texColor, unused, unused},
+            {0, 1, MODE_ALPHA, modulate, prevAlpha, texAlpha, unused, unused}};
+}
+
+const StagePair glossStages[] = {
+    ModulatedTexture(),
+    {{1, 1, MODE_COLOR, interpolate, texColor, prevColor, prevAlpha, unused},
+     {1, 1, MODE_ALPHA, replace, primAlpha, unused, unused, unused}},
+};
+const StagePair mvhStage{
+    {0, 1, MODE_COLOR, modulate, constColor, texColor, unused, unused},
+    {0, 1, MODE_ALPHA, replace, constAlpha, unused, unused, unused}};
+const StagePair noTextureStage{
+    {0, 1, MODE_COLOR, add, primColor, primColor, unused, unused},
+    {0, 1, MODE_ALPHA, replace, prevAlpha, unused, unused, unused}};
+const StagePair oneTextureStage = ModulatedTexture();
+const StagePair noAlphaStage = ModulatedTexture();
+const StagePair reflectiveStages[] = {
+    {{0, 2, MODE_COLOR, modulate, prevColor, texColor, unused, unused},
+     {0, 1, MODE_ALPHA, replace, prevAlpha, unused, unused, unused}},
+    {{1, 1, MODE_COLOR, interpolate, texColor, prevColor, constColor, unused},
+     {1, 1, MODE_ALPHA, replace, prevAlpha, unused, unused, unused}},
+};
+
+void* BuildStage(Display* display, int index, const StagePair& stage)
+{
+    return Slot<void*>(display, 0x11c, index, &stage.color, &stage.alpha);
+}
+
+void CreateTextureResources(void* self, RenderKernel* kernel, const StagePair& pair)
+{
+    if (!kernel) return;
+    EnsureCache<MaterialChunkCache>(self, kernel, 0x20, MaterialChunkCache::MaterialChunkCacheID);
+    EnsureCache<AlphaMaskCache>(self, kernel, 0x24, AlphaMaskCache::AlphaMaskCacheID);
+    EnsureCache<AlphaBlendCache>(self, kernel, 0x28, AlphaBlendCache::AlphaBlendCacheID);
+    void*& stage = Field<void*>(self, 0x2c);
+    if (!stage) {
+        Display* const display = Field<Display*>(kernel, 0x7c);
+        Field<Display*>(self, 0x30) = display;
+        stage = BuildStage(display, 0, pair);
+    }
+}
+
+void CreateCubeStages(void* self, RenderKernel* kernel, const StagePair (&stages)[2])
+{
+    if (!kernel || Field<unsigned int>(self, 0x34)) return;
+    Display*& display = Field<Display*>(self, 0x58);
+    display = Field<Display*>(kernel, 0x7c);
+    void*& first = Field<void*>(self, 0x38);
+    first = BuildStage(display, 0, stages[0]);
+    if (!first) return;
+    void*& second = Field<void*>(self, 0x3c);
+    second = BuildStage(display, 1, stages[1]);
+    if (!second) Slot<void>(display, 0x124, first);
+    Field<unsigned int>(self, 0x34) = 2;
 }
 
 void AssignPlugin(void* material, void* plugin)
@@ -661,8 +660,9 @@ F LocalProc(const char* name) { return Proc<F>(ThisModule(), name); }
 }  // namespace
 
 // NoTexture: caches {+0x20 blend, +0x24 chunk} and one stage {+0x28 stage, +0x2c display}.
-Material* __cdecl NoTextureMaterialPlugin::CreateInstance(MaterialManager* manager, RenderKernel* kernel) const
+void __cdecl NoTextureMaterialPlugin::CreatePluginResources(RenderKernel* kernel) const
 {
+    if (!kernel) return;
     void* const self = const_cast<NoTextureMaterialPlugin*>(this);
     EnsureCache<AlphaBlendCache>(self, kernel, 0x20, AlphaBlendCache::AlphaBlendCacheID);
     EnsureCache<MaterialChunkCache>(self, kernel, 0x24, MaterialChunkCache::MaterialChunkCacheID);
@@ -670,8 +670,14 @@ Material* __cdecl NoTextureMaterialPlugin::CreateInstance(MaterialManager* manag
     if (!stage) {
         Display* const display = Field<Display*>(kernel, 0x7c);
         Field<void*>(self, 0x2c) = static_cast<void*>(display);
-        stage = BuildStage(display, 0xDCD60, 0xDCDA8);
+        stage = BuildStage(display, 0, noTextureStage);
     }
+}
+
+Material* __cdecl NoTextureMaterialPlugin::CreateInstance(MaterialManager* manager, RenderKernel* kernel) const
+{
+    void* const self = const_cast<NoTextureMaterialPlugin*>(this);
+    CreatePluginResources(kernel);
     static MaterialCtor3 ctor = LocalProc<MaterialCtor3>(
         "??0NoTextureMaterial@Jet@@QAE@PAVMaterialManager@1@PAVMaterialChunkCache@1@PAVAlphaBlendCache@1@@Z");
     void* const memory = Alloc::New(0xac);
@@ -683,22 +689,12 @@ Material* __cdecl NoTextureMaterialPlugin::CreateInstance(MaterialManager* manag
     return static_cast<Material*>(material);
 }
 
-void __cdecl NoTextureMaterialPlugin::CreatePluginResources(RenderKernel*) const {}
 bool __cdecl NoTextureMaterialPlugin::IsSupported(Display*, PString&) { return true; }
 
 // OneTexture family: caches {+0x20 chunk, +0x24 mask, +0x28 blend} and one stage {+0x2c stage, +0x30 display}.
 void __cdecl OneTextureMaterialPlugin::CreatePluginResources(RenderKernel* kernel) const
 {
-    void* const self = const_cast<OneTextureMaterialPlugin*>(this);
-    EnsureCache<MaterialChunkCache>(self, kernel, 0x20, MaterialChunkCache::MaterialChunkCacheID);
-    EnsureCache<AlphaMaskCache>(self, kernel, 0x24, AlphaMaskCache::AlphaMaskCacheID);
-    EnsureCache<AlphaBlendCache>(self, kernel, 0x28, AlphaBlendCache::AlphaBlendCacheID);
-    void*& stage = Field<void*>(self, 0x2c);
-    if (!stage) {
-        Display* const display = Field<Display*>(kernel, 0x7c);
-        Field<void*>(self, 0x30) = static_cast<void*>(display);
-        stage = BuildStage(display, 0xDCE08, 0xDCE50);
-    }
+    CreateTextureResources(const_cast<OneTextureMaterialPlugin*>(this), kernel, oneTextureStage);
 }
 
 Material* __cdecl OneTextureMaterialPlugin::CreateInstance(MaterialManager* manager, RenderKernel* kernel) const
@@ -722,16 +718,7 @@ bool __cdecl OneTextureMaterialPlugin::IsSupported(Display*, PString&) { return 
 
 void __cdecl OneTextureNoAlphaMaterialPlugin::CreatePluginResources(RenderKernel* kernel) const
 {
-    void* const self = const_cast<OneTextureNoAlphaMaterialPlugin*>(this);
-    EnsureCache<MaterialChunkCache>(self, kernel, 0x20, MaterialChunkCache::MaterialChunkCacheID);
-    EnsureCache<AlphaMaskCache>(self, kernel, 0x24, AlphaMaskCache::AlphaMaskCacheID);
-    EnsureCache<AlphaBlendCache>(self, kernel, 0x28, AlphaBlendCache::AlphaBlendCacheID);
-    void*& stage = Field<void*>(self, 0x2c);
-    if (!stage) {
-        Display* const display = Field<Display*>(kernel, 0x7c);
-        Field<void*>(self, 0x30) = static_cast<void*>(display);
-        stage = BuildStage(display, 0xDCEB0, 0xDCEF8);
-    }
+    CreateTextureResources(const_cast<OneTextureNoAlphaMaterialPlugin*>(this), kernel, noAlphaStage);
 }
 
 Material* __cdecl OneTextureNoAlphaMaterialPlugin::CreateInstance(MaterialManager* manager,
@@ -802,7 +789,7 @@ void __cdecl MVHSelectMaterialPlugin::CreatePluginResources(RenderKernel* kernel
     if (!kernel || Field<unsigned int>(self, 0x34)) return;
     Display* const display = Field<Display*>(kernel, 0x7c);
     Field<void*>(self, 0x58) = static_cast<void*>(display);
-    Field<void*>(self, 0x38) = BuildStage(display, 0xDCCB8, 0xDCD00);
+    Field<void*>(self, 0x38) = BuildStage(display, 0, mvhStage);
     Field<unsigned int>(self, 0x34) = 1;
 }
 
@@ -828,18 +815,8 @@ bool __cdecl MVHSelectMaterialPlugin::IsSupported(Display*, PString&) { return t
 // Reflective/Gloss: the one-texture caches plus two context stages {+0x38/+0x3c, count +0x34, display +0x58}.
 void __cdecl ReflectiveMaterialPlugin::CreatePluginResources(RenderKernel* kernel) const
 {
-    void* const self = const_cast<ReflectiveMaterialPlugin*>(this);
     OneTextureMaterialPlugin::CreatePluginResources(kernel);
-    if (!kernel || Field<unsigned int>(self, 0x34)) return;
-    Display* const display = Field<Display*>(kernel, 0x7c);
-    Field<void*>(self, 0x58) = static_cast<void*>(display);
-    void* const first = BuildStage(display, 0xDCF60, 0xDCFA8);
-    Field<void*>(self, 0x38) = first;
-    if (!first) return;
-    void* const second = BuildStage(display, 0xDCFF0, 0xDD038);
-    Field<void*>(self, 0x3c) = second;
-    if (!second) Slot<void>(display, 0x124, first);
-    Field<unsigned int>(self, 0x34) = 2;
+    CreateCubeStages(const_cast<ReflectiveMaterialPlugin*>(this), kernel, reflectiveStages);
 }
 
 Material* __cdecl ReflectiveMaterialPlugin::CreateInstance(MaterialManager* manager, RenderKernel* kernel) const
@@ -866,18 +843,8 @@ bool __cdecl ReflectiveMaterialPlugin::IsSupported(Display* display, PString& re
 
 void __cdecl GlossMaterialPlugin::CreatePluginResources(RenderKernel* kernel) const
 {
-    void* const self = const_cast<GlossMaterialPlugin*>(this);
     OneTextureMaterialPlugin::CreatePluginResources(kernel);
-    if (!kernel || Field<unsigned int>(self, 0x34)) return;
-    Display* const display = Field<Display*>(kernel, 0x7c);
-    Field<void*>(self, 0x58) = static_cast<void*>(display);
-    void* const first = BuildStage(display, 0xDCAC8, 0xDCB10);
-    Field<void*>(self, 0x38) = first;
-    if (!first) return;
-    void* const second = BuildStage(display, 0xDCB58, 0xDCBA0);
-    Field<void*>(self, 0x3c) = second;
-    if (!second) Slot<void>(display, 0x124, first);
-    Field<unsigned int>(self, 0x34) = 2;
+    CreateCubeStages(const_cast<GlossMaterialPlugin*>(this), kernel, glossStages);
 }
 
 Material* __cdecl GlossMaterialPlugin::CreateInstance(MaterialManager* manager, RenderKernel* kernel) const
@@ -911,55 +878,39 @@ void __cdecl StdMaterialPlugin::CreatePluginResources(RenderKernel* kernel) cons
     EnsureCache<AlphaMaskCache>(self, kernel, 0x28, AlphaMaskCache::AlphaMaskCacheID);
 }
 
-// AutoTex's plugin stays forwarded: its vtable has a key-function problem under this compiler (the class defines no
-// constructor of its own and MSVC emits no vftable), and forcing one would import StdMaterialPlugin's default ctor,
-// which the original does not export. See notes/agents/u5a_final.md.
-
-
 // ---------------------------------------------------------------------------------------------------------------
-// ReflectiveMaterial's render paths (wave 4 left them forwarded: they need the cell-space cube matrix and the
-// ChangeTexGen path below). The flow is the one-texture body with the cube-map state in the middle.
+// ReflectiveMaterial render paths.
 
 namespace {
 
 float ChunkOpacity(const GeometryChunk* chunk) { return Field<float>(chunk, 0x3c); }
-float MaterialOpacity(const Material* material) { return Field<float>(material, 0x80); }
-
-const VertexProgram* ChunkProgram(GeometryChunk* chunk)
-{
-    return chunk ? chunk->GetVertexProgram(0) : nullptr;
-}
-
 // Camera::cachedViewTransform (+0x1b8), updated when the dirty byte at +0x25c is set.
 const Matrix4* ViewMatrix(ViewPort* view)
 {
-    if (!view) return nullptr;
-    Camera* const camera = Field<Camera*>(view, 0x20);
-    if (!camera) return nullptr;
-    if (Field<unsigned char>(camera, 0x25c)) {
-        struct CameraAccess : Camera {
-            void Update() const { UpdateCachedViewTransform(); }
-        };
-        reinterpret_cast<const CameraAccess*>(camera)->Update();
-    }
-    return &Field<Matrix4>(camera, 0x1b8);
+    return view ? &view->GetCamera()->GetCellSpaceViewTransform() : nullptr;
 }
 
-// The cube-map branch of RenderChunk/RenderPrimitives: build the transposed cell-space transform, multiply it by
-// the material's cube matrix and hand the result to Display slots 0x64 and 0x74.
-void ApplyCubeMatrix(const ReflectiveMaterial* material, Display* display, ViewPort* view)
+// Transpose just the rotation; the source's translation and fourth column do not participate.
+void ApplyCubeMatrix(const ReflectiveMaterial* material, Display* display, const Matrix4& transform)
 {
-    if (!display || !view) return;
-    Camera* const camera = Field<Camera*>(view, 0x20);
-    if (!camera) return;
-    const Matrix4* const cell = CellSpaceViewTransform(camera);
-    if (!cell) return;
-    Matrix4 base;
-    BuildCellSpaceMatrix(base, cell->m);
-    Matrix4 result;
-    MultiplyCubeMatrix(result, Field<Matrix4>(material, 0xbc), base);
+    const float* m = transform.m;
+    const Matrix4 rotation{{m[0], m[4], m[8],  0.0f,
+                            m[1], m[5], m[9],  0.0f,
+                            m[2], m[6], m[10], 0.0f,
+                            0.0f, 0.0f, 0.0f,  1.0f}};
+    Matrix4 result = CameraDetail::MultiplyMatrix(rotation, Field<Matrix4>(material, 0xbc));
     Slot<void>(display, 0x64, &result);
     Slot<void>(display, 0x74, 1, &result);
+}
+
+void ApplyTextureCoordinates(const ReflectiveMaterial* material, Display* display, ViewPort* view,
+                             GeometryChunk* chunk, const Matrix4* modelView)
+{
+    const bool cube = material->cubeTexture.Get()->GetDimension() == static_cast<TextureDimension>(1);
+    if (!(material->flags2 & 1) && !cube)
+        ReflectiveMaterial::SetSphericalTexureCoordinates(chunk, modelView);
+    else if (view && (material->flags2 & 2) && material->cubeTexture.Get()->IsAvailable() && cube)
+        ApplyCubeMatrix(material, display, *ViewMatrix(view));
 }
 
 }  // namespace
@@ -969,28 +920,13 @@ void __cdecl ReflectiveMaterial::RenderChunk(Display* display, ViewPort* view, G
                                             int pass) const
 {
     (void)pass;
-    const VertexProgram* const program = ChunkProgram(chunk);
+    const VertexProgram* const program = chunk->GetVertexProgram(0);
     SetDisplayState(display, program == nullptr);
-    float opacity;
-    if (chunk) {
-        opacity = ChunkOpacity(chunk) * MaterialOpacity(this);
-        const Matrix4* const cameraView = ViewMatrix(view);
-        SetLightingState(display, cameraView, chunk, program, lights, modelView, opacity, false);
-    } else {
-        opacity = MaterialOpacity(this) * ChunkOpacity(chunk);
-        SetLightingState(display, nullptr, chunk, program, lights, modelView, opacity, false);
-    }
-
-    const int combiners = Slot<int>(display, 0x2c);
-    if ((flags2 & 1) || combiners == 1) {
-        if (chunk && (flags2 & 2) && Slot<bool>(display, 0xc) && combiners == 1)
-            ApplyCubeMatrix(this, display, view);
-    } else {
-        SetSphericalTexureCoordinates(chunk, modelView);
-    }
-
+    const float alpha = opacity * ChunkOpacity(chunk);
+    SetLightingState(display, ViewMatrix(view), chunk, program, lights, modelView, alpha, false);
+    ApplyTextureCoordinates(this, display, view, chunk, modelView);
     Slot<void>(display, 0x54, modelView);
-    if (chunk) chunk->RenderGeometry(display, view, program, true, 0);
+    chunk->RenderGeometry(display, view, program, true, 0);
     Slot<void>(display, 0x78, 1);
     ClearDisplayState(display);
 }
@@ -1001,29 +937,13 @@ void __cdecl ReflectiveMaterial::RenderPrimitives(Display* display, ViewPort* vi
                                                  unsigned int numPrimitives, DPrimitive primitive, int pass) const
 {
     (void)pass;
-    const VertexProgram* const program = ChunkProgram(chunk);
+    const VertexProgram* const program = chunk->GetVertexProgram(0);
     SetDisplayState(display, program == nullptr);
-    float opacity;
-    if (chunk) {
-        opacity = ChunkOpacity(chunk) * MaterialOpacity(this);
-        const Matrix4* const cameraView = ViewMatrix(view);
-        SetLightingState(display, cameraView, chunk, program, lights, modelView, opacity, false);
-    } else {
-        opacity = MaterialOpacity(this) * ChunkOpacity(chunk);
-        SetLightingState(display, nullptr, chunk, program, lights, modelView, opacity, false);
-    }
-
-    const int combiners = Slot<int>(display, 0x2c);
-    if ((flags2 & 1) || combiners == 1) {
-        if (chunk && (flags2 & 2) && Slot<bool>(display, 0xc) && combiners == 1)
-            ApplyCubeMatrix(this, display, view);
-    } else {
-        SetSphericalTexureCoordinates(chunk, modelView);
-    }
-
+    const float alpha = view ? opacity * ChunkOpacity(chunk) : ChunkOpacity(chunk) * opacity;
+    SetLightingState(display, ViewMatrix(view), chunk, program, lights, modelView, alpha, false);
+    ApplyTextureCoordinates(this, display, view, chunk, modelView);
     Slot<void>(display, 0x54, modelView);
-    if (chunk)
-        chunk->RenderPrimitives(display, view, program, numIndices, indices, numPrimitives, primitive, true, 0);
+    chunk->RenderPrimitives(display, view, program, numIndices, indices, numPrimitives, primitive, true, 0);
     Slot<void>(display, 0x78, 1);
     ClearDisplayState(display);
 }
@@ -1033,41 +953,31 @@ void __cdecl ReflectiveMaterial::RenderNumChunks(Display* display, ViewPort* vie
                                                 unsigned int numChunks, int pass) const
 {
     (void)pass;
-    VertexProgram const* first = numChunks ? ChunkProgram(chunks[0]) : nullptr;
-    SetDisplayState(display, first == nullptr);
-    const int combiners = Slot<int>(display, 0x2c);
-    const bool cubeStages = Slot<bool>(display, 0xc) != 0;
-    if (numChunks && (flags2 & 2) && cubeStages && combiners == 1)
-        ApplyCubeMatrix(this, display, view);
+    bool wasNull = chunks[0]->GetVertexProgram(0) == nullptr;
+    SetDisplayState(display, wasNull);
+    const bool cube = cubeTexture.Get()->GetDimension() == static_cast<TextureDimension>(1);
+    if (view && (flags2 & 2) && cubeTexture.Get()->IsAvailable() && cube)
+        ApplyCubeMatrix(this, display, *ViewMatrix(view));
 
-    bool wasNull = first == nullptr;
     for (unsigned int i = 0; i < numChunks; ++i) {
         GeometryChunk* const chunk = chunks[i];
-        const VertexProgram* const program = ChunkProgram(chunk);
         const Matrix4* const modelView = modelViews[i];
+        if (!(flags2 & 1) && !cube)
+            SetSphericalTexureCoordinates(chunk, modelView);
+        else if (view && cubeTexture.Get()->IsAvailable() && cube)
+            ApplyCubeMatrix(this, display, *modelView);
+
+        const VertexProgram* const program = chunk->GetVertexProgram(0);
         const bool isNull = program == nullptr;
         if (isNull != wasNull) {
             wasNull = isNull;
             U5a2::Reflective_change_tex_gen(this, display, isNull);
         }
 
-        if ((flags2 & 1) || combiners == 1) {
-            if (chunk && cubeStages && combiners == 1) ApplyCubeMatrix(this, display, view);
-        } else {
-            SetSphericalTexureCoordinates(chunk, modelView);
-        }
-
-        float opacity;
-        if (chunk) {
-            opacity = ChunkOpacity(chunk) * MaterialOpacity(this);
-            const Matrix4* const cameraView = ViewMatrix(view);
-            SetLightingState(display, cameraView, chunk, program, lights[i], modelView, opacity, false);
-        } else {
-            opacity = MaterialOpacity(this) * ChunkOpacity(chunk);
-            SetLightingState(display, nullptr, chunk, program, lights[i], modelView, opacity, false);
-        }
+        const float alpha = ChunkOpacity(chunk) * opacity;
+        SetLightingState(display, ViewMatrix(view), chunk, program, lights[i], modelView, alpha, false);
         Slot<void>(display, 0x54, modelView);
-        if (chunk) chunk->RenderGeometry(display, view, program, true, 0);
+        chunk->RenderGeometry(display, view, program, true, 0);
     }
     Slot<void>(display, 0x78, 1);
     ClearDisplayState(display);
