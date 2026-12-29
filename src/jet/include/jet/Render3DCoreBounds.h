@@ -87,8 +87,8 @@ public:
     virtual bool __cdecl TestCollision(const Ray& ray, bool& hit) const;
     virtual bool __cdecl TestCollision(const LineSegment& segment, bool& hit) const;
     // slots 5 and 6
-    virtual void __cdecl OnChildAdded(Particle* child);
     virtual void __cdecl OnChildRemoved(Particle* child);
+    virtual void __cdecl OnChildAdded(Particle* child);
     // slots 9, 8, 7
     virtual void __cdecl SetLocalVolume(const OrientedBox& box);
     virtual void __cdecl SetLocalVolume(const AxisAlignedBox& box);

@@ -121,18 +121,6 @@ inline void** BvTable(void* bv)
     return *reinterpret_cast<void***>(bv);
 }
 
-void BvOnChildAdded(void* bv, Particle* child)
-{
-    using Fn = void(__cdecl*)(void*, Particle*);
-    reinterpret_cast<Fn>(BvTable(bv)[0x18 / 4])(bv, child);
-}
-
-void BvOnChildRemoved(void* bv, Particle* child)
-{
-    using Fn = void(__cdecl*)(void*, Particle*);
-    reinterpret_cast<Fn>(BvTable(bv)[0x14 / 4])(bv, child);
-}
-
 void BvRecalculateSphereVolume(void* bv)
 {
     using Fn = void(__cdecl*)(void*);
@@ -536,7 +524,7 @@ void Particle::Add(Particle* child)
             _tail->_next = child;
         ++_count;
         _tail = child;
-        BvOnChildAdded(boundingVolume, child);
+        boundingVolume->OnChildAdded(child);
     }
 }
 
@@ -554,7 +542,7 @@ void Particle::Push(Particle* child)
             _head->_prev = child;
         ++_count;
         _head = child;
-        BvOnChildAdded(boundingVolume, child);
+        boundingVolume->OnChildAdded(child);
     }
 }
 
@@ -571,7 +559,7 @@ Particle::Iterator Particle::InsertBefore(Iterator& target, Particle* child)
         if (target.node->_prev) target.node->_prev->_next = child;
         target.node->_prev = child;
         ++_count;
-        BvOnChildAdded(boundingVolume, child);
+        boundingVolume->OnChildAdded(child);
         result.node = child;
     }
     return result;
@@ -590,7 +578,7 @@ Particle::Iterator Particle::InsertAfter(Iterator& target, Particle* child)
         if (target.node->_next) target.node->_next->_prev = child;
         target.node->_next = child;
         ++_count;
-        BvOnChildAdded(boundingVolume, child);
+        boundingVolume->OnChildAdded(child);
         result.node = child;
     }
     return result;
@@ -602,7 +590,7 @@ Particle* Particle::Remove()
     if (!_count) return nullptr;
     Particle* const node = _tail;
     TreeRemove(*this, node);
-    if (node) BvOnChildRemoved(boundingVolume, node);
+    if (node) boundingVolume->OnChildRemoved(node);
     return node;
 }
 
@@ -612,7 +600,7 @@ bool Particle::Remove(Particle* child)
     const bool found = child->_parent == this;
     if (found) {
         TreeRemove(*this, child);
-        BvOnChildRemoved(boundingVolume, child);
+        boundingVolume->OnChildRemoved(child);
     }
     return found;
 }
@@ -624,7 +612,7 @@ Particle::Iterator Particle::Remove(Iterator& target)
     Particle* const node = target.node;
     result.node = node->_next;
     TreeRemove(*this, node);
-    if (target.node) BvOnChildRemoved(boundingVolume, target.node);
+    if (target.node) boundingVolume->OnChildRemoved(target.node);
     return result;
 }
 
@@ -634,7 +622,7 @@ Particle* Particle::Pop()
     if (!_count) return nullptr;
     Particle* const node = _head;
     TreeRemove(*this, node);
-    if (node) BvOnChildRemoved(boundingVolume, node);
+    if (node) boundingVolume->OnChildRemoved(node);
     return node;
 }
 

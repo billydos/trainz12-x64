@@ -1501,6 +1501,44 @@ static void RunVisibility()
         if (counters[i]) *counters[i] = saved[i];
 }
 
+using ChildEvent = void(__cdecl*)(void*, void*);
+static ChildEvent baseRemoved;
+static int adds, removes;
+
+static void __cdecl ChildAdded(void*, void*) { ++adds; }
+static void __cdecl ChildRemoved(void* volume, void* child)
+{
+    // Trainz calls the imported base method here. Bound redispatch so a regression fails instead of hanging.
+    if (++removes == 1) baseRemoved(volume, child);
+}
+
+static void RunChildEvents(int s)
+{
+    ZeroObjects(2);
+    a[s].ctor0(nodes[0]);
+    a[s].ctor0(nodes[1]);
+    auto& table = *reinterpret_cast<void***>(nodes[0] + 0x50);
+    void** original = table;
+    void* derived[19];
+    std::memcpy(derived, table, sizeof derived);
+    derived[5] = reinterpret_cast<void*>(&ChildRemoved);
+    derived[6] = reinterpret_cast<void*>(&ChildAdded);
+    table = derived;
+    baseRemoved = Proc<ChildEvent>(s, "?OnChildRemoved@ParticleBoundingVolume@Jet@@UAAXPAVParticle@2@@Z");
+    adds = removes = 0;
+    a[s].add(nodes[0], nodes[1]);
+    Check(adds == 1 && removes == 0, "derived volume child added");
+    auto& parentFlags = *reinterpret_cast<unsigned long*>(nodes[0] + 0x54);
+    auto& childFlags = *reinterpret_cast<unsigned long*>(nodes[1] + 0x54);
+    parentFlags = childFlags = 0;
+    Check(a[s].pop(nodes[0]) == nodes[1], "derived volume pop");
+    Check(adds == 1 && removes == 1, "derived volume child removed once");
+    Check(parentFlags == 0xf && childFlags == 0x39, "base removal invalidates both volumes");
+    table = original;
+    a[s].dtor(nodes[1]);
+    a[s].dtor(nodes[0]);
+}
+
 static void RunVtable(int s)
 {
     ZeroObjects();
@@ -1662,6 +1700,7 @@ int main(int argc, char** argv)
     }
 
     for (int s = 0; s < 2; ++s) RunVtable(s);
+    for (int s = 0; s < 2; ++s) RunChildEvents(s);
     RunVisibility();
 
     std::printf("%llu checks, %llu mismatches\n", checks, bad);

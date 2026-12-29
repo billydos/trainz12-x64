@@ -502,7 +502,7 @@ void __cdecl ParticleBoundingVolume::OnChildAdded(Particle* child)
 
 void __cdecl ParticleBoundingVolume::OnChildRemoved(Particle* child)
 {
-    OnChildAdded(child);
+    ParticleBoundingVolume::OnChildAdded(child);
 }
 
 // ==== 0x10052030 ParticleBoundingVolume::SetPositionChanged(const Vector3&, const Vector3&)

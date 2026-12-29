@@ -87,7 +87,7 @@ always-true `IsWithinView`.
   `0x20` global orientation. Fresh values use `0xfffff`. `SetRawDirtyFlags(unsigned long)` is an **assignment**, not
   an OR (the `(bool, unsigned long)` overload is the OR/AND variant).
 - Virtual slot order is destructor, `IsWithinView(Camera*)`, `IsWithinView(ViewPoint&)`, `TestCollision(LineSegment&)`,
-  `TestCollision(Ray&)`, `OnChildAdded`, `OnChildRemoved`, `SetLocalVolume(Sphere/AABB/OBB)`,
+  `TestCollision(Ray&)`, `OnChildRemoved`, `OnChildAdded`, `SetLocalVolume(Sphere/AABB/OBB)`,
   `GetLocalVolume(Sphere/AABB/OBB)`, `CreateInstance`, `CreateRenderableObject`, `CheckRenderableObjectPosition`,
   `RecalculateSphereVolume`, `RecalculateAxisAlignedBoxVolume`, `RecalculateOrientedBoxVolume`. Same-name virtual
   overloads are written in **reverse declaration order** in the header to get those slots.
