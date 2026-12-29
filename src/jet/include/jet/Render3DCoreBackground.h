@@ -10,6 +10,7 @@
 // destructors __thiscall, as the mangled QAE/UAE/IAA/IBA names show.
 #pragma once
 
+#include <jet/FastDynamicArray.h>
 #include <jet/KernelStandard.h>
 #include <jet/Resource.h>
 #include <jet/Result.h>
@@ -222,14 +223,6 @@ protected:
     static const ResultTable resultsTable[3];
 
 private:
-    // a block of the delete list, as the original's std::list pool: 13 pointers per 0x40-byte block, circular
-    struct DeleteBlock {
-        DeleteBlock* next;   // +0x00
-        DeleteBlock* prev;   // +0x04 (the newest block, on the head)
-        unsigned int count;  // +0x08
-        BackgroundResource* items[13];  // +0x0c
-    };
-
     static void SiftUp(BackgroundResource** data, int index);
     static void SiftDown(BackgroundResource** data, int count, int index);
     static void RemoveAt(BackgroundResource** data, int& count, int index);
@@ -242,7 +235,7 @@ private:
     int completeCount;              // +0x14
     int completeCapacity;           // +0x18
     BackgroundResource** complete;  // +0x1c
-    DeleteBlock* deleteList;        // +0x20
+    FastDynamicArray<BackgroundResource*> deleteList;  // +0x20
     Thread* thread;                 // +0x24
     BackgroundResource* current;    // +0x28
     Semaphore queued;               // +0x2c

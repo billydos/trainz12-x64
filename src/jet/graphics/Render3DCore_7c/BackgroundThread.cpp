@@ -5,24 +5,16 @@
 // The two queues are binary heaps keyed by the watched resource's Resource::GetPriority: the higher priority comes
 // out first (the original's COMISS/JBE comparisons, so a NaN priority never moves an item up). The complete queue is
 // drained by CheckForComplete on the main thread, which runs the resource's "check complete" action. The delete list
-// is the original's pooled std::list: 13 pointers per 0x40-byte block, the head block holding the first 13.
+// uses the same FastDynamicArray append (0x1003ca30) as the scene and material caches.
 //
 // QueueResource, DequeueResource and SignalComplete construct and destroy their SingleLock immediately, as the
 // original does (0x1000e750, 0x1000e7d0, 0x1000e870); their synchronisation is the semaphore and the mutex the
 // thread holds while it pops.
 #include <jet/Render3DCoreBackground.h>
 
-#include <new>
-
 namespace Jet {
 
 unsigned long BackgroundLoadingThread::mainThreadId = 0;
-
-namespace {
-
-enum { DELETE_BLOCK_ITEMS = 13 };
-
-}  // namespace
 
 BackgroundLoadingThread::BackgroundLoadingThread(int maxQueued, Thread::Priority priority)
     : queueCount(0),
@@ -31,7 +23,6 @@ BackgroundLoadingThread::BackgroundLoadingThread(int maxQueued, Thread::Priority
       completeCount(0),
       completeCapacity(maxQueued),
       complete(nullptr),
-      deleteList(nullptr),
       thread(nullptr),
       current(nullptr),
       queued(0, 0x7fffffff, nullptr),
@@ -161,43 +152,13 @@ void __cdecl BackgroundLoadingThread::CheckForComplete()
 
 void __cdecl BackgroundLoadingThread::QueueForDelete(BackgroundResource* resource)
 {
-    if (!deleteList) {
-        DeleteBlock* const first = static_cast<DeleteBlock*>(Alloc::New(sizeof(DeleteBlock)));
-        first->next = first;
-        first->prev = first;
-        first->count = 0;
-        deleteList = first;
-    }
-    DeleteBlock* block = deleteList->prev;
-    if (block->count == DELETE_BLOCK_ITEMS) {
-        DeleteBlock* const grown = static_cast<DeleteBlock*>(Alloc::New(sizeof(DeleteBlock)));
-        grown->next = deleteList;
-        grown->prev = block;
-        block->next = grown;
-        deleteList->prev = grown;
-        block = grown;
-    }
-    block->items[block->count] = resource;
-    ++block->count;
+    deleteList.Add(resource);
 }
 
 void BackgroundLoadingThread::RemoveDeleteList()
 {
-    DeleteBlock* const head = deleteList;
-    if (!head) return;
-    DeleteBlock* block = head;
-    do {
-        for (unsigned int i = 0; i < block->count; ++i) block->items[i]->DeleteSelf();
-        block = block->next;
-    } while (block != head);
-    block = head->next;
-    while (block != head) {
-        DeleteBlock* const next = block->next;
-        Alloc::Delete(block);
-        block = next;
-    }
-    Alloc::Delete(head);
-    deleteList = nullptr;
+    for (auto it = deleteList.First(); it != deleteList.End(); ++it) (*it)->DeleteSelf();
+    deleteList.RemoveAll();
 }
 
 // the original's 0x1000eb90: move data[index] up while it is strictly above its parent

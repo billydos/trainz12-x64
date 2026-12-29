@@ -82,11 +82,9 @@ Result: **600596 checks, 0 mismatches over 1000 rounds** (previous test: 600443;
 - `fsm` is null on both sides; the three `results` names/descriptions against the original and the literals;
 - `Facility`: ctor, copy ctor (with the source vptr poisoned), assignment returns `this` and keeps the vtable, and
   the one virtual slot returns a null `PString&`;
-- the plugin entry is called and returns without raising. It is called **last**, after the background tests:
-  registering the plugin types rearranges KernelStandard's `Alloc` pools, and the hand-built fake
-  `BackgroundResource`/`BackgroundLoadingThread` fixtures in this test are sensitive to that rearrangement. Calling
-  the original entry at RVA 0x100608e0 in the same position reproduces the same effect, so it is a test-fixture
-  interaction, not this implementation.
+- The plugin entry now has a standalone registration test. A recycled block of the old local delete
+  queue kept its previous count, so the fourteenth enqueue could write outside the block. The thread
+  now uses Jet's `FastDynamicArray`; the test drains and refills the queue across three blocks.
 
 `python -I tools/check_exports.py build32-r3d-u11/Release/Render3DCore_7c.dll
 D:/trainz12-decomp/exports/Render3DCore_7c.tsv` -> `2500 exports, TSV 2500; missing/wrong 0, extra 0`.

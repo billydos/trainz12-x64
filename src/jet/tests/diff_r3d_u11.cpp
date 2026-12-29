@@ -1094,23 +1094,31 @@ static void TestThread()
     Check(ReadInt(threads[0], 0x14) == 0 && ReadInt(threads[1], 0x14) == 0, "CheckForComplete drained");
     for (int side = 0; side < 2; ++side)
         for (int i = 0; i < 5; ++i) criticalDtor(heap[side][i].bkg + BKG_SECTION);
-    // QueueForDelete pools 13 entries per block and CheckForComplete deletes them all
-    for (int side = 0; side < 2; ++side) {
-        InitFakeResource(side, 0x3f800000, 6, 2);
-        InitFakeBkg(side, 0, false, false, false);
-        for (int i = 0; i < 14; ++i) api[side].queueForDelete(threads[side], fixtures[side].bkg);
-        Check(ReadPtr(threads[side], 0x20) != nullptr, "QueueForDelete list");
-    }
-    g_logN = 0;
-    api[0].checkForComplete(threads[0]);
-    const int deletedA = TakeLog(logA);
-    api[1].checkForComplete(threads[1]);
-    const int deletedB = TakeLog(logB);
-    CheckInt(deletedA, deletedB, "QueueForDelete deleted");
-    CheckInt(deletedA, 14, "QueueForDelete deleted count");
-    for (int side = 0; side < 2; ++side) {
-        Check(ReadPtr(threads[side], 0x20) == nullptr, "QueueForDelete cleared");
-        FreeFakeBkg(side);
+    // Drain and refill: Alloc recycles blocks with their old counts still in memory.
+    for (int count : {14, 27}) {
+        for (int side = 0; side < 2; ++side) {
+            InitFakeResource(side, 0x3f800000, 6, 2);
+            InitFakeBkg(side, 0, false, false, false);
+            for (int i = 0; i < count; ++i) {
+                api[side].queueForDelete(threads[side], fixtures[side].bkg);
+                void* head = ReadPtr(threads[side], 0x20);
+                Check(head != nullptr, "QueueForDelete list");
+                void* tail = ReadPtr(head, 4);
+                Check(ReadInt(tail, 8) == i % 13 + 1 && ReadPtr(tail, 12 + i % 13 * 4) == fixtures[side].bkg,
+                      "QueueForDelete block contents");
+            }
+        }
+        g_logN = 0;
+        api[0].checkForComplete(threads[0]);
+        const int deletedA = TakeLog(logA);
+        api[1].checkForComplete(threads[1]);
+        const int deletedB = TakeLog(logB);
+        CheckInt(deletedA, deletedB, "QueueForDelete deleted");
+        CheckInt(deletedA, count, "QueueForDelete deleted count");
+        for (int side = 0; side < 2; ++side) {
+            Check(ReadPtr(threads[side], 0x20) == nullptr, "QueueForDelete cleared");
+            FreeFakeBkg(side);
+        }
     }
     for (int side = 0; side < 2; ++side) api[side].threadDtor(threads[side]);
 }
