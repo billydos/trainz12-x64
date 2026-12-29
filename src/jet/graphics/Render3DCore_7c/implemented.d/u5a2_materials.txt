@@ -96,7 +96,7 @@
 ??4ReflectiveMaterialPlugin@Jet@@QAEAAV01@ABV01@@Z=?AssignReflective@PluginThunks@U5a2@Jet@@QAEPAXPBX@Z
 ??4StdMaterialPlugin@Jet@@QAEAAV01@ABV01@@Z=?AssignStd@PluginThunks@U5a2@Jet@@QAEPAXPBX@Z
 ?SetResourcePriority@GenericShaderMaterial@Jet@@UBAXM@Z=?GenericShader_set_resource_priority@U5a2@Jet@@YAXPAXM@Z
-?IsLoaded@GenericShaderMaterial@Jet@@UBA?AV?$ResultClass@$1?results@Material@Jet@@2QBUResultTable@2@BW4Results@Material@Jet@@@2@XZ=?GenericShader_is_loaded@U5a2@Jet@@YAXPBXPAV?$ResultClass@$1?results@Material@Jet@@2QBUResultTable@2@BW4Results@Material@Jet@@@2@@Z
+?IsLoaded@GenericShaderMaterial@Jet@@UBA?AV?$ResultClass@$1?results@Material@Jet@@2QBUResultTable@2@BW4Results@Material@Jet@@@2@XZ
 ?Activate@GenericShaderMaterial@Jet@@UAAXH@Z=?GenericShader_activate@U5a2@Jet@@YAXPAXH@Z
 ?SetDisplayState@GenericShaderMaterial@Jet@@IBAXPAVDisplay@2@@Z=?GenericShader_set_display_state@U5a2@Jet@@YAXPBXPAVDisplay@2@@Z
 ??0MVHSelectMaterialPlugin@Jet@@QAE@XZ=?DefaultMVHSelect@PluginThunks@U5a2@Jet@@QAEPAXXZ

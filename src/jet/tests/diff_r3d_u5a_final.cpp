@@ -564,6 +564,80 @@ void TestVtableDispatch()
     }
 }
 
+void TestGenericShaderIsLoaded()
+{
+    struct TextureProbe {
+        void** vtable;
+        int id;
+        bool available;
+        int* visits;
+    };
+    struct Block {
+        Block* next;
+        Block* prev;
+        unsigned count;
+        int type;
+        TextureProbe* texture;
+    };
+    struct Observation {
+        int code;
+        int visits;
+    };
+    bool (__cdecl* available)(const TextureProbe*) = [](const TextureProbe* texture) {
+        *texture->visits = *texture->visits * 10 + texture->id;
+        return texture->available;
+    };
+    void* slots[4] = {nullptr, nullptr, nullptr, reinterpret_cast<void*>(available)};
+    auto probe = [&](HMODULE module, const char* side, int missing) {
+        using Constructor = void*(__thiscall*)(void*, void*, void*, void*, bool);
+        using IsLoaded = int*(__cdecl*)(const void*, int*);
+        auto construct = Proc<Constructor>(module,
+            "??0GenericShaderMaterial@Jet@@QAE@PAVMaterialManager@1@PAVMaterialChunkCache@1@PAVAlphaBlendCache@1@@Z", side);
+        auto destroy = Proc<void(__thiscall*)(void*)>(module, "??_DGenericShaderMaterial@Jet@@QAEXXZ", side);
+        auto direct = Proc<IsLoaded>(module,
+            "?IsLoaded@GenericShaderMaterial@Jet@@UBA?AV?$ResultClass@$1?results@Material@Jet@@2QBUResultTable@2@"
+            "BW4Results@Material@Jet@@@2@XZ", side);
+        alignas(8) unsigned char material[0xc0]{};
+        construct(material, nullptr, nullptr, nullptr, true);
+        auto* const table = *reinterpret_cast<void***>(material);
+        const bool valid = table && table == Optional(module, "??_7GenericShaderMaterial@Jet@@6BMaterial@1@@");
+        Check(valid, "GenericShader constructor vptr");
+        if (!valid) {
+            destroy(material);
+            return Observation{-1, 0};
+        }
+        int visits = 0;
+        TextureProbe textures[] = {{slots, 1, missing != 1, &visits},
+                                   {slots, 2, missing != 2, &visits},
+                                   {slots, 3, missing != 3, &visits}};
+        Block ring[3] = {{&ring[1], &ring[2], 1, 1, &textures[0]},
+                         {&ring[2], &ring[0], 1, 2, &textures[1]},
+                         {&ring[0], &ring[1], 1, 6, &textures[2]}};
+        auto& head = *reinterpret_cast<Block**>(material + 0xa4);
+        head = ring;
+        int directCode = -1;
+        Check(direct(material, &directCode) == &directCode, "GenericShader direct IsLoaded result pointer");
+        const int directVisits = visits;
+        visits = 0;
+        auto loaded = reinterpret_cast<IsLoaded>(table[22]);
+        Check(loaded == direct, "GenericShader IsLoaded vtable address");
+        int code = -1;
+        Check(loaded(material, &code) == &code, "GenericShader IsLoaded result pointer");
+        Check(code == directCode && visits == directVisits, "GenericShader IsLoaded slot vs export");
+        head = nullptr;
+        destroy(material);
+        return Observation{code, visits};
+    };
+    const int expectedVisits[] = {123, 1, 12, 123};
+    for (int missing = 0; missing <= 3; ++missing) {
+        const auto original = probe(orig, "orig", missing);
+        const auto local = probe(ours, "ours", missing);
+        Check(local.code == original.code && original.code == (missing ? 4 : 0), "GenericShader IsLoaded status");
+        Check(local.visits == original.visits && original.visits == expectedVisits[missing],
+              "GenericShader IsLoaded texture order and early exit");
+    }
+}
+
 // The exported destructors, called with the PluginInstance/vbase pointer (the original's ABI: the body subtracts
 // the vbase offset). A zeroed image has no members to release; the visible effect is the vtable stores.
 void TestDestructors()
@@ -893,6 +967,7 @@ int main(int argc, char** argv)
 
     TestData();
     TestVtableDispatch();
+    TestGenericShaderIsLoaded();
     TestDestructors();
     for (int round = 0; round < rounds; ++round) {
         TestReflectiveRender(false, false);

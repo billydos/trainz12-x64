@@ -540,6 +540,7 @@ public:
     TextureAlpha __cdecl GetAlphaHint();
     void __cdecl SetAlphaHint(TextureAlpha hint);
     void __cdecl SetResourcePriority(float priority) const override;
+    Result __cdecl IsLoaded() const override;
     Texture* __cdecl GetTexture(int type) override;
     const Texture* __cdecl GetTexture(int type) const override;
     Material::Result __cdecl DuplicateTexture(int type) override;

@@ -144,32 +144,35 @@ struct RingItem {
     Texture* texture; // +0x04
 };
 
-template <class F>
-void ForEachRingItem(const void* head, F f)
+template <class Visitor>
+bool VisitRingItems(void* head, Visitor visit)
 {
-    RingBlock* const first = const_cast<RingBlock*>(static_cast<const RingBlock*>(head));
-    if (!first) return;
+    RingBlock* const first = static_cast<RingBlock*>(head);
+    if (!first) return true;
     RingBlock* block = first;
     for (;;) {
-        RingItem* const items = reinterpret_cast<RingItem*>(reinterpret_cast<unsigned char*>(block) + 0x0c);
-        for (unsigned int i = 0; i < block->count; ++i) f(items[i]);
+        RingItem* const items = reinterpret_cast<RingItem*>(block + 1);
+        for (unsigned int index = 0; index < block->count; ++index)
+            if (!visit(items[index])) return false;
         block = block->next;
-        if (block == first || !block) return;
+        if (block == first || !block) return true;
     }
 }
 
 RingItem* FindRingItem(void* head, int type)
 {
     RingItem* found = nullptr;
-    ForEachRingItem(head, [&](RingItem& item) {
-        if (!found && item.type == type) found = &item;
+    VisitRingItems(head, [&](RingItem& item) {
+        if (item.type != type) return true;
+        found = &item;
+        return false;
     });
     return found;
 }
 
 Texture* GenericShaderGetTexture(const GenericShaderMaterial* self, int type)
 {
-    RingItem* const item = FindRingItem(const_cast<GenericShaderMaterial*>(self)->textureRing, type);
+    RingItem* const item = FindRingItem(self->textureRing, type);
     return item ? item->texture : nullptr;
 }
 
@@ -177,8 +180,9 @@ Texture* GenericShaderGetTexture(const GenericShaderMaterial* self, int type)
 template <class F>
 void ForEachTexture(const GenericShaderMaterial* self, F f)
 {
-    ForEachRingItem(const_cast<GenericShaderMaterial*>(self)->textureRing, [&](RingItem& item) {
+    VisitRingItems(self->textureRing, [&](RingItem& item) {
         if (item.texture) f(item.texture);
+        return true;
     });
 }
 
@@ -426,14 +430,6 @@ void GenericShader_set_resource_priority(void* self, float priority)
     Field<float>(self, 0x94) = priority;
     const float quiet = X87(priority);
     ForEachTexture(&material, [&](Texture* texture) { texture->SetResourcePriority(quiet); });
-}
-
-void GenericShader_is_loaded(const void* self, Material::Result* out)
-{
-    bool available = true;
-    ForEachTexture(static_cast<const GenericShaderMaterial*>(self),
-                   [&](Texture* texture) { if (!texture->IsAvailable()) available = false; });
-    *out = Material::Result(available ? 0 : 4);
 }
 
 void GenericShader_activate(void* self, int detail)
@@ -687,4 +683,13 @@ void Reflective_change_tex_gen(const void* self, Display* display, bool update)
 }
 
 }  // namespace U5a2
+
+Material::Result __cdecl GenericShaderMaterial::IsLoaded() const
+{
+    const bool available = U5a2::VisitRingItems(textureRing, [](const U5a2::RingItem& item) {
+        return item.texture->IsAvailable();
+    });
+    return Result(available ? 0 : RES_NOT_LOADED);
+}
+
 }  // namespace Jet
