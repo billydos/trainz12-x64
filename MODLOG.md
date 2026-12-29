@@ -4159,3 +4159,36 @@ use the same `ViewPoint` definition as the camera code. The Win32 layout checks 
 at +0x04 and the 0xdc-byte `ParticleVisibleBoundingBox`. `diff_ws_u9` checks which camera receives
 each clip call, which view receives visible elements, and the grid origin after crossing cells on
 both axes.
+
+## 2026-12-30 — Repeatable build 61388 game checks
+
+The [lab runner](notes/agents/cutover.md#repeatable-game-checks) recorded the current Win32 Release
+Render3DCore and WaterSystem together in the game process with the retail DirectX 9 backend,
+stock TNI and the same modified TADDaemon as before. Windows Graphics Capture showed the main
+menu. Trainz and TADDaemon exited with code 0; both logs ended normally. Restored both previous
+lab DLLs by hash. No route was loaded in this check. The requested PresentMon trace failed with
+access denied, so this run has module evidence but no frame timings.
+
+Repeated the menu check after the last capture changes, without PresentMon. The snapshot again
+showed the DX9 menu, but this time Trainz exited with 0xc0000005 **after** `End.`. The runner
+correctly rejected the run; TADDaemon exited with code 0. The [minidump reader](tools/trainz_dump.py)
+found the same five EBP return addresses as the prior retail DX9 and both post-Particle shutdown
+dumps, including `msvcr80+0x4c39`, `KernelStandard_7c+0x11ab` and `trainznativeinterface+0xa41f`.
+The ntdll fault offset differed. This is consistent with the previously diagnosed stock TNI issue;
+it does not establish a new WaterSystem regression or certify combined route behavior.
+
+### Win32 dispatch audit
+
+For these two builds, exported names, ordinals and thunk checks passed (2,500 and 490 exports).
+At a 256-slot limit, [compare_vtables.py](tools/compare_vtables.py) flagged 30/155 exported
+Render3DCore tables and 10/36 WaterSystem tables. Adding `--local-names` flagged **44/155** and
+**18/36** respectively. Self-comparisons with RTTI were clean. These are static candidates, not
+counts of runtime defects: some tables are populated at load time and some addresses are shared.
+For example, the old check reported identical local slots for WaterManagerConfig even though the
+two Load export names are reversed (slots 0/1). Line shows the same pattern for its Plane/Sphere
+collision overloads (2/3). See the [audit queue](PORT_PLAN.md#win32-abi-audit-before-further-cutover).
+
+Rechecked `diff_ws_u9` (75/75) and `diff_r3d_u10` (172,200/172,200 at 100 rounds). At 200 rounds
+U10 still reports one mismatch in 344,400 checks: cylinder radius NaN bits `ffc00001` vs `7fc00000`.
+The original at RVA 0x643dd multiplies radius by the chosen scale; the current Release code at
+0x43006 uses the scale as the destination. This is a candidate explanation, not a confirmed fix.

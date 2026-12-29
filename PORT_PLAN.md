@@ -244,6 +244,25 @@ When export ownership changes, also pass `--exports DIR` with the full set of Je
        joystick/wheel and force feedback still need a hardware check.
 9. trainz.exe subsystems through the loader DLL: asset DB, GS compiler/VM, physics, world.
 
+## Win32 ABI audit before further cutover
+
+Run `python -I tools/compare_vtables.py <original.dll> <rebuilt.dll> 256 --local-names` as well as
+the historical comparison. The opt-in check compares decorated export names at each local code
+address, accepting any shared alias. The old comparison checks only local vs imported code, imported
+names and table lengths. Neither mode can prove what an object dispatches after initialization.
+Treat disjoint names as leads: check folded addresses, adjustor thunks and runtime-written slots.
+See the [build 61388 audit](MODLOG.md#win32-dispatch-audit) for the measured baseline.
+
+1. Exercise both overloads of `WaterManagerConfig::Load` and `WaterTextureAnimation::Initialize`
+   through the actual vptr. Check the WaterGeometry family next. Different argument counts make
+   the order especially important on Win32.
+2. Compare live WaterMaterialFresWave and WaterMaterialOneTex slots 23–46 with the original after
+   initialization, including the inherited material methods. Verify the factory-created objects.
+3. Check Plane/Sphere dispatch on Line, LineSegment and Ray, then the GenericShaderMaterial
+   loaded-state and geometry paths. Add isolated regressions before changing declarations.
+4. Isolate the competing NaNs in RenderCylinder's radius calculation. Check generated instruction
+   order as well as C++ source order; keep the exact-bit comparison.
+
 ## Honest scale
 trainz.exe alone is ~6.7 MB of x86 (tens of thousands of functions); with the Jet modules ~9 MB.
 Comparable community projects took small teams 1–3 years. Phase 0–1 are days; Phase 2 is the bulk.
