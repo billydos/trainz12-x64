@@ -266,6 +266,8 @@ foreach(t u1b u1c u1d1 u1d2 u2 u3 u3b u4 u4_rem u5a u5a2 u5a_rem u5a_final u5b u
         target_compile_definitions(diff_r3d_${t} PRIVATE _CRT_SECURE_NO_WARNINGS)
     endif()
 endforeach()
+target_link_libraries(diff_r3d_u6 PRIVATE "${IMPLIB}/Render3DCore_7c_orig.lib"
+                      "${IMPLIB}/KernelStandard_7c.lib" "${IMPLIB}/RenderSystem_7c.lib")
 # RenderSystem U1: ours vs RenderSystem_7c_orig.dll (vertex records by signature, the small display types)
 add_executable(diff_rs_u1 tests/diff_rs_u1.cpp)
 # RenderSystem U4: modifiers and lists, ours vs RenderSystem_7c_orig.dll on the same scripts

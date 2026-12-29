@@ -25,15 +25,8 @@
 
 #include <jet/Render3DCoreGeometry.h>
 
-// The shared CMakeLists creates every workstream test without link libraries, so the imports the header-only templates
-// need are named here. Render3DCore_7c_orig.lib comes first and is forced in by its Geometry vftable import: the module
-// proxies' DllMain only succeeds when they arrive as dependencies of the 3D module (loading KernelStandard_7c.dll first
-// in a bare console process answers ERROR_DLL_INIT_FAILED; the same module loaded through Render3DCore_7c_orig.dll
-// works), and the import-descriptor order is what decides that here.
+// Import Geometry first so the Jet dependencies initialise in the 3D module's load order.
 #pragma comment(linker, "/include:__imp_??_7Geometry@Jet@@6B@")
-#pragma comment(lib, "D:/trainz12-decomp/implib/Render3DCore_7c_orig.lib")
-#pragma comment(lib, "D:/trainz12-decomp/implib/KernelStandard_7c.lib")
-#pragma comment(lib, "D:/trainz12-decomp/implib/RenderSystem_7c.lib")
 
 namespace {
 
