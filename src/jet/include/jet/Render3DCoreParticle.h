@@ -215,8 +215,8 @@ public:
     virtual void __cdecl DeleteAll();
     virtual bool __cdecl CheckVisible(const ViewPoint& view);
     virtual bool __cdecl IsContainer() const;
-    virtual const Particle* __cdecl FindParentContainer() const;  // slot 33
-    virtual Particle* __cdecl FindParentContainer();              // slot 32
+    virtual Particle* __cdecl FindParentContainer();
+    virtual const Particle* __cdecl FindParentContainer() const;
     virtual bool __cdecl TestCollision(const Ray& ray, CollisionResult& result, const Particle* ignoreThis);
     virtual bool __cdecl TestCollisionGeometry(const Ray& ray, float& t, ConstFaceDescriptor& face) const;
     virtual bool __cdecl IsWithin(const PlaneList& planes) const;
@@ -226,8 +226,8 @@ public:
     virtual bool __cdecl GetAllWithin(const Sphere& sphere, ConstParticlePtrList& found) const;    // slot 37
     virtual bool __cdecl GetFacilities(FacilityPtrList& facilities);                                // slot 42
     virtual bool __cdecl GetFacilities(ConstFacilityPtrList& facilities) const;                     // slot 41
-    virtual const Facility* __cdecl GetFacility(const PString& name) const;                         // slot 44
-    virtual Facility* __cdecl GetFacility(const PString& name);                                     // slot 43
+    virtual Facility* __cdecl GetFacility(const PString& name);
+    virtual const Facility* __cdecl GetFacility(const PString& name) const;
     virtual bool __cdecl SetBoundingVolume(ParticleBoundingVolume* volume);
 
     const PString& __cdecl GetName() const;

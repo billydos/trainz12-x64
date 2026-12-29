@@ -455,6 +455,27 @@ static void* MakeTile(int s, const Vec3& position)
     return tile;
 }
 
+static void* __cdecl ConstParent(void* particle) { return particle; }
+static void* __cdecl ConstFacility(void* particle, const void*) { return particle; }
+
+static void CheckParticleSlots(void* particle)
+{
+    const char* parent = "?FindParentContainer@Particle@Jet@@UBAPBV12@XZ";
+    const char* facility = "?GetFacility@Particle@Jet@@UBAPBVFacility@2@ABVPString@2@@Z";
+    auto core = GetModuleHandleA("Render3DCore_7c.dll");
+    auto slots = *static_cast<void***>(particle);
+    Check(PatchImport(mod[cur], parent, reinterpret_cast<void*>(&ConstParent)) == 1, "const parent import");
+    Check(PatchImport(mod[cur], facility, reinterpret_cast<void*>(&ConstFacility)) == 1, "const facility import");
+    using Facility = void*(__cdecl*)(void*, const void*);
+    const void* emptyName = nullptr;
+    Check(reinterpret_cast<CdeclPtr>(slots[32])(particle) == particle, "const parent slot");
+    Check(reinterpret_cast<CdeclPtr>(slots[33])(particle) == nullptr, "mutable parent slot");
+    Check(reinterpret_cast<Facility>(slots[43])(particle, &emptyName) == particle, "const facility slot");
+    Check(reinterpret_cast<Facility>(slots[44])(particle, &emptyName) == nullptr, "mutable facility slot");
+    PatchImport(mod[cur], parent, reinterpret_cast<void*>(GetProcAddress(core, parent)));
+    PatchImport(mod[cur], facility, reinterpret_cast<void*>(GetProcAddress(core, facility)));
+}
+
 static void WaterRun()
 {
     InitFakes(cur);
@@ -472,6 +493,7 @@ static void WaterRun()
     auto cull = Fn<void(__cdecl*)(void*, void*, const Mat4*)>(cur, "?Cull@Water@Jet@@UAAXAAVViewPoint@2@ABVMatrix4@2@@Z");
 
     ctor(water);
+    CheckParticleSlots(water);
     void** waterVt = *reinterpret_cast<void***>(water);
     Log("  water ctor empty=%d heads=%p %p\n", isEmpty(water), *reinterpret_cast<void**>(water + 0x12c),
         *reinterpret_cast<void**>(water + 0x130));
@@ -594,6 +616,7 @@ static void WaterTiledRenderRun()
 
     Size size{2, 3};
     ctor(tiled, Mat(cur), Geom(cur), &size);
+    CheckParticleSlots(tiled);
     void* tile = getTile(tiled);
     Log("  tiled size %d %d tile=%d geo=%d mat=%d\n", *reinterpret_cast<int*>(tiled + 0x130),
         *reinterpret_cast<int*>(tiled + 0x134), tile == *reinterpret_cast<void**>(tiled + 0x12c),
