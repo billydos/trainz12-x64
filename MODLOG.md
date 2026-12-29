@@ -4037,3 +4037,9 @@ source visible list and rebases its matrices into the debug camera's view. `Rend
 stencil, renders each element with the debug flags, then draws the source camera's frustum even when the
 list is empty. Neither method resolves the original DLL. `diff_r3d_u8` exercises the visible, hidden and
 empty passes against the original. Next: the eight forwarded Bones methods.
+
+## Render3DCore_7c U9b2 cutover batch 7: Bones (2026-12-29)
+
+`Bones.cpp` no longer loads `Render3DCore_7c_orig.dll`. The eight local methods blend bone influences,
+insert modifiers into the host and per-bone lists, and rebind existing blenders when a particle tree changes.
+`diff_r3d_u9b2` compares callback order, weights, completion, root selection, priorities, and old/new lists.

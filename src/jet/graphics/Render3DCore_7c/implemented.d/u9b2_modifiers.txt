@@ -1,8 +1,5 @@
 # U9b2: BoneBlender, BoneModifier and SkeletonModifier state, arrays and wrappers (notes/agents/u9b2_modifiers.md).
-# SkeletonModifier::Update overrides the secondary Modifier base; its export keeps the original body because the
-# exported body takes a Modifier* (object+0x18), while the local override used by the vtable takes the object.
-# The bone-influence blend (BoneBlender::UpdateBoneModifiers), the RTTI AddToBoneBlenders path and the
-# bone-tree SwitchParticles stay forwarded; their vtable slots are local thunks to the original.
+# The eight blend, insertion and switch exports are listed in tails2.txt alongside the secondary-base Update adaptor.
 ??0BoneBlender@Jet@@QAE@ABV01@@Z
 ??0BoneBlender@Jet@@QAE@PAVSkeletonModifier@1@ABVPString@1@PAVParticle@1@@Z
 ??0BoneModifier@Jet@@QAE@ABV01@@Z

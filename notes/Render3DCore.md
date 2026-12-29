@@ -83,7 +83,7 @@ the original's until the units that read and write them move together, as in Ren
 | U8 | `Camera`, `ViewPort`, `DebugViewPort`: frustum, clip planes, view-cone and oriented-box maths, traversal | 159 exports | Both viewport classes are local; three portal camera constructors in `SimpleRemainCamera.cpp` still forward. |
 | U9a | `Particle`, `ParticleAlias`, `ParticleStructure`, `ViewPortParticle`, `ITree<Particle>` | 143/149 | ✅ 2026-11-24 |
 | U9b | `AttachmentPoint/Observer`, `Cell`, `Portal` families, `Mirror`, `ReferencePoint`, `Location`, `Corona`, `Function`, bone/skeleton modifiers | 113/209 | ✅ 2026-11-24; camera/display paths forward |
-| U9b2 | bone/skeleton/modifier tail: `BoneModifier`, `BoneBlender`, `SkeletonModifier`, `ModifierHost` | 55/64 | ✅ 2026-11-24; 9 cross-module/RTTI methods forward |
+| U9b2 | bone/skeleton modifiers: `BoneModifier`, `BoneBlender`, `SkeletonModifier` | 64/64 | Local including the influence loop, insertion and particle switches; host list from RenderSystem |
 | U10 | render primitives: `RenderPrimitive`, `Render2DPrimitive`, `Render3DPrimitive`, `RenderBox`, `RenderSphere`, `RenderPlane`, `RenderLines`, `RenderTube`, ... | 166/230 | ✅ 2026-11-24; geometry build/collision paths forward to U5/U6 |
 | U11 | `BackgroundLoadingThread`, `BackgroundResource`, `Facility`, `JetGetPluginsRender3DCore`, exported singletons/statics | 49/167 | 🟡 background threads/resources done; plugin entry/statics later |
 

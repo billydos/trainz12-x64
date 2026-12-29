@@ -4,8 +4,7 @@
 // The classes are laid out by hand (Render3DCoreBones.h): the buffers are pre-filled with one pattern and every
 // non-vtable/non-pointer field is compared. PString is one interned-cache pointer, so equal text gives the same node
 // on both sides; the modifier lists (FastDynamicArray chunks) are walked by layout and compared by priority and
-// identity. BoneModifier's unexported pure slots are stubs in the original vtable; the test only uses the exported
-// methods and the array/state they leave behind.
+// identity. Temporary overrides on real modifiers record weight, visibility and order and enumerate named bones.
 //
 // usage: diff_r3d_u9b2.exe <dir with Render3DCore_7c.dll, Render3DCore_7c_orig.dll and the Jet modules> [rounds]
 #include <windows.h>
@@ -354,6 +353,365 @@ static void CheckBoneModifierFields(const void* a, const void* b, const char* wh
     Check(ok, what);
 }
 
+// The module owns the first 0x20 bytes. Record virtual calls by modifier index, not by per-DLL address.
+struct BlendProbe {
+    alignas(16) unsigned char modifier[kBoneModifierSize];
+    const AP* api;
+    const PS* name;
+    void* bone;
+    float weight;
+    uint32_t index;
+    std::vector<uint32_t>* trace;
+
+    void Record(uint32_t slot) const
+    {
+        trace->push_back(index);
+        trace->push_back(slot);
+    }
+
+    static bool __cdecl Flag(const BlendProbe* m, unsigned long flag)
+    {
+        m->Record(21);
+        m->trace->push_back(flag);
+        return m->api->getUpdateFlag(m, flag);
+    }
+    static float __cdecl Influence(const BlendProbe* m, const PS* name)
+    {
+        m->Record(13);
+        Check(name == m->name, "GetInfluence bone name");
+        return m->weight;
+    }
+    static void __cdecl Update(BlendProbe* m, const PS* name, void* bone, float dt, bool visible, float weight)
+    {
+        m->Record(23);
+        Check(name == m->name && bone && bone == m->bone, "UpdateBone target");
+        m->trace->push_back(FBits(dt));
+        m->trace->push_back(visible);
+        m->trace->push_back(FBits(weight));
+    }
+    static PS* __cdecl Root(const BlendProbe* m, PS* result)
+    {
+        m->Record(11);
+        m->api->getRoot(m, result);
+        return result;
+    }
+    static void __cdecl Complete(BlendProbe* m, bool complete)
+    {
+        m->Record(7);
+        m->trace->push_back(complete);
+        m->api->setComplete(m, complete);
+    }
+};
+
+static void TestBoneBlending(const AP api[2])
+{
+    enum { kFixed = 1, kFinal = 2, kAlways = 4 };
+    struct Step { unsigned long flags; float weight; bool otherRoot; };
+    const struct { const char* what; int count; Step steps[15]; } cases[] = {
+        {"blend empty", 0, {}},
+        {"blend capped, non-root, FINAL", 4, {{0, 0.25f}, {0, 2.f}, {kFinal, 0.5f, true}, {0, 1.f}}},
+        {"blend FIXED, ALWAYS and exhausted root", 6,
+         {{kFixed | kAlways, 1.5f}, {kFixed, 0.25f}, {kAlways, 1.f}, {kFixed, -0.f}, {0, 1.f}, {kFixed | kAlways, 2.f}}},
+        {"blend negative and FINAL", 4, {{0, -0.5f}, {kFixed, 2.f}, {kFixed | kFinal, 0.5f}, {0, 1.f}}},
+        {"blend NaN", 4, {{0, Bits(0x7fc01234u)}, {0, 1.f}, {kFixed, 0.5f}, {kFixed | kAlways, 0.25f}}},
+        {"blend across chunks", 15, {{0, 0.25f}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {0, 2.f}, {0, 1.f}}},
+    };
+    PS name = MakeString("b.blend"), other = MakeString("b.other");
+    for (const auto& test : cases) {
+        for (int enabled : {-1, 0, 1}) {  // Missing, disabled, enabled.
+            std::vector<uint32_t> trace[2];
+            bool result[2];
+            for (int s = 0; s < 2; ++s) {
+                const AP& a = api[s];
+                auto update = Proc<bool(__cdecl*)(void*, float)>(s, "?UpdateBoneModifiers@BoneBlender@Jet@@UAA_NM@Z");
+                alignas(16) unsigned char particle[kParticleSize], blender[kBlenderSize];
+                a.particleCtor(particle);
+                a.particleSetName(particle, &name);
+                particle[0x48] = (particle[0x48] & ~2) | (enabled == 1 ? 2 : 0);
+                void* bone = enabled < 0 ? nullptr : particle;
+                a.blenderCtor(blender, nullptr, &name, bone);
+                Check((*reinterpret_cast<void***>(blender))[8] == FnAddr(update), "UpdateBoneModifiers slot");
+                BlendProbe mods[15];
+                void* slots[24];
+                void** original = nullptr;
+                for (int i = 0; i < test.count; ++i) {
+                    const Step& step = test.steps[i];
+                    BlendProbe& m = mods[i];
+                    Prefill(m.modifier, kBoneModifierSize);
+                    a.boneModifierCtor(&m, &other, static_cast<float>(i), step.otherRoot ? &other : &name, step.flags);
+                    m.api = &a;
+                    m.name = a.boneBlenderName(blender);
+                    m.bone = bone;
+                    m.weight = step.weight;
+                    m.index = i;
+                    m.trace = &trace[s];
+                    void**& vt = *reinterpret_cast<void***>(m.modifier);
+                    if (!i) {
+                        original = vt;
+                        std::memcpy(slots, vt, sizeof slots);
+                        slots[7] = FnAddr(BlendProbe::Complete);
+                        slots[11] = FnAddr(BlendProbe::Root);
+                        slots[13] = FnAddr(BlendProbe::Influence);
+                        slots[21] = FnAddr(BlendProbe::Flag);
+                        slots[23] = FnAddr(BlendProbe::Update);
+                    }
+                    vt = slots;
+                    Check(a.blenderAdd(blender, &m), "blend Add");
+                }
+                result[s] = update(blender, enabled == 0 ? -0.03125f : 0.125f);
+                a.blenderDtor(blender);
+                for (int i = 0; i < test.count; ++i) {
+                    trace[s].push_back(mods[i].modifier[0x10] & 1);
+                    *reinterpret_cast<void***>(mods[i].modifier) = original;
+                    a.boneModifierDtor(&mods[i]);
+                }
+                a.particleDtor(particle);
+            }
+            Check(result[0] == result[1] && trace[0] == trace[1], test.what);
+        }
+    }
+    FreeString(other);
+    FreeString(name);
+}
+
+static void* switchedBone;
+static void __cdecl Switched(void*, const PS*, void* bone, float dt, bool, float)
+{
+    Check(FBits(dt) == 0, "SwitchParticles resets time");
+    switchedBone = bone;
+}
+
+static void TestSwitchParticles(const AP api[2])
+{
+    // The second tree retains two duplicates, adds a third and skips the non-bone parent.
+    const char* names[] = {"b.root", "b.dup", "b.gone", "b.dup", "b.keep", "b.lost",
+                           "b.root", "b.keep", "group", "b.dup", "b.new", "b.dup", "b.dup"};
+    const int parent[] = {-1, 0, 0, 0, 0, 0, -1, 6, 6, 8, 9, 8, 6};
+    constexpr int count = sizeof(names) / sizeof(names[0]);
+    std::vector<int> links[2], removed[2], added[2];
+    for (int s = 0; s < 2; ++s) {
+        const AP& a = api[s];
+        auto change = Proc<void(__cdecl*)(void*, void*, Chunk**, Chunk**)>(
+            s, "?SwitchParticles@SkeletonModifier@Jet@@QAAXPAVParticle@2@PAV?$FastDynamicArray@PAVBoneBlender@"
+               "Jet@@$0N@U?$Less@PAVBoneBlender@Jet@@PAV12@@2@@2@1@Z");
+        alignas(16) unsigned char p[count][kParticleSize], sk[kSkeletonSize];
+        PS text[count];
+        for (int i = 0; i < count; ++i) {
+            a.particleCtor(p[i]);
+            text[i] = MakeString(names[i]);
+            a.particleSetName(p[i], &text[i]);
+            if (parent[i] >= 0) a.particleAdd(p[parent[i]], p[i]);
+        }
+        a.skeletonCtor(sk, nullptr, 0.5f);
+        Chunk *old = nullptr, *current = nullptr;
+        Ptrs known;
+        auto record = [&](Chunk* head, std::vector<int>& trace) {
+            const Ptrs items = ArrayItems(head);
+            trace.push_back(static_cast<int>(items.size()));
+            for (void* b : items) {
+                size_t id = 0;
+                while (id < known.size() && known[id] != b) ++id;
+                Check(id < known.size(), "SwitchParticles unknown output blender");
+                trace.push_back(static_cast<int>(id));
+            }
+        };
+        auto run = [&](void* root, Chunk** outOld, Chunk** outNew) {
+            change(sk, root, outOld, outNew);
+            const Ptrs all = ArrayItems(*reinterpret_cast<Chunk**>(sk + 0x30));
+            // First appearance fixes each blender's ID and name, even when its bone is detached later.
+            links[s].push_back(static_cast<int>(all.size()));
+            for (void* b : all) {
+                void* bone = a.blenderGetBone(b);
+                int i = 0;
+                while (i < count && p[i] != bone) ++i;
+                Check(i < count || !bone, "SwitchParticles unknown particle");
+                if (!IndexOf(known, b)) known.push_back(b);
+                Check(!bone || (i < count && a.boneBlenderName(b)->node == text[i].node),
+                      "SwitchParticles linked bone name");
+                links[s].push_back(i);
+            }
+            Check(all == known, "SwitchParticles blender identity and order");
+            record(old, removed[s]);
+            record(current, added[s]);
+        };
+        run(p[0], &old, &current);
+        auto* keep = a.skeletonGetBlender(sk, &text[4]);
+        alignas(16) unsigned char m[kBoneModifierSize];
+        a.boneModifierCtor(m, &text[4], 0.5f, &text[4], 0);
+        void**& table = *reinterpret_cast<void***>(m);
+        void** saved = table;
+        void* slots[24];
+        std::memcpy(slots, table, sizeof slots);
+        slots[23] = FnAddr(Switched);
+        table = slots;
+        a.blenderAdd(keep, m);
+        switchedBone = nullptr;
+        run(p[6], &old, &current);     // Append additions to the first tree's output.
+        Check(switchedBone == p[7], "SwitchParticles updates retained blender on its new bone");
+        a.blenderRemoveAll(keep);
+        table = saved;
+        a.boneModifierDtor(m);
+        run(nullptr, &old, &current);  // Append all detached blenders, including earlier removals.
+        run(p[0], nullptr, nullptr);
+        run(p[6], &old, nullptr);
+        run(nullptr, nullptr, &current);
+
+        // The skeleton owns every blender; output rings own only their chunks.
+        for (Chunk* head : {old, current}) {
+            if (!head) continue;
+            while (head->next != head) {
+                Chunk* c = head->next;
+                head->next = c->next;
+                DeleteAlloc(c);
+            }
+            DeleteAlloc(head);
+        }
+        a.skeletonDtor(sk);
+        for (int i = count - 1; i >= 0; --i) {
+            a.particleDtor(p[i]);
+            FreeString(text[i]);
+        }
+    }
+    Check(links[0] == links[1], "SwitchParticles particle links and reuse");
+    Check(removed[0] == removed[1], "SwitchParticles old list");
+    Check(added[0] == added[1], "SwitchParticles current list");
+}
+
+struct NamedModifier {
+    alignas(16) unsigned char data[kBoneModifierSize];
+    const char* names[3];
+    static void __cdecl Enumerate(const NamedModifier* m, Chunk** out)
+    {
+        if (!m->names[0]) return;
+        static auto alloc = reinterpret_cast<void* (*)(unsigned)>(
+            GetProcAddress(GetModuleHandleA("KernelStandard_7c.dll"), "?New@Alloc@Jet@@SAPAXI@Z"));
+        // The receiving DLL releases these interned strings and the DynamicArray chunk.
+        auto* c = static_cast<Chunk*>(alloc(sizeof(Chunk)));
+        c->prev = c->next = c;
+        c->count = 0;
+        for (auto name : m->names)
+            if (name) c->data[c->count++] = MakeString(name).node;
+        *out = c;
+    }
+};
+
+static void TestSkeletonInserts(const AP api[2], bool crossModule)
+{
+    using Insert = void(__cdecl*)(void*, int*, void*);
+    using Relative = void(__cdecl*)(void*, int*, void*, const void*);
+    struct Node { Node *next, *prev; void* value; };
+    enum { Add = 2, BeforeOther, Before, AfterOther, After };
+    const struct { int slot, anchor; float priority; unsigned flags; const char* names[3]; } steps[] = {
+        {Add, -1, 0.5f, 0, {}},
+        {After, -1, 0.5f, 0, {}},
+        {Before, -1, 0.5f, 1, {"absent", "b.right", "b.left"}},
+        {AfterOther, 2, 0.5f, 0, {"b.left", "b.right"}},
+        {BeforeOther, 3, 0.5f, 1, {"b.right"}},
+        {AfterOther, 0, 0.5f, 0, {}},
+        {BeforeOther, 0, 1.f, 0, {}},
+        {Add, -1, 0.5f, 0, {"absent"}},
+        {Add, -1, 0.5f, 0, {"b.right", "b.left"}},
+        {AfterOther, -1, 0.5f, 0, {"b.left"}},  // Non-bone anchor.
+        {Add, -1, 0.75f, 1, {"b.right"}},
+        {AfterOther, 0, 0.5f, 1, {"b.right"}},  // Anchor affects only b.left; scan past the higher priority.
+        {BeforeOther, 0, 0.5f, 1, {"b.right"}},
+    };
+    constexpr int n = sizeof steps / sizeof steps[0];
+    std::vector<int> trace[2];
+    PS left = MakeString("b.left"), right = MakeString("b.right"), missing = MakeString("absent");
+    for (int s = 0; s < 2; ++s) {
+        const AP& a = api[s];
+        // Keep the RTTI locator at slot -1, including for VC8 modifiers crossing the DLL boundary.
+        const AP& owner = crossModule ? api[1] : a;
+        alignas(16) unsigned char p[3][kParticleSize], sk[kSkeletonSize], empty[kSkeletonSize];
+        for (auto& obj : p) a.particleCtor(obj);
+        a.particleSetName(p[1], &left);
+        a.particleSetName(p[2], &right);
+        a.particleAdd(p[0], p[1]);
+        a.particleAdd(p[0], p[2]);
+        a.skeletonCtor(sk, p[0], 0.5f);
+        a.skeletonCtor(empty, nullptr, 0.5f);
+        void* plain = empty + 0x18;  // Secondary Modifier base, not a BoneModifier.
+        auto** vt = *reinterpret_cast<void***>(sk);
+        auto add = reinterpret_cast<Insert>(vt[Add]);
+        auto assign = Proc<void(__cdecl*)(void*, int*, void*, const void*, bool)>(
+            s, "?AddToBoneBlenders@SkeletonModifier@Jet@@IAA?AV?$ResultClass@$1?results@ModifierHost@Jet@@2QBU"
+               "ResultTable@2@BW4Results@ModifierHost@Jet@@@2@PAVModifier@2@PBV42@_N@Z");
+        NamedModifier mods[n]{};
+        void* table[25];
+        void** original = nullptr;
+        int result = -1;
+        add(sk, &result, plain);
+        Check(result == 0, "ordinary modifier in host list");
+        for (int i = 0; i < n; ++i) {
+            const auto& step = steps[i];
+            auto* m = &mods[i];
+            owner.boneModifierCtor(m, &left, step.priority, &missing, step.flags);
+            std::memcpy(m->names, step.names, sizeof m->names);
+            void**& slots = *reinterpret_cast<void***>(m);
+            if (!i) {
+                original = slots;
+                std::memcpy(table, slots - 1, sizeof table);
+                table[1 + 9] = FnAddr(NamedModifier::Enumerate);
+                add(empty, &result, m);
+                Check(result == 2, "bone modifier on empty skeleton");
+            }
+            slots = table + 1;
+            result = -1;
+            if (step.slot == BeforeOther || step.slot == AfterOther) {
+                void* other = step.anchor < 0 ? plain : &mods[step.anchor];
+                if (step.priority != 0.5f) {
+                    assign(sk, &result, m, other, true);
+                    Check(result == 4, "AddToBoneBlenders priority mismatch");
+                }
+                reinterpret_cast<Relative>(vt[step.slot])(sk, &result, m, other);
+            } else {
+                reinterpret_cast<Insert>(vt[step.slot])(sk, &result, m);
+            }
+            trace[s].push_back(result);
+            trace[s].push_back(*reinterpret_cast<void**>(m->data + 4) == sk);
+            auto root = reinterpret_cast<PS*>(m->data + 0x18)->node;
+            trace[s].push_back(root == left.node ? 1 : root == right.node ? 2 : root == missing.node ? 3 : 0);
+        }
+        auto id = [&](void* obj) {
+            if (obj == plain) return n;
+            for (int i = 0; i < n; ++i) if (obj == &mods[i]) return i;
+            return -1;
+        };
+        auto* head = *reinterpret_cast<Node**>(sk + 8);
+        for (Node* it = head->next; it != head; it = it->next) trace[s].push_back(id(it->value));
+        for (auto name : {&left, &right}) {
+            auto* b = static_cast<char*>(a.skeletonGetBlender(sk, name));
+            trace[s].push_back(-2);
+            for (void* m : ArrayItems(*reinterpret_cast<Chunk**>(b + 0x10))) trace[s].push_back(id(m));
+        }
+        a.skeletonRemoveAll(sk);
+        for (auto& m : mods) {
+            *reinterpret_cast<void***>(&m) = original;
+            owner.boneModifierDtor(&m);
+        }
+        a.skeletonDtor(empty);
+        a.skeletonDtor(sk);
+        for (int i = 2; i >= 0; --i) a.particleDtor(p[i]);
+    }
+    if (trace[0] != trace[1]) {
+        for (int s = 0; s < 2; ++s) {
+            std::printf("%s %s (result,host,root) / host order / left / right:",
+                        crossModule ? "cross-module" : "native", s ? "orig" : "ours");
+            for (size_t j = 0; j < trace[s].size(); ++j) {
+                if (j == n * 3) std::printf(" /");
+                if (trace[s][j] == -2) std::printf(" /");
+                else std::printf("%s%d", j < n * 3 && j % 3 ? "," : " ", trace[s][j]);
+            }
+            std::printf("\n");
+        }
+    }
+    Check(trace[0] == trace[1], "skeleton insert codes, host, root, list and per-bone order");
+    FreeString(missing);
+    FreeString(right);
+    FreeString(left);
+}
+
 int main(int argc, char** argv)
 {
     if (argc < 2) {
@@ -414,6 +772,11 @@ int main(int argc, char** argv)
             a.setComplete = complete;
         }
     }
+
+    TestBoneBlending(api);
+    TestSwitchParticles(api);
+    TestSkeletonInserts(api, false);
+    TestSkeletonInserts(api, true);
 
     PS boneName = MakeString("b.test");
     PS rootName = MakeString("root");
@@ -740,7 +1103,6 @@ int main(int argc, char** argv)
                 Check(*reinterpret_cast<void**>(static_cast<char*>(b0) + 8) ==
                           *reinterpret_cast<void**>(static_cast<char*>(b1) + 8),
                       "SkeletonModifier blender name");
-            // Update walks the blenders through the original's UpdateBoneModifiers thunk (no modifiers -> true).
             int u0 = -1, u1 = -1;
             CallSkeletonUpdate(skeletons[0][0], &u0, 0.5f);
             CallSkeletonUpdate(skeletons[1][0], &u1, 0.5f);

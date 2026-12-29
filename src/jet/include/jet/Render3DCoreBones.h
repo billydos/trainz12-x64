@@ -158,7 +158,7 @@ public:
     JET_HEAP_OBJECT
 
 protected:
-    ModifierHost::Result __cdecl AddToBoneBlenders(Modifier* modifier, const Modifier* other, bool after);
+    ModifierHost::Result __cdecl AddToBoneBlenders(Modifier* modifier, const Modifier* other, bool before);
     void __cdecl CreateBlenders(Particle* particle);
     BoneBlender* __cdecl GetBoneBlender(const PString& name);
     void __cdecl UnlinkBlenders();

@@ -1,40 +1,20 @@
 // Unit U9b2 of Render3DCore_7c: BoneModifier, BoneBlender and SkeletonModifier.
 //
-// Layouts per Render3DCoreBones.h. What is local is the object state, the priority-sorted BoneModifier list of a
-// BoneBlender, the skeleton's BoneBlender array (built from the "b." children of a particle) and every wrapper that
-// walks those arrays. The pieces that depend on the derived BoneModifier subclasses in other modules
-// (EnumerateBones -> RTTI -> AddToBoneBlenders), the influence blend loop and the bone-tree switch stay the
-// original's through a vtable thunk that resolves the original export in Render3DCore_7c_orig.dll; their exports
-// forward.
+// The skeleton owns its blenders across particle switches. The host list and each bone's priority list
+// share the modifiers, including derived modifiers supplied by other modules.
 #include <jet/Render3DCoreBones.h>
 
 #include <windows.h>
 
-#include <cstring>
 #include <new>
 
 namespace Jet {
 
 namespace {
 
-HMODULE OrigModule()
-{
-    static HMODULE module = [] {
-        HMODULE m = GetModuleHandleA("Render3DCore_7c_orig.dll");
-        return m ? m : LoadLibraryA("Render3DCore_7c_orig.dll");
-    }();
-    return module;
-}
-
-template <class F>
-F OrigProc(const char* name)
-{
-    HMODULE m = OrigModule();
-    F fn{};
-    FARPROC raw = m ? GetProcAddress(m, name) : nullptr;
-    std::memcpy(&fn, &raw, sizeof fn);
-    return fn;
-}
+Profile::Info blendInfo = {"BoneBlender::UpdateBoneModifiers",
+                           "C:/src/trainz/candidate/ts12_sp1/Jet/Src/Jet/Render3DCore/BoneBlender.cpp",
+                           0, 0, -1, 0x80000000, 0, 0};
 
 // InsertBefore/Add stops before the first entry of equal or higher priority (FCOMIP: insert when existing >= new);
 // InsertAfter stops before the first entry of strictly higher priority (JA: existing > new), so it goes after its
@@ -56,14 +36,44 @@ void InsertAfterEqual(FastDynamicArray<BoneModifier*>& modifiers, BoneModifier* 
     modifiers.InsertBefore(it, modifier);
 }
 
-void CollectBones(Particle* parent, SkeletonModifier* host, FastDynamicArray<BoneBlender*>& out)
+// The anchor may affect only a subset of the bones. In its absence use the first (before) or last
+// (after) entry at or above the requested priority, not the end of the list.
+bool InsertRelative(FastDynamicArray<BoneModifier*>& list, BoneModifier* m, const BoneModifier* anchor, bool after)
 {
-    for (Particle::Iterator it = parent->First(); it != parent->End(); ++it) {
-        Particle* child = *it;
+    const float priority = m->GetPriority();
+    if (priority != anchor->GetPriority()) return false;
+    auto pos = list.End();
+    for (auto it = list.First(); it != list.End(); ++it) {
+        if (*it == anchor) {
+            pos = it;
+            break;
+        }
+        if (after || pos == list.End()) {
+            const float requested = m->GetPriority();
+            if ((*it)->GetPriority() >= requested) pos = it;
+        }
+    }
+    if (after && pos != list.End()) ++pos;
+    list.InsertBefore(pos, m);
+    return true;
+}
+
+// Depth first, excluding the root. Non-bone particles can still have bone descendants.
+template <class Visit>
+void ForEachBone(Particle* root, Visit visit)
+{
+    Particle* child = root ? root->_head : nullptr;
+    while (child) {
         const PString& name = child->GetName();
         const char* text = name.Text();
-        if (text && text[0] == 'b' && text[1] == '.') out.Add(new BoneBlender(host, name, child));
-        CollectBones(child, host, out);
+        if (text && text[0] == 'b' && text[1] == '.') visit(child, name);
+        if (child->_head) {
+            child = child->_head;
+        } else {
+            while (child != root && !child->_next) child = child->_parent;
+            if (child == root) break;
+            child = child->_next;
+        }
     }
 }
 
@@ -192,16 +202,7 @@ bool __cdecl BoneBlender::InsertBefore(BoneModifier* modifier)
 
 bool __cdecl BoneBlender::InsertBefore(BoneModifier* modifier, const BoneModifier* before)
 {
-    const float priority = modifier->GetPriority();
-    if (priority != before->GetPriority()) return false;
-    for (FastDynamicArray<BoneModifier*>::Iterator it = modifiers.First(); it != modifiers.End(); ++it) {
-        if (*it == before) {
-            modifiers.InsertBefore(it, modifier);
-            return true;
-        }
-    }
-    modifiers.Add(modifier);
-    return true;
+    return InsertRelative(modifiers, modifier, before, false);
 }
 
 bool __cdecl BoneBlender::InsertAfter(BoneModifier* modifier)
@@ -212,17 +213,7 @@ bool __cdecl BoneBlender::InsertAfter(BoneModifier* modifier)
 
 bool __cdecl BoneBlender::InsertAfter(BoneModifier* modifier, const BoneModifier* after)
 {
-    const float priority = modifier->GetPriority();
-    if (priority != after->GetPriority()) return false;
-    for (FastDynamicArray<BoneModifier*>::Iterator it = modifiers.First(); it != modifiers.End(); ++it) {
-        if (*it == after) {
-            ++it;
-            modifiers.InsertBefore(it, modifier);
-            return true;
-        }
-    }
-    modifiers.Add(modifier);
-    return true;
+    return InsertRelative(modifiers, modifier, after, true);
 }
 
 bool __cdecl BoneBlender::Remove(const PString& name)
@@ -249,11 +240,41 @@ bool __cdecl BoneBlender::Remove(const Modifier* modifier)
 
 void __thiscall BoneBlender::RemoveAll() { modifiers.RemoveAll(); }
 
+// 0x10011700: only FIXED | ALWAYS bypasses the shared influence budget.
 bool __cdecl BoneBlender::UpdateBoneModifiers(float dt)
 {
-    using Fn = bool(__cdecl*)(BoneBlender*, float);
-    Fn fn = OrigProc<Fn>("?UpdateBoneModifiers@BoneBlender@Jet@@UAA_NM@Z");
-    return fn ? fn(this, dt) : false;
+    Profile profile(&blendInfo);
+    float remaining = 1.0f;
+    bool active = true;
+    for (auto it = modifiers.First(); it != modifiers.End(); ++it) {
+        BoneModifier* m = *it;
+        const bool last = m->GetUpdateFlag(BoneModifier::FINAL);
+        const bool fixed = m->GetUpdateFlag(BoneModifier::FIXED);
+        if (fixed && m->GetUpdateFlag(BoneModifier::ALWAYS)) {
+            if (bone) {
+                const bool enabled = bone->GetEnabled();
+                const float weight = m->GetInfluence(boneName);
+                m->UpdateBone(boneName, bone, dt, enabled, weight);
+            }
+        } else if (!fixed && !(remaining > 0.0f)) {
+            if (m->GetRootBone() == boneName) {
+                m->SetComplete(true);
+                active = false;
+            }
+        } else {
+            float weight = m->GetInfluence(boneName);
+            // The fixed path clamps strictly above the remainder, the ordinary path at equality too.
+            if (fixed ? weight > remaining : weight >= remaining) {
+                weight = remaining;
+                remaining = 0.0f;
+            } else {
+                remaining -= weight;
+            }
+            if (bone) m->UpdateBone(boneName, bone, dt, bone->GetEnabled(), weight);
+        }
+        if (last) break;
+    }
+    return active;
 }
 
 const PString& __cdecl BoneBlender::GetBoneName() const { return boneName; }
@@ -323,52 +344,39 @@ SkeletonModifier& SkeletonModifier::operator=(const SkeletonModifier& o)
 
 ModifierHost::Result __cdecl SkeletonModifier::Add(Modifier* modifier)
 {
-    using Fn = void(__cdecl*)(SkeletonModifier*, void*, Modifier*);
-    Fn fn = OrigProc<Fn>("?Add@SkeletonModifier@Jet@@UAA?AV?$ResultClass@$1?results@ModifierHost@Jet@@2QBUResultTable@2@"
-                          "BW4Results@ModifierHost@Jet@@@2@PAVModifier@2@@Z");
-    ModifierHost::Result result;
-    if (fn) fn(this, &result, modifier);
-    return result;
+    return InsertAfter(modifier);  // 0x10010fe0: virtual slot 6, unlike ModifierList::Add
 }
 
 ModifierHost::Result __cdecl SkeletonModifier::InsertBefore(Modifier* modifier)
 {
-    using Fn = void(__cdecl*)(SkeletonModifier*, void*, Modifier*);
-    Fn fn = OrigProc<Fn>("?InsertBefore@SkeletonModifier@Jet@@UAA?AV?$ResultClass@$1?results@ModifierHost@Jet@@2QBUResult"
-                          "Table@2@BW4Results@ModifierHost@Jet@@@2@PAVModifier@2@@Z");
-    ModifierHost::Result result;
-    if (fn) fn(this, &result, modifier);
-    return result;
+    SingleLock lock(ModifierLock(), true);
+    if (AddToBoneBlenders(modifier, nullptr, true).code) return 2;
+    ModifierList::InsertBefore(modifier);
+    return 0;
 }
 
 ModifierHost::Result __cdecl SkeletonModifier::InsertBefore(Modifier* modifier, const Modifier* before)
 {
-    using Fn = void(__cdecl*)(SkeletonModifier*, void*, Modifier*, const Modifier*);
-    Fn fn = OrigProc<Fn>("?InsertBefore@SkeletonModifier@Jet@@UAA?AV?$ResultClass@$1?results@ModifierHost@Jet@@2QBURe"
-                          "sultTable@2@BW4Results@ModifierHost@Jet@@@2@PAVModifier@2@PBV42@@Z");
-    ModifierHost::Result result;
-    if (fn) fn(this, &result, modifier, before);
-    return result;
+    SingleLock lock(ModifierLock(), true);
+    if (AddToBoneBlenders(modifier, before, true).code) return 2;
+    ModifierList::InsertBefore(modifier, before);
+    return 0;
 }
 
 ModifierHost::Result __cdecl SkeletonModifier::InsertAfter(Modifier* modifier)
 {
-    using Fn = void(__cdecl*)(SkeletonModifier*, void*, Modifier*);
-    Fn fn = OrigProc<Fn>("?InsertAfter@SkeletonModifier@Jet@@UAA?AV?$ResultClass@$1?results@ModifierHost@Jet@@2QBUResult"
-                          "Table@2@BW4Results@ModifierHost@Jet@@@2@PAVModifier@2@@Z");
-    ModifierHost::Result result;
-    if (fn) fn(this, &result, modifier);
-    return result;
+    SingleLock lock(ModifierLock(), true);
+    if (AddToBoneBlenders(modifier, nullptr, false).code) return 2;
+    ModifierList::InsertAfter(modifier);
+    return 0;
 }
 
 ModifierHost::Result __cdecl SkeletonModifier::InsertAfter(Modifier* modifier, const Modifier* after)
 {
-    using Fn = void(__cdecl*)(SkeletonModifier*, void*, Modifier*, const Modifier*);
-    Fn fn = OrigProc<Fn>("?InsertAfter@SkeletonModifier@Jet@@UAA?AV?$ResultClass@$1?results@ModifierHost@Jet@@2QBUR"
-                          "esultTable@2@BW4Results@ModifierHost@Jet@@@2@PAVModifier@2@PBV42@@Z");
-    ModifierHost::Result result;
-    if (fn) fn(this, &result, modifier, after);
-    return result;
+    SingleLock lock(ModifierLock(), true);
+    if (AddToBoneBlenders(modifier, after, false).code) return 2;
+    ModifierList::InsertAfter(modifier, after);
+    return 0;
 }
 
 ModifierHost::Result __cdecl SkeletonModifier::Remove(const Modifier* modifier)
@@ -450,31 +458,87 @@ unsigned int __cdecl SkeletonModifier::RemoveBlenders(const FastDynamicArray<Bon
     return removed;
 }
 
+// 0x1006bb10: match each old blender at most once, even when several particles have the same name.
 void __cdecl SkeletonModifier::SwitchParticles(Particle* particle, FastDynamicArray<BoneBlender*>* old,
                                                FastDynamicArray<BoneBlender*>* current)
 {
-    using Fn = void(__cdecl*)(SkeletonModifier*, Particle*, FastDynamicArray<BoneBlender*>*,
-                              FastDynamicArray<BoneBlender*>*);
-    Fn fn = OrigProc<Fn>("?SwitchParticles@SkeletonModifier@Jet@@QAAXPAVParticle@2@PAV?$FastDynamicArray@PAVBoneBlender@"
-                         "Jet@@$0N@U?$Less@PAVBoneBlender@Jet@@PAV12@@2@@2@1@Z");
-    if (fn) fn(this, particle, old, current);
+    SingleLock lock(ModifierLock(), true);
+    UnlinkBlenders();
+    FastDynamicArray<BoneBlender*> unmatched;
+    unmatched.AppendChunks(blenders);
+    ForEachBone(particle, [&](Particle* child, const PString& name) {
+        auto it = unmatched.First();
+        while (it != unmatched.End() && (*it)->GetBoneName() != name) ++it;
+        BoneBlender* blender;
+        if (it != unmatched.End()) {
+            blender = *it;
+            blender->SetBone(child);
+            unmatched.Remove(it);
+        } else {
+            blender = new BoneBlender(this, name, child);
+            blenders.Add(blender);
+            if (current) current->Add(blender);
+        }
+        blender->UpdateBoneModifiers(0.0f);
+    });
+    if (old) old->AppendChunks(unmatched);
 }
 
-ModifierHost::Result __cdecl SkeletonModifier::AddToBoneBlenders(Modifier* modifier, const Modifier* other, bool after)
+// 0x1006c790: ordinary modifiers belong to the host list only.
+ModifierHost::Result __cdecl SkeletonModifier::AddToBoneBlenders(Modifier* modifier, const Modifier* other, bool before)
 {
-    using Fn = void(__cdecl*)(SkeletonModifier*, void*, Modifier*, const Modifier*, bool);
-    Fn fn = OrigProc<Fn>("?AddToBoneBlenders@SkeletonModifier@Jet@@IAA?AV?$ResultClass@$1?results@ModifierHost@Jet@@2QBU"
-                         "ResultTable@2@BW4Results@ModifierHost@Jet@@@2@PAVModifier@2@PBV42@_N@Z");
-    ModifierHost::Result result;
-    if (fn) fn(this, &result, modifier, other, after);
-    return result;
+    SingleLock lock(ModifierLock(), true);
+    auto* m = dynamic_cast<BoneModifier*>(modifier);
+    auto* anchor = dynamic_cast<const BoneModifier*>(other);
+    if (!m || (other && !anchor)) return 0;
+    if (blenders.IsEmpty()) return 2;
+    if (other && modifier->GetPriority() != other->GetPriority()) return 4;
+
+    DynamicArray<PString> names;
+    m->EnumerateBones(names);
+    BoneBlender* first = *blenders.First();
+    const bool useFirst = names.First() == names.End();
+    if (!m->GetUpdateFlag(BoneModifier::FIXED)) {
+        BoneBlender* root = useFirst ? first : GetBoneBlender(m->GetRootBone());
+        const auto* replace = (root ? root : first)->GetFirstReplaceable(m->GetPriority());
+        // An empty enumeration always prefers the replacement. Named bones respect explicit anchors.
+        if (replace && (useFirst || (!before && !anchor))) {
+            anchor = replace;
+            before = true;
+        }
+    }
+    auto insert = [&](BoneBlender* blender) {
+        if (before) {
+            if (anchor) blender->InsertBefore(m, anchor);
+            else blender->InsertBefore(m);
+        } else {
+            if (anchor) blender->InsertAfter(m, anchor);
+            else blender->InsertAfter(m);
+        }
+    };
+    if (useFirst) {
+        insert(first);
+        m->SetRootBone(first->GetBoneName());
+        return 0;
+    }
+    bool found = false;
+    for (auto it = names.First(); it != names.End(); ++it) {
+        BoneBlender* blender = GetBoneBlender(*it);
+        if (!blender) continue;
+        insert(blender);
+        if (!found) m->SetRootBone(*it);
+        found = true;
+    }
+    return found ? 0 : 2;
 }
 
 void __cdecl SkeletonModifier::CreateBlenders(Particle* particle)
 {
     if (!particle) return;
     SingleLock lock(ModifierLock(), true);
-    CollectBones(particle, this, blenders);
+    ForEachBone(particle, [&](Particle* child, const PString& name) {
+        blenders.Add(new BoneBlender(this, name, child));
+    });
 }
 
 BoneBlender* __cdecl SkeletonModifier::GetBoneBlender(const PString& name)

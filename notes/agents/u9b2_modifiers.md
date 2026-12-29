@@ -1,15 +1,7 @@
 # U9b2 `modifiers`: report
 
-Status: done for the bone/skeleton modifier state and arrays. **55 of the 64 forwarded bone/skeleton/modifier
-exports are local**, 9 still forward (7 `SkeletonModifier` chain/RTTI methods, `BoneBlender::UpdateBoneModifiers` and
-the `SkeletonModifier::Update` export). The differential test reports 0 mismatches over 1000 rounds (82,726 checks),
-the module still has 2500 exports and the fragment audit shows all 55 names local (no forwarders). The 26 remaining
-scene forwards from U9b are unchanged and were reviewed again; they are not bone/modifier exports.
-
-- `diff_r3d_u9b2.exe <testdir> 1000` -> `82726 checks, 0 mismatches`
-- `python tools/check_exports.py build32/Release/Render3DCore_7c.dll D:/trainz12-decomp/exports/Render3DCore_7c.tsv`
-  -> `DLL 2500 exports, TSV 2500; missing/wrong 0, extra 0`
-- fragment audit: `55 names, missing 0, forwarded 0`
+Status: **64/64 local**. The first 55 exports cover object state, arrays and wrappers. The secondary-base
+`SkeletonModifier::Update` adaptor and the eight batch 7 methods are listed in `implemented.d/tails2.txt`.
 
 ## Files
 
@@ -18,28 +10,25 @@ scene forwards from U9b are unchanged and were reviewed again; they are not bone
   0x7e428.
 - `src/jet/graphics/Render3DCore_7c/Bones.cpp` - object lifetime, the priority-sorted `BoneModifier` array of a
   `BoneBlender`, the `SkeletonModifier` blender array (built from the `b.` particle children) and the wrappers over
-  those arrays; originals are called through `Render3DCore_7c_orig.dll` for the forwarded bodies.
+  those arrays, influence blending, modifier insertion and particle switches.
 - `src/jet/tests/diff_r3d_u9b2.cpp` - own vs original, raw byte compare for the value fields, list-order compare by
   priority, vtable-slot identity checks; 1000 deterministic rounds with an awkward (signed zero/inf/NaN) round every
   seventh.
 - `src/jet/graphics/Render3DCore_7c/implemented.d/u9b2_modifiers.txt` - 55 mangled names, newly implemented only.
 
-No shared file was edited. This copy's `CMakeLists.txt` test loop predates `u9b2`; for local verification only the
-target was injected with `-DCMAKE_PROJECT_trainz12_jet_INCLUDE=<tmp>/u9b2_target.cmake`. The main tree already has
-`u9b2` in its loop, so the merge needs no CMake change.
-
-## Implemented (55)
+## Implemented (64)
 
 | class | local/total | names |
 |---|---:|---|
 | `BoneModifier` | 18/18 | 5 ctors (default/copy/name/host/kernel), dtor, assign, vtable, `GetInfluence`/`GetInfluenceLimit`/`GetInfluenceInTime`/`GetInfluenceOutTime` (fldz 0.0f), `GetRootBone`, `SetRootBone`, `GetSkeleton`, `GetUpdateFlag`, `SetUpdateFlag`, `nullString` |
-| `BoneBlender` | 18/19 | 2 ctors, dtor, assign, vtable, `Add`, both `InsertBefore`, both `InsertAfter`, both `Remove`, `RemoveAll` (`__thiscall`), `GetBoneName`, `GetBone` (2), `SetBone`, `GetFirstReplaceable` |
-| `SkeletonModifier` | 19/27 | 4 ctors, dtor, assign, both vtables, `GetRootBone`, `GetNumBones`, `GetBoneBlender`, `UnlinkBlenders`, `RemoveBlender`, `RemoveBlenders`, both `Remove`, `RemoveAll`, `UpdateModifiers`, `Update` (local vtable override), `CreateBlenders` |
+| `BoneBlender` | 19/19 | 2 ctors, dtor, assign, vtable, `Add`, both `InsertBefore`, both `InsertAfter`, both `Remove`, `RemoveAll`, `GetBoneName`, `GetBone` (2), `SetBone`, `GetFirstReplaceable`, `UpdateBoneModifiers` |
+| `SkeletonModifier` | 27/27 | 4 ctors, dtor, assign, both vtables, `GetRootBone`, `GetNumBones`, `GetBoneBlender`, `UnlinkBlenders`, `RemoveBlender`, `RemoveBlenders`, both `Remove`, `RemoveAll`, `UpdateModifiers`, `Update`, `CreateBlenders`, `Add`, both `InsertBefore`, both `InsertAfter`, `SwitchParticles`, `AddToBoneBlenders` |
 
 The priority list is the original's: `Add`/`InsertBefore(m)` stop before the first entry of equal or higher priority,
 `InsertAfter(m)` after its equals, and a NaN comparison is unordered so the scan continues to the end (the loops are
 written as the original's negated `FCOMIP` conditions, not as plain `<`/`<=`). `InsertBefore/After(m, other)` require
-equal priorities, insert next to `other` and append when `other` is not in the list. `BoneBlender` copies/assignments
+equal priorities. When `other` is absent, insert before the first or after the last entry at or above the
+requested priority; append only if there is no such entry. `BoneBlender` copies/assignments
 use `FastDynamicArray::AppendChunks`, matching the original's chunk-wise `FUN_1000fcf0`/`FUN_1000fca0`.
 
 `SkeletonModifier::CreateBlenders` walks the particle subtree depth first (children at `Particle+0x14`, next at
@@ -47,30 +36,18 @@ use `FastDynamicArray::AppendChunks`, matching the original's chunk-wise `FUN_10
 and the destructor removes/deletes the blenders under `ModifierList::modifierListLock` after detaching the embedded
 `Modifier` from its host.
 
-## Forwarded (9) and why
+## Blend and insertion contracts
 
-- **`BoneBlender::UpdateBoneModifiers`** - the influence blend loop: it calls `BoneModifier::GetUpdateFlag(FIXED/
-  FINAL/ALWAYS)`, `GetInfluence`, `GetRootBone`, `UpdateBone`, reads the bone particle's visible bit (+0x48) and
-  keeps the remaining influence in x87. The vtable slot is a local thunk to the original body (`GetProcAddress` on
-  `Render3DCore_7c_orig.dll`), so a local `BoneBlender` still updates exactly as the original; the export forwards.
-- **`SkeletonModifier::Add`, `InsertBefore` (2), `InsertAfter` (2)** - all go through `AddToBoneBlenders`, which does
-  `__RTDynamicCast` from `Modifier` to `BoneModifier`, calls the pure `EnumerateBones` slot and inserts into the
-  blenders. The local thunks call the original bodies; a differential probe showed the original's RTTI does **not**
-  accept a `BoneModifier` built by our module (crash/refusal), so these are real blockers, not only forwarding.
-- **`SkeletonModifier::AddToBoneBlenders`** - same RTTI + `EnumerateBones` + `PStringList` path; needs the derived
-  `BoneModifier` subclasses' type_info (they live in Render3DFoundation/trainz) before it can be local.
-- **`SkeletonModifier::SwitchParticles`** - rebuilds the bone blenders across an old/new particle tree and swaps the
-  arrays; the original body is kept behind a thunk.
-- **`SkeletonModifier::Update` export** - the original's exported body at 0x1006c450 takes a **`Modifier*`**
-  (object+0x18): it reads complete at +0x10 and the blender array at +0x18. Our local override is a normal
-  `SkeletonModifier*` member, so its vtable entry in the secondary `Modifier` vtable is an adjustor thunk and the
-  named export would have a different `this` convention. The export therefore stays forwarded; the local override is
-  what the vtable uses (the test calls it through the vtable).
-
-The U9b scene forwards (26: `Cell` traversal/stats, `Portal`/`PhysicalPortal` `Enter`/`Leave`/`Cull`/`Traverse`/
-`CreateCamera`/`IsBackfacing`, `Mirror` `Cull`/`CreateCamera`, `ReferencePoint` ctors/`GetSubNames`, `Corona::cache`)
-keep their U9b reasons: they need U3 dirty-flag helpers, U8 `ViewPoint`/`Camera` and the Display/stencil API, or the
-original-owned stats/cache data. None of them is in the U9b2 bone/modifier slice.
+- `BoneBlender::UpdateBoneModifiers` starts with influence 1. `FINAL` stops the walk after that modifier.
+  `FIXED | ALWAYS` bypasses the budget. A non-fixed modifier with no remaining influence gets completed
+  only on its root bone; the blender then returns false.
+- `SkeletonModifier::Add` calls the one-argument `InsertAfter`. The insert methods first route bone
+  modifiers through `AddToBoneBlenders`, then update the host list. A priority mismatch returns 4 from
+  the helper and 2 from the wrapper. Ordinary modifiers only enter the host list.
+- An empty `EnumerateBones` selects the first blender. Otherwise the first matching name becomes the root.
+  Replacement selection uses the previous root or the first blender if that name is absent.
+- `SwitchParticles` reuses each old blender at most once in depth-first order, calling its update at time
+  zero. Unmatched blenders remain owned by the skeleton and can be rebound on later switches.
 
 ## Vtable / ABI facts
 
@@ -84,8 +61,7 @@ original-owned stats/cache data. None of them is in the U9b2 bone/modifier slice
   `SetPriority`/`SetHost(kernel)`/`SetHost(host)`/`SetComplete`, 8 the shared `0x100079e0` stub (`Update`; ours
   returns result 0), 9 `EnumerateBones` stub, 10 `GetSkeleton`, 11 `GetRootBone`, 12 `SetRootBone`, 13..16 the
   `fldz` influence getters (0x10010e60, all 0.0f), 17..20 `SetInfluence*` stubs, 21 `GetUpdateFlag`,
-  22 `SetUpdateFlag`, 23 `UpdateBone` stub. The stubs are not exported; a local thunk to the original body is only
-  needed for the blend loop.
+  22 `SetUpdateFlag`, 23 `UpdateBone` stub. Derived modifiers supply the per-bone callbacks.
 - `SkeletonModifier` 0x34: `ModifierList` 0x18, `Modifier` at +0x18, `FastDynamicArray<BoneBlender*>` head at
   +0x30. Two exported vtables: `ModifierList` 0x7e3d0 (11 slots) and `Modifier` 0x7e400 (9 slots; slot 8 is the
   local `Update` adjustor thunk).
@@ -100,15 +76,10 @@ original-owned stats/cache data. None of them is in the U9b2 bone/modifier slice
 ## Test
 
 ```
-cmake -S "D:\universal modder\r3d-agents\u9b2\src\jet" -B "D:\universal modder\r3d-agents\u9b2\build32" -A Win32 \
-  -DCMAKE_PROJECT_trainz12_jet_INCLUDE=C:/Users/Fedor/AppData/Local/Temp/opencode/u9b2_target.cmake
-cmake --build "D:\universal modder\r3d-agents\u9b2\build32" --config Release --target Render3DCore_7c diff_r3d_u9b2
-copy D:\universal modder\testbin\* testdir
-ren testdir\Render3DCore_7c.dll Render3DCore_7c_orig.dll
-copy build32\Release\Render3DCore_7c.dll testdir
-copy (main build) Kernel_7c/KernelStandard_7c/KernelResource_7c/KernelResources_7c/Render2DCore_7c/RenderSystem_7c.dll testdir
-set PATH=testdir;%PATH%
-diff_r3d_u9b2.exe testdir 1000   -> 82726 checks, 0 mismatches
+cmake --build build32 --config Release --target Render3DCore_7c diff_r3d_u9b2
+copy build32\Release\Render3DCore_7c.dll testdir-u9\
+copy build32\Release\diff_r3d_u9b2.exe testdir-u9\
+testdir-u9\diff_r3d_u9b2.exe testdir-u9 1000
 ```
 
 Coverage: `BoneModifier` ctors/copy/assign/default state/getters/setters/flags and vtable slots; `BoneBlender`
@@ -120,13 +91,12 @@ particle tree (`b.one`, `b.two`, `b.three` direct children, sorted order/root bo
 `RemoveBlender` and `Update` over blenders. Every 7th round uses signed zero, infinities, quiet/signalling NaNs and
 the resulting insertion order is compared bit for bit.
 
-## Blockers / follow-ups
+The differential fixture also uses modifiers carrying the original DLL's RTTI locator, and compares virtual
+calls for missing, disabled and enabled bones. It also checks repeated names, retained blenders, append-only
+output lists and the identity and order of each modifier after inserts.
 
-- `AddToBoneBlenders`/`Add`/`Insert*` need local RTTI and the `EnumerateBones` list. Until then a `BoneModifier`
-  created by this module is not accepted by the original body's `__RTDynamicCast`, so `Add`/`Insert` through the
-  vtable is not equivalent for our own objects. This is the main remaining functional gap of the unit.
-- `UpdateBoneModifiers` and `SwitchParticles` stay original bodies behind vtable thunks; they work on our object
-  layouts but keep the unit dependent on `Render3DCore_7c_orig.dll`.
+## Remaining differences
+
 - The `BoneModifier` vtable slot 8 (`Update`) is the original's shared `xor eax,eax; ret` stub (it does not write
   the memory result); our local override returns result 0. Observable only when a bare `BoneModifier` is updated
   inside a `ModifierList` (derived classes override it); kept as the safe behaviour.

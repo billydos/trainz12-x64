@@ -17,7 +17,7 @@
 # U9b2: the exported Update takes Modifier* (object+0x18); Tails2::SkeletonUpdateAdaptor adjusts to SkeletonModifier*.
 ?Update@SkeletonModifier@Jet@@UAA?AV?$ResultClass@$1?results@Modifier@Jet@@2QBUResultTable@2@BW4Results@Modifier@Jet@@@2@M@Z=?SkeletonUpdate@SkeletonUpdateAdaptor@Tails2@Jet@@QAA?AV?$ResultClass@$1?results@Modifier@Jet@@2QBUResultTable@2@BW4Results@Modifier@Jet@@@3@M@Z
 
-# Delegating bodies that U7/U8/U9a/U9b2 already define locally; the export now resolves in this image.
+# U7/U8/U9a/U9b2 methods whose exports moved into this image in wave 5.
 ?Add@SkeletonModifier@Jet@@UAA?AV?$ResultClass@$1?results@ModifierHost@Jet@@2QBUResultTable@2@BW4Results@ModifierHost@Jet@@@2@PAVModifier@2@@Z
 ?AddToBoneBlenders@SkeletonModifier@Jet@@IAA?AV?$ResultClass@$1?results@ModifierHost@Jet@@2QBUResultTable@2@BW4Results@ModifierHost@Jet@@@2@PAVModifier@2@PBV42@_N@Z
 ?BatchCalculateDiffuse@AmbientLight@Jet@@UBAXPAVDisplay@2@HV?$VertexItemPtr@VVector3@Jet@@V?$VertexItemPtr@$$CBVVector3@Jet@@VVIPConstHelper@2@@2@@2@1V?$VertexItemPtr@KV?$VertexItemPtr@$$CBKVVIPConstHelper@Jet@@@Jet@@@2@ABVMatrix4@2@3PAVMaterial@2@@Z

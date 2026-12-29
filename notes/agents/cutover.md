@@ -59,7 +59,6 @@ Result: all 35 `diff_r3d_*` suites pass. u3 reports 1961 NaN-payload-only differ
 
 | File | Exports | Notes |
 |---|---:|---|
-| `Bones.cpp` | 8 | `BoneBlender::UpdateBoneModifiers`, `SkeletonModifier::Add/InsertBefore x2/InsertAfter x2/SwitchParticles/AddToBoneBlenders` |
 | `Particle.cpp` | 3 | `TestCollisionGeometry`, `TestCollision`, `SetCell` |
 | `ParticleStructure.cpp` | 3 | `EnumerateAttachmentPoints` x2 and `SetCurrentReferencePoint` need the attachment-point RTTI pair, scene pose maths and a `ReferencePointList` chunk walk. |
 | `SimpleRemainCamera.cpp` | 3 | the three portal/warp `Camera` constructors |
@@ -96,6 +95,9 @@ its `AttachmentPoint` descriptor pair is routed the same way. See MODLOG "Render
 
 Batch 6 (2026-12-29) removed `DebugViewPort::Update` and `Render` from the forwarders. The U8 differential
 test compares traversal, the copied visible list, stencil state, per-element debug draws and the source frustum.
+
+Batch 7 (2026-12-29) removed the eight `Bones.cpp` forwarders. `diff_r3d_u9b2` compares influence
+callbacks, insertion order on the host and individual bones, and rebinding to a new particle tree.
 
 ## What is still forwarded (by address or vtable)
 
