@@ -134,6 +134,13 @@ to the installed `x86-windows-static-md` directory. Set `ORIG_KS`, `ORIG_IS` and
 `KernelStandard_7c.dll`, `InputSystem_7c.dll` and `RenderSystem_7c.dll` files used for build-time tables.
 Keep those files and generated data out of version control.
 
+Once per build 61388 fixture, extract the `animatedLit` shader from your unmodified Render3DCore DLL
+into the same directory as the export tables. The DLL itself is not a build or runtime input.
+
+```
+python -I tools/extract_animated_lit.py "<game-bin>/Render3DCore_7c.dll" "<EXPORTS>/AnimatedLit.inc"
+```
+
 ```
 cmake -S src/jet -B build32 -A Win32
 cmake --build build32 --config Release

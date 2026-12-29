@@ -1,5 +1,9 @@
 # u11_statics: BackgroundResource, BackgroundLoadingThread, Facility, plugin entry
 
+Current status (2026-12-29): `Facility` and `JetGetPluginsRender3DCore` are local. `diff_r3d_u11`
+checks the sixteen factories, Billboard and SplineResource creation and the parsed animation programs.
+See [runtime cutover](cutover.md) for the standalone test. The original unit report follows.
+
 Status: 2026-11-24, done for the two background classes. 49 of the 167 exports are local and differentially verified;
 118 still forward. `Facility` and `JetGetPluginsRender3DCore` stay the original's, and 109 template/free-function
 exports that no other slice owns are left forwarded (see "Forwarded" below).

@@ -107,10 +107,10 @@ foreach(m KernelResource_7c KernelResources_7c Render2DCore_7c InputSystem_7c In
 endforeach()
 target_link_libraries(KernelResources_7c PRIVATE "${IMPLIB}/KernelResource_7c.lib")
 target_link_libraries(Render2DCore_7c PRIVATE "${IMPLIB}/KernelResource_7c.lib" "${IMPLIB}/RenderSystem_7c.lib")
-# Render3DCore_7c: replaced unit by unit (notes/Render3DCore.md). U1a (AxisAlignedBox) calls no other module;
-# the links mirror the original's import table for the units that follow.
+# Stage the user's animatedLit shader alongside the export tables (tools/extract_animated_lit.py).
+target_include_directories(Render3DCore_7c PRIVATE "${EXPORTS}")
 target_compile_definitions(Render3DCore_7c PRIVATE JET_R3DC_BUILD)
-target_link_libraries(Render3DCore_7c PRIVATE "${IMPLIB}/Render3DCore_7c_orig.lib" "${IMPLIB}/RenderSystem_7c.lib"
+target_link_libraries(Render3DCore_7c PRIVATE "${IMPLIB}/RenderSystem_7c.lib"
                       "${IMPLIB}/KernelResource_7c.lib" "${IMPLIB}/DebugInterface_7c.lib")
 target_link_libraries(InputWin32_7c PRIVATE "${IMPLIB}/InputSystem_7c.lib")
 # InputDirectX_7c: the DirectInput driver (keyboard, mouse, joysticks, force feedback)

@@ -1255,17 +1255,231 @@ static void TestFacility()
     }
 }
 
+// Observe the rebuilt module's calls into Jet, not the original's code or imports. Forward the allocations and
+// registrations: the checks below inspect the actual objects and the program manager's parsed list.
+template <class F>
+F SwapImport(const char* name, F replacement)
+{
+    auto* base = reinterpret_cast<unsigned char*>(mod[0]);
+    auto* nt = reinterpret_cast<IMAGE_NT_HEADERS*>(base + reinterpret_cast<IMAGE_DOS_HEADER*>(base)->e_lfanew);
+    auto& dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+    for (auto* desc = reinterpret_cast<IMAGE_IMPORT_DESCRIPTOR*>(base + dir.VirtualAddress); desc->Name; ++desc) {
+        auto* names = reinterpret_cast<IMAGE_THUNK_DATA*>(base + desc->OriginalFirstThunk);
+        auto* iat = reinterpret_cast<IMAGE_THUNK_DATA*>(base + desc->FirstThunk);
+        for (; iat->u1.Function; ++names, ++iat) {
+            if (IMAGE_SNAP_BY_ORDINAL(names->u1.Ordinal)) continue;
+            auto* item = reinterpret_cast<IMAGE_IMPORT_BY_NAME*>(base + names->u1.AddressOfData);
+            if (std::strcmp(reinterpret_cast<const char*>(item->Name), name)) continue;
+            DWORD old;
+            if (!VirtualProtect(iat, sizeof(*iat), PAGE_READWRITE, &old)) std::exit(2);
+            F previous = reinterpret_cast<F>(iat->u1.Function);
+            iat->u1.Function = reinterpret_cast<ULONG_PTR>(replacement);
+            if (!VirtualProtect(iat, sizeof(*iat), old, &old)) std::exit(2);
+            return previous;
+        }
+    }
+    std::printf("missing import: %s\n", name);
+    std::exit(2);
+}
+
+bool Local(const void* address)
+{
+    HMODULE owner = nullptr;
+    return GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                              static_cast<LPCSTR>(address), &owner) && owner == mod[0];
+}
+
+const char* NodeText(const void* node) { return node ? static_cast<const char*>(node) + 0x18 : nullptr; }
+
+struct Factory {
+    const char* material;
+    unsigned size;
+    void* object;
+};
+Factory factories[] = {
+    {"AutoTex", 0x2c}, {"NoTexture", 0x30}, {"OneTexture", 0x34}, {"OneTextureNoAlpha", 0x34},
+    {"Billboard", 0x2c}, {"Gloss", 0x5c}, {"GenericShader", 0x28}, {"Reflective", 0x5c},
+    {"MultiPassBump", 0x70}, {"MultiPassBump2", 0x70}, {"MultiPassBumpSpec", 0x70}, {"MultiPassBumpSpec2", 0x70},
+    {"MultiPassNoTexture", 0x30}, {"MultiPassOneTexture", 0x70}, {nullptr, 0x20}, {"ColorOneTexture", 0x34}
+};
+int factoryCount, programCalls;
+void* (__cdecl* allocate)(unsigned);
+void (__cdecl* registerProgram)(const void*, const char*);
+const char* animationText;
+
+void* __cdecl RecordFactory(unsigned size)
+{
+    void* object = allocate(size);
+    if (factoryCount < _countof(factories)) {
+        Factory& f = factories[factoryCount];
+        Check(size == f.size, "factory allocation size");
+        f.object = object;
+    }
+    ++factoryCount;
+    return object;
+}
+
+void __cdecl RecordProgram(const void* name, const char* text)
+{
+    CheckInt(factoryCount, ++programCalls, "program immediately follows its factory");
+    Check(SameText(NodeText(ReadPtr(name, 0)), "AnimationProgram"), "program registration name");
+    Check(Local(text) && std::strlen(text) == 24969, "local animatedLit program");
+    if (mod[1]) Check(SameText(text, reinterpret_cast<const char*>(mod[1]) + 0xd3d90), "animatedLit source");
+    if (!animationText) animationText = text;
+    Check(text == animationText, "stable program source");
+    registerProgram(name, text);
+}
+
+bool __cdecl BillboardTexture(int id, void* manager, void** out)
+{
+    Check(id == 0 && manager == fixtures && !*out, "Billboard default texture request");
+    return false;
+}
+
+static void* removedBillboard;
+int* __cdecl RemoveBillboard(void*, int* result, void* material)
+{
+    removedBillboard = material;
+    *result = 0;
+    return result;
+}
+
+void TestBillboard(void* object, void** table)
+{
+    using Supported = bool(__cdecl*)(void*, void*, void*);
+    using Create = void*(__cdecl*)(void*, void*, void*);
+    void* reason = nullptr;
+    Check(reinterpret_cast<Supported>(table[4])(object, nullptr, &reason) && !reason, "Billboard supported");
+    Check(table[6] == DataExport(0, "?CreatePluginResources@StdMaterialPlugin@Jet@@MBAXPAVRenderKernel@2@@Z"),
+          "Billboard standard cache callback");
+    // Use a copy with populated cache slots and a library reference counter, as if the kernel had loaded it.
+    unsigned char plugin[0x2c], kernel[0x100]{}, manager[0x40]{};
+    std::memcpy(plugin, object, sizeof plugin);
+    int library[6]{0, 0, 1};
+    WritePtr(plugin, 0x18, library);
+    for (int i = 0x20; i < 0x2c; i += 4) {
+        Check(ReadPtr(plugin, i) == nullptr, "Billboard empty cache");
+        WritePtr(plugin, i, plugin + i);
+    }
+    void* managerSlots[6]{};
+    managerSlots[5] = reinterpret_cast<void*>(&RemoveBillboard);
+    WritePtr(manager, 0, managerSlots);
+    WriteInt(manager, 4, 1);
+    WritePtr(manager, 8, kernel);
+    WritePtr(kernel, 0x94, fixtures);
+    const char* fetch =
+        "?GetTexture@SharedTextureCollection@Jet@@SA_NW4SharedTextureID@2@PAVTextureManager@2@AAV?$AutoReference@VTexture@Jet@@@2@@Z";
+    auto originalFetch = SwapImport(fetch, &BillboardTexture);
+    void* material = reinterpret_cast<Create>(table[5])(plugin, manager, kernel);
+    SwapImport(fetch, originalFetch);
+    Check(material && ReadPtr(material, 0) == DataExport(0, "??_7BillboardMaterial@Jet@@6BMaterial@1@@"),
+          "Billboard factory material");
+    if (!material) return;
+    Check(ReadPtr(material, 8) == plugin && library[2] == 2, "Billboard factory link and reference");
+    Check(ReadPtr(material, 0x98) == manager && ReadInt(material, 0xa0) == -1, "Billboard manager and alpha hint");
+    auto* reference = static_cast<unsigned char*>(material) + 0xac;
+    Check(ReadPtr(reference, 0) == DataExport(0, "??_7BillboardMaterial@Jet@@6BPluginInstance@1@@"),
+          "Billboard instance vtable");
+    reinterpret_cast<void(__cdecl*)(void*)>(ReadPtr(ReadPtr(reference, 0), 0))(reference);
+    Check(removedBillboard == material && library[2] == 1 && ReadInt(manager, 4) == 1,
+          "Billboard instance releases factory and manager");
+}
+
+// Match the __thiscall constructor import: ECX is the new factory, EDX is unused.
+using ResourceCtor = void*(__fastcall*)(void*, void*, const void*, const GUID*, const GUID*);
+ResourceCtor resourceCtor;
+void* __fastcall RecordResource(void* self, void*, const void* name, const GUID* id, const GUID* parent)
+{
+    constexpr GUID group{0x4c414e80, 0xbbda, 0x11d4, {0x9a, 0xd7, 0, 1, 2, 0x53, 0x64, 0xb8}};
+    Check(self == factories[14].object && !std::memcmp(parent, &group, sizeof group), "spline resource group");
+    return resourceCtor(self, nullptr, name, id, parent);
+}
+
+void TestSplineFactory(void* object, void** table)
+{
+    constexpr GUID id{0x5df2f752, 0x7b88, 0x4851, {0x97, 0x2e, 0x89, 0x65, 0x07, 0x05, 0xf9, 0x01}};
+    Check(!std::memcmp(static_cast<unsigned char*>(object) + 4, &id, sizeof id) &&
+          SameText(NodeText(ReadPtr(object, 0x14)), "spline.txt"), "spline factory id and extension");
+    using Create = void*(__cdecl*)(void*, const void*, void*);
+    Check(reinterpret_cast<unsigned(__cdecl*)(void*)>(table[4])(object) == 0x60, "spline resource size");
+    auto** system = reinterpret_cast<void**>(GetProcAddress(GetModuleHandleA("KernelResource_7c.dll"),
+                                                           "?resourceSystem@Resource@Jet@@0PAVResourceSystem@2@A"));
+    if (!system) std::exit(2);
+    unsigned char clock[0xe0]{};
+    void* saved = *system;
+    *system = clock;
+    void* name = ReadPtr(object, 0x14);
+    void* resource = reinterpret_cast<Create>(table[3])(object, &name, fixtures[0].database);
+    *system = saved;
+    Check(resource && ReadPtr(resource, 0) == DataExport(0, "??_7SplineResource@Jet@@6B@"), "spline factory resource");
+    if (!resource) return;
+    Check(ReadPtr(resource, 4) == name && ReadPtr(resource, 8) == fixtures[0].database &&
+          ReadPtr(resource, 0x5c) == nullptr, "spline resource name, owner and definition");
+    auto** slots = static_cast<void**>(ReadPtr(resource, 0));
+    Check(reinterpret_cast<void*(__cdecl*)(void*)>(slots[18])(resource) == nullptr, "unloaded spline instance");
+    reinterpret_cast<void*(__thiscall*)(void*, unsigned)>(slots[8])(resource, 1);
+}
+
 static void TestPluginEntry()
 {
-    void(__cdecl* const entry)() =
-        reinterpret_cast<void(__cdecl*)()>(GetProcAddress(mod[0], "JetGetPluginsRender3DCore"));
-    Check(entry != nullptr, "plugin entry export");
-    if (!entry) return;
-    // The entry registers plugin types in the shared PluginSystem. Run it after the BackgroundResource /
-    // BackgroundLoadingThread checks: the hand-built fake objects in those tests use their own CriticalSection
-    // allocations, and the plugin registration rearranges the KernelStandard pools under them.
+    auto entry = Proc<void(__cdecl*)()>(0, "JetGetPluginsRender3DCore");
+    Check(Local(reinterpret_cast<const void*>(entry)), "local plugin entry");
+    const char* alloc = "?New@Alloc@Jet@@SAPAXI@Z";
+    const char* reg = "?RegisterBuiltInPrograms@VertexProgramManager@Jet@@SAXABVPString@2@PBD@Z";
+    const char* resource = "??0ResourceTypeBase@Jet@@QAE@ABVPString@1@ABVUId@1@1@Z";
+    const void* programs = GetProcAddress(GetModuleHandleA("RenderSystem_7c.dll"),
+        "?builtInProgramList@VertexProgramManager@Jet@@1V?$Array@UProgramItem@VertexProgramManager@Jet@@$0IA@@2@A");
+    if (!programs) std::exit(2);
+    const int first = ReadInt(programs, 0);
+    allocate = SwapImport(alloc, &RecordFactory);
+    registerProgram = SwapImport(reg, &RecordProgram);
+    resourceCtor = SwapImport(resource, &RecordResource);
     entry();
-    Check(true, "plugin entry returns");
+    SwapImport(resource, resourceCtor);
+    SwapImport(reg, registerProgram);
+    SwapImport(alloc, allocate);
+    CheckInt(factoryCount, _countof(factories), "plugin count");
+    CheckInt(programCalls, 4, "animatedLit registrations");
+    CheckInt(ReadInt(programs, 0) - first, 81, "animatedLit root and 80 programs parsed once");
+    auto* items = static_cast<unsigned char*>(ReadPtr(programs, 8));
+    const char* source = mod[1] ? reinterpret_cast<const char*>(mod[1]) + 0xd3d90 : animationText;
+    constexpr char declaration[] = "\n  program ";
+    for (int i = first; i < ReadInt(programs, 0); ++i) {
+        auto* item = items + 12 * i;
+        Check(SameText(NodeText(ReadPtr(item, 0)), "AnimationProgram") && ReadPtr(item, 8) == animationText,
+              "parsed program source");
+        const char* name = NodeText(ReadPtr(item, 4));
+        if (i == first) {
+            Check(SameText(name, "animatedLit"), "vertexProgram root");
+            continue;
+        }
+        const char* next = std::strstr(source, declaration);
+        if (next) source = next + sizeof declaration - 1;
+        const auto length = std::strcspn(source, " ");
+        Check(next && name && std::strlen(name) == length && !std::memcmp(source, name, length),
+              "parsed program name and order");
+    }
+    for (const Factory& f : factories) {
+        Check(f.object != nullptr, "live plugin");
+        if (!f.object) continue;
+        auto** table = static_cast<void**>(ReadPtr(f.object, 0));
+        Check(Local(table) && Local(table[2]) && Local(table[4]) && Local(table[f.material ? 5 : 3]),
+              "local plugin vtable, destructor and callbacks");
+        if (!f.material) {
+            TestSplineFactory(f.object, table);
+            continue;
+        }
+        std::string type = std::string(f.material) + "Material";
+        const int expected = mod[1] ? 1 : 0;
+        const void* id = DataExport(expected, ("?UID@" + type + "@Jet@@2VUId@2@B").c_str());
+        const void* name = DataExport(expected, ("?UNDECORATED_TYPE@" + type + "@Jet@@2VPString@2@B").c_str());
+        Check(id && name && !std::memcmp(static_cast<unsigned char*>(f.object) + 4, id, 16) &&
+              ReadPtr(f.object, 0x14) == ReadPtr(name, 0), f.material);
+        if (type == "BillboardMaterial")
+            TestBillboard(f.object, table);
+        else
+            Check(table == DataExport(0, ("??_7" + type + "Plugin@Jet@@6B@").c_str()), "factory vtable in order");
+    }
 }
 
 }  // namespace
@@ -1273,26 +1487,34 @@ static void TestPluginEntry()
 int main(int argc, char** argv)
 {
     if (argc < 2) {
-        std::printf("usage: diff_r3d_u11 <bin dir> [rounds]\n");
+        std::printf("usage: diff_r3d_u11 <bin dir> [rounds|--standalone]\n");
         return 2;
     }
     const int rounds = argc > 2 ? std::atoi(argv[2]) : 100;
     SetDllDirectoryA(argv[1]);
     const std::string dir = argv[1];
-    if (!LoadLibraryA((dir + "\\Render3DCore_7c_orig.dll").c_str()))
+    const bool standalone = argc > 2 && std::strcmp(argv[2], "--standalone") == 0;
+    if (!standalone && !LoadLibraryA((dir + "\\Render3DCore_7c_orig.dll").c_str()))
         std::printf("orig load failed (%lu)\n", GetLastError());
     mod[0] = LoadLibraryA((dir + "\\Render3DCore_7c.dll").c_str());
     if (!mod[0]) std::printf("ours load failed (%lu)\n", GetLastError());
     mod[1] = GetModuleHandleA("Render3DCore_7c_orig.dll");
-    if (!mod[1]) std::printf("orig handle missing (%lu)\n", GetLastError());
+    if (!standalone && !mod[1]) std::printf("orig handle missing (%lu)\n", GetLastError());
     // KernelStandard is already in the process: both modules import it
     kernelStandard = GetModuleHandleA("KernelStandard_7c.dll");
-    if (!kernelStandard || !mod[0] || !mod[1]) {
+    if (!kernelStandard || !mod[0] || (!standalone && !mod[1])) {
         std::printf("cannot load the modules from %s (%lu)\n", argv[1], GetLastError());
         return 2;
     }
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     SetUnhandledExceptionFilter(&OnCrash);
+    if (standalone) {
+        InitFakeDatabase(0);
+        TestPluginEntry();
+        Check(!GetModuleHandleA("Render3DCore_7c_orig.dll"), "plugin registration loaded original");
+        std::printf("standalone: %llu checks, %llu mismatches\n", checks, bad);
+        return bad ? 1 : 0;
+    }
     criticalCtor = reinterpret_cast<CriticalCtor>(GetProcAddress(kernelStandard, "??0CriticalSection@Jet@@QAE@PBD@Z"));
     criticalDtor = reinterpret_cast<CriticalDtor>(GetProcAddress(kernelStandard, "??1CriticalSection@Jet@@UAE@XZ"));
     if (!criticalCtor || !criticalDtor) {
