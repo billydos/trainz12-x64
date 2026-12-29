@@ -512,6 +512,20 @@ void TestVtableDispatch()
             const unsigned n1 = reinterpret_cast<unsigned(__cdecl*)(const void*)>(vt1[11])(b);
             Check(n0 == n1, "vtable GetNumPasses");
         }
+        // A missing property must clear the caller's flag in slot 19, not read a third argument in slot 20.
+        {
+            using Lookup = const void*(__cdecl*)(const void*, const void*, bool*);
+            using Simple = const void*(__cdecl*)(const void*, const void*);
+            void* key = nullptr;
+            bool found0 = true, found1 = true;
+            const auto* p0 = reinterpret_cast<Lookup>(vt0[19])(a, &key, &found0);
+            const auto* p1 = reinterpret_cast<Lookup>(vt1[19])(b, &key, &found1);
+            Check(found0 == found1 && !found1, "vtable missing property flag");
+            if (!found0) {
+                Check(p0 == reinterpret_cast<Simple>(vt0[20])(a, &key) &&
+                      p1 == reinterpret_cast<Simple>(vt1[20])(b, &key), "vtable missing property fallback");
+            }
+        }
         // slot 22 IsLoaded
         {
             std::memset(a, 0, sizeof a);

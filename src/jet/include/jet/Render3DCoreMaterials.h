@@ -97,9 +97,9 @@ public:
                                           unsigned int numPrimitives, DPrimitive primitive, int pass) const = 0;
     // slot 18
     virtual void __cdecl AddProperty(const PString& name, const PString& value);
-    // slots 19, 20
-    virtual const PString& __cdecl GetPropertyString(const PString& name, bool& found) const;
+    // slots 20, 19: MSVC emits overloaded virtuals in reverse declaration order.
     virtual const PString& __cdecl GetPropertyString(const PString& name) const;
+    virtual const PString& __cdecl GetPropertyString(const PString& name, bool& found) const;
     // slot 21
     virtual unsigned long __cdecl GetSortKey() const;
     // slot 22
