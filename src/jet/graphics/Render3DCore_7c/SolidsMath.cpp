@@ -204,17 +204,4 @@ float __cdecl SqrtF(float a)
 #endif
 }
 
-void* __cdecl OrigProc(const char* mangled)
-{
-    static HMODULE orig = []() -> HMODULE {
-        HMODULE module = GetModuleHandleA("Render3DCore_7c_orig.dll");
-        if (module == nullptr)
-            module = LoadLibraryA("Render3DCore_7c_orig.dll");
-        return module;
-    }();
-    if (orig == nullptr)
-        return nullptr;
-    return reinterpret_cast<void*>(GetProcAddress(orig, mangled));
-}
-
 }  // namespace Jet::SolidsDetail

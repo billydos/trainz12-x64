@@ -26,7 +26,6 @@ float __cdecl AddSS(float a, float b);
 float __cdecl SubSS(float a, float b);
 float __cdecl DivSS(float a, float b);
 float __cdecl SqrtF(float a);                 // x87 fsqrt + fstp float, as the original's float square roots
-void* __cdecl OrigProc(const char* mangled);  // an export of Render3DCore_7c_orig.dll, or null
 }  // namespace SolidsDetail
 
 class Line;

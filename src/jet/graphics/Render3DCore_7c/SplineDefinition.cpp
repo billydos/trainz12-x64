@@ -1,6 +1,6 @@
 // Unit U2 of Render3DCore_7c: Jet::SplineDefinition (0x1005fdc0..0x1006e7d0). The point array and parameters are
 // local; ReadConfigData/WriteConfigData/ReadTextFile/WriteTextFile need KernelStandard's ConfigData/ConfigParser and
-// KernelResource's ResourceDatabase and stay forwarded to Render3DCore_7c_orig.dll.
+// KernelResource's ResourceDatabase.
 #include <jet/Render3DCoreSplines.h>
 
 #include <new>

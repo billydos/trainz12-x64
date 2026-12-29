@@ -1,9 +1,8 @@
 ﻿// Unit U5a of Render3DCore_7c: the material classes and their plugins.
 //
 // The classes keep the TS12 layout (offsets verified against the assembly) so that every member below reads and writes
-// the same field the original does, including objects the original constructed. Only the members this unit actually
-// implements are declared; the rest of each class's interface stays with Render3DCore_7c_orig.dll through the generated
-// .def. The whole material hierarchy is defined here because the original has no public header: `Material` lives in
+// the same field the original does, including objects the original constructed. Only the members needed by
+// the typed implementations are declared. The original has no public header: `Material` lives in
 // RenderSystem_7c (its ctor/dtor/InitInstance/Equals/SetLightingState are exported there), and every concrete material
 // is a Render3DCore_7c class.
 //

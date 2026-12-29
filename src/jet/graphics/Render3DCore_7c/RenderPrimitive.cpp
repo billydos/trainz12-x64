@@ -3,8 +3,7 @@
 //
 // The two per-instance pointer blocks are AutoReferenceArray<AutoReference<T>>: {refs, count, unused[2], items}. The
 // last reference releases every item through ReferenceCount::ReleaseReference and frees the block with Jet::Alloc
-// (the originals 0x22540/0x225b0). RenderPrimitive::Init and Render are still the original's (they drive the material
-// manager and the display); the vtable entries point into Render3DCore_7c_orig.dll through the import library.
+// (the originals 0x22540/0x225b0).
 #include <jet/Render3DCorePrimitives.h>
 
 #include <windows.h>

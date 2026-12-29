@@ -1,8 +1,7 @@
 // Render3DCore_7c unit U1a (notes/Render3DCore.md): the axis-aligned box. Layout and behaviour follow the TS12
 // assembly (addresses per member in Render3DCore_7c/AxisAlignedBox.cpp). The class has no vftable; an ordinary member
 // function of this module is __cdecl (this is pushed on the stack, as in the original), while constructors and the
-// compiler-generated assignment use __thiscall. Methods that need classes still to be reconstructed are not declared
-// here yet; they keep forwarding to Render3DCore_7c_orig.dll through the generated .def.
+// compiler-generated assignment use __thiscall.
 #pragma once
 
 #include <jet/Math.h>

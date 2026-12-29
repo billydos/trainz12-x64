@@ -1,8 +1,7 @@
 // Render3DCore_7c unit U1b (notes/Render3DCore.md): Jet::Plane. Layout and behaviour follow the TS12 assembly
 // (addresses per member in Render3DCore_7c/Plane.cpp). The class has no vftable and is 0x10 bytes: {normal, d}.
 // Ordinary members are __cdecl (this is pushed on the stack, as the original's callers do); constructors, the
-// compiler-generated assignment and WhichSideAxisBox are __thiscall. Clip, Split and Intersect(const Plane&) need
-// Polygon and the Line vftable from other units, so they keep forwarding to Render3DCore_7c_orig.dll.
+// compiler-generated assignment and WhichSideAxisBox are __thiscall.
 #pragma once
 
 #include <jet/Math.h>

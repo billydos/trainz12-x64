@@ -1,7 +1,6 @@
 ﻿// Unit U10 of Render3DCore_7c: the polyline family (RenderPolyline, RenderLine, RenderSpline). RenderPrimitive keeps
 // the radius in +0x188 and the centre in +0x18c; RenderPolyline's BuildGeometry is the family's first new virtual
-// (vtable slot 0xe8), so it is a virtual member here. BuildGeometry and Init stay with the original (the material's
-// chunk path); the vtable entry is a call into Render3DCore_7c_orig.dll.
+// (vtable slot 0xe8), so it is a virtual member here.
 #include <jet/Render3DCorePrimitives.h>
 
 #include <windows.h>

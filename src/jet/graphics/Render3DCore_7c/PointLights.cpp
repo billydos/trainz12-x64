@@ -80,22 +80,6 @@ void CopyX87(float& d, float s)
     d = X87Copy(s);
 }
 
-HMODULE OrigModule()
-{
-    static HMODULE module = [] {
-        HMODULE m = GetModuleHandleA("Render3DCore_7c_orig.dll");
-        return m ? m : LoadLibraryA("Render3DCore_7c_orig.dll");
-    }();
-    return module;
-}
-
-template <class F>
-F OrigProc(const char* name)
-{
-    HMODULE m = OrigModule();
-    return m ? reinterpret_cast<F>(GetProcAddress(m, name)) : nullptr;
-}
-
 // The bounding volume is U3's class and these notifications are local bodies, so call it directly.
 
 void BvRecalculateGlobalOrientation(void* bv)

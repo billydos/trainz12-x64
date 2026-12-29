@@ -7,15 +7,11 @@
 // header, so they are overridden under those names and the exported Set/GetLightPosition names alias the plain
 // methods (Slot2 itself is a naked bridge because its declared signature has no argument).
 //
-// Cross-unit work stays in the original: the bounding volume's change notifications and global recalculation
-// come from Render3DCore_7c_orig.dll, and the display-light fields come from RenderSystem_7c.
 // DisplayLight field copies are repeated here with x87, because the original's
 // InitInstance/operator= quiet a signalling NaN and the local RenderSystem copy does not.
 #include <jet/Render3DCoreBounds.h>
 #include <jet/Render3DCoreLights.h>
 #include <jet/RenderSystem.h>
-
-#include <windows.h>
 
 #include <cstdint>
 #include <cstring>
@@ -80,22 +76,6 @@ float X87Copy(float f)
 void CopyX87(float& d, float s)
 {
     d = X87Copy(s);
-}
-
-HMODULE OrigModule()
-{
-    static HMODULE module = [] {
-        HMODULE m = GetModuleHandleA("Render3DCore_7c_orig.dll");
-        return m ? m : LoadLibraryA("Render3DCore_7c_orig.dll");
-    }();
-    return module;
-}
-
-template <class F>
-F OrigProc(const char* name)
-{
-    HMODULE m = OrigModule();
-    return m ? reinterpret_cast<F>(GetProcAddress(m, name)) : nullptr;
 }
 
 // ---- the particle bounding volume (U3) ----------------------------------------------------------------------

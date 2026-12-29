@@ -2,8 +2,7 @@
 //
 // 0xc bytes: count +0, vertices +4, ownsVertices +8. The copy constructor deep-copies but leaves the ownership flag
 // alone (as the original does); assignment is the original's shallow three-dword copy. GetCenter accumulates in the
-// original's unrolled order. GrahamScan, GetSeparation(Polygon2D) and GetSeparationSquared(Polygon2D) still forward
-// to Render3DCore_7c_orig.dll because their decompiled control flow is not reproducible with confidence.
+// original's unrolled order.
 #include <jet/Render3DCoreLines.h>
 
 #include <cmath>
