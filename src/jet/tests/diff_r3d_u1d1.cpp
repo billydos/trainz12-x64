@@ -14,6 +14,7 @@
 #include <cstring>
 #include <random>
 #include <string>
+#include <type_traits>
 
 struct Vec2 {
     float x, y;
@@ -611,6 +612,29 @@ static Api Load(int side)
     return a;
 }
 
+template <class Object, class Method, class Argument>
+static void CheckSlot(const Api (&api)[2], const Object (&objects)[2], int slot, Method Api::*method,
+                      const Argument& argument, const char* what)
+{
+    Method calls[2]{};
+    for (int side = 0; side < 2; ++side) {
+        const auto table = static_cast<const FARPROC*>(objects[side].vt);
+        if (table) calls[side] = reinterpret_cast<Method>(table[slot]);
+    }
+    const bool matches = calls[0] == api[0].*method && calls[1] == api[1].*method;
+    Check(matches, what);
+    if (!matches) return;
+
+    if constexpr (std::is_same_v<Method, LineRet>) {
+        LineObj lines[2] = {objects[0], objects[1]};
+        for (int side = 0; side < 2; ++side)
+            Check(calls[side](&lines[side], &argument) == &lines[side], what);
+        CheckBytes(&lines[0].direction, &lines[1].direction, sizeof(Vec3) * 2, what);
+    } else {
+        Check(calls[0](&objects[0], &argument) == calls[1](&objects[1], &argument), what);
+    }
+}
+
 static void Round(int round)
 {
     const bool awk = (round % 5) == 0;
@@ -700,6 +724,10 @@ static void Round(int round)
         Sphere sph{nullptr, RV3(awk), Rnd(awk), 0.0f};
         Check(api[0].linePlane(&obj[0], &pl) == api[1].linePlane(&obj[1], &pl), "Line TestCollision(Plane)");
         Check(api[0].lineSphere(&obj[0], &sph) == api[1].lineSphere(&obj[1], &sph), "Line TestCollision(Sphere)");
+        CheckSlot(api, obj, 0, &Api::lineTranslate, c, "Line slot 0 Translate");
+        CheckSlot(api, obj, 1, &Api::lineRotate, m, "Line slot 1 Rotate");
+        CheckSlot(api, obj, 2, &Api::linePlane, pl, "Line slot 2 TestCollision(Plane)");
+        CheckSlot(api, obj, 3, &Api::lineSphere, sph, "Line slot 3 TestCollision(Sphere)");
         float t1[2], t2[2];
         const bool r0 = api[0].lineCol3(&obj[0], c, s, &t1[0], &t2[0]);
         const bool r1 = api[1].lineCol3(&obj[1], c, s, &t1[1], &t2[1]);
@@ -775,6 +803,8 @@ static void Round(int round)
         Sphere sph{nullptr, RV3(awk), Rnd(awk), 0.0f};
         Check(api[0].segPlane(&obj[0], &pl) == api[1].segPlane(&obj[1], &pl), "seg TestCollision(Plane)");
         Check(api[0].segSphere(&obj[0], &sph) == api[1].segSphere(&obj[1], &sph), "seg TestCollision(Sphere)");
+        CheckSlot(api, obj, 0, &Api::segSphere, sph, "LineSegment slot 0 TestCollision(Sphere)");
+        CheckSlot(api, obj, 1, &Api::segPlane, pl, "LineSegment slot 1 TestCollision(Plane)");
     }
 
     // ---- Ray
@@ -821,6 +851,8 @@ static void Round(int round)
         Sphere sph{nullptr, RV3(awk), Rnd(awk), 0.0f};
         Check(api[0].rayPlane(&obj[0], &pl) == api[1].rayPlane(&obj[1], &pl), "Ray TestCollision(Plane)");
         Check(api[0].raySphere(&obj[0], &sph) == api[1].raySphere(&obj[1], &sph), "Ray TestCollision(Sphere)");
+        CheckSlot(api, obj, 0, &Api::rayPlane, pl, "Ray slot 0 TestCollision(Plane)");
+        CheckSlot(api, obj, 1, &Api::raySphere, sph, "Ray slot 1 TestCollision(Sphere)");
         float t1[2], t2[2];
         const bool r0 = api[0].rayCol3(&obj[0], c, s, &t1[0], &t2[0]);
         const bool r1 = api[1].rayCol3(&obj[1], c, s, &t1[1], &t2[1]);

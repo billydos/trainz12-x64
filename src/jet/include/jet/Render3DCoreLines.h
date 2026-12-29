@@ -67,8 +67,8 @@ public:
     float __cdecl Distance(const Line& line) const;
     float __cdecl DistanceSquared(const Vector3& testPoint) const;
 
-    virtual bool __cdecl TestCollision(const Plane& plane) const;
     virtual bool __cdecl TestCollision(const Sphere& sphere) const;
+    virtual bool __cdecl TestCollision(const Plane& plane) const;
 
     bool __cdecl TestCollision(Vector3 center, float radius2, Vector3& collisionPoint) const;
     bool __cdecl TestCollision(Vector3 center, float radius2, Vector3& collisionPoint1,
@@ -107,8 +107,8 @@ public:
     void __cdecl Translate(const Vector3& delta);
     void __cdecl Rotate(const Matrix3& m);
 
-    virtual bool __cdecl TestCollision(const Sphere& sphere) const;
     virtual bool __cdecl TestCollision(const Plane& plane) const;
+    virtual bool __cdecl TestCollision(const Sphere& sphere) const;
     bool __cdecl TestCollision(Circle& circle) const;
     bool __cdecl TestCollision(Ellipse& ellipse) const;
     bool __cdecl TestCollision(Ellipsoid& ellipsoid) const;
@@ -142,8 +142,8 @@ public:
     float __cdecl Distance(const Vector3& point) const;
     float __cdecl DistanceSquared(const Vector3& testPoint) const;
 
-    virtual bool __cdecl TestCollision(const Plane& plane) const;
     virtual bool __cdecl TestCollision(const Sphere& sphere) const;
+    virtual bool __cdecl TestCollision(const Plane& plane) const;
 
     bool __cdecl TestCollision(Vector3 center, float radius2, Vector3& collisionPoint) const;
     bool __cdecl TestCollision(Vector3 center, float radius2, Vector3& collisionPoint1,
