@@ -2,11 +2,8 @@
 //
 // 0xfc bytes: the ViewPort base, the source viewport at +0xf4 and a flag word at +0xf8. The constructor builds its
 // own default Camera, places it 10 m below and 30 m behind (along +z) the source camera, and points it at the
-// source camera position. Update/Render walk the scene and the display state, which other units own, so they
-// forward to Render3DCore_7c_orig.dll.
+// source camera position. The visible list is copied from the source, then rebased into the debug camera's view.
 #include <jet/Render3DCoreCamera.h>
-
-#include <windows.h>
 
 #include <new>
 
@@ -16,20 +13,33 @@ namespace {
 
 using namespace SolidsDetail;
 
-HMODULE OrigModule()
+Matrix4 Rotation(const Camera& cam)
 {
-    static HMODULE module = [] {
-        HMODULE m = GetModuleHandleA("Render3DCore_7c_orig.dll");
-        return m ? m : LoadLibraryA("Render3DCore_7c_orig.dll");
-    }();
-    return module;
+    Matrix3 r;
+    CameraDetail::BuildCachedOrientation(r, cam.GetOrientation());
+    return {{r.m[0], r.m[1], r.m[2], 0.0f,
+             r.m[3], r.m[4], r.m[5], 0.0f,
+             r.m[6], r.m[7], r.m[8], 0.0f,
+             0.0f, 0.0f, 0.0f, 1.0f}};
 }
 
-template <class F>
-F OrigProc(const char* name)
+// Neither path uses the camera cache. Only Update adds the old (+0) translation, affecting signed zeros.
+Matrix4 DebugView(const Camera& cam, bool addTranslation)
 {
-    HMODULE m = OrigModule();
-    return m ? reinterpret_cast<F>(GetProcAddress(m, name)) : nullptr;
+    const Matrix4 r = Rotation(cam);
+    const Vector3& p = cam.GetPosition();
+    const float x = SubSS(-0.0f, p.x), y = SubSS(-0.0f, p.y), z = SubSS(-0.0f, p.z);
+    Matrix4 view{};
+    for (int i = 0; i < 3; ++i) {
+        const float* row = r.m + 4 * i;
+        view.m[i] = row[0];
+        view.m[i + 4] = row[1];
+        view.m[i + 8] = row[2];
+        const float t = AddSS(AddSS(MulSS(row[2], z), MulSS(row[1], y)), MulSS(row[0], x));
+        view.m[i + 12] = addTranslation ? AddSS(t, 0.0f) : t;
+    }
+    view.m[15] = 1.0f;
+    return view;
 }
 
 }  // namespace
@@ -88,18 +98,44 @@ ViewPort* __cdecl DebugViewPort::GetViewPort() const
     return sourceViewPort;
 }
 
+// 0x10022890: source rotation * (source translation * debug view), then each model-view * that change of basis.
 void __cdecl DebugViewPort::Update(float dt)
 {
-    using Fn = void(__cdecl*)(DebugViewPort*, float);
-    static Fn fn = OrigProc<Fn>("?Update@DebugViewPort@Jet@@UAAXM@Z");
-    if (fn) fn(this, dt);
+    if (!IsVisible()) return;
+    ViewPort::Update(dt);
+    visibleList = sourceViewPort->GetVisibleList();
+    if (!visibleList.count) return;
+
+    const Camera& source = *sourceViewPort->GetCamera();
+    const Vector3& p = source.GetPosition();
+    // Keep the identity's zero products: non-finite coordinates propagate to the other axes.
+    const float x0 = MulSS(p.x, 0.0f), y0 = MulSS(p.y, 0.0f), z0 = MulSS(p.z, 0.0f);
+    Matrix4 translation{};
+    translation.m[0] = translation.m[5] = translation.m[10] = translation.m[15] = 1.0f;
+    translation.m[12] = AddSS(AddSS(p.x, z0), y0);
+    translation.m[13] = AddSS(AddSS(p.y, x0), z0);
+    translation.m[14] = AddSS(AddSS(p.z, x0), y0);
+    using CameraDetail::MultiplyMatrix;
+    const Matrix4 change = MultiplyMatrix(Rotation(source), MultiplyMatrix(translation, DebugView(*camera, true)));
+    for (unsigned long i = 0; i < visibleList.count; ++i) {
+        Matrix4& m = visibleList.data[i].matrix;
+        m = MultiplyMatrix(m, change);
+    }
 }
 
+// 0x10022d00: clear stencil, draw the copied elements, then the source camera's frustum even on an empty list.
 void __cdecl DebugViewPort::Render()
 {
-    using Fn = void(__cdecl*)(DebugViewPort*);
-    static Fn fn = OrigProc<Fn>("?Render@DebugViewPort@Jet@@UAAXXZ");
-    if (fn) fn(this);
+    Display* display = Kernel()->GetDisplay();
+    display->SetClearStencil(0);
+    VCall<void>(display, 0xd0, 4);  // Clear(stencil)
+    display->SetStencilTestMode(false, false);
+    for (unsigned long i = 0; i < visibleList.count; ++i) {
+        VisibleElement& item = visibleList.data[i];
+        item.element->RenderDebug(display, *this, item.matrix, debugFlags);
+    }
+    Matrix4 view = DebugView(*camera, false);
+    sourceViewPort->GetCamera()->RenderDebug(display, *this, view, 0);
 }
 
 }  // namespace Jet

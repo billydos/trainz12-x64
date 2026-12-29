@@ -42,6 +42,11 @@ class RenderKernel;
 class Ray;
 struct VisibleElement;
 
+namespace CameraDetail {
+Matrix4 MultiplyMatrix(const Matrix4& a, const Matrix4& b);
+void BuildCachedOrientation(Matrix3& orientation, const Quaternion& q);
+}
+
 // One entry of the visible list: 0x48 bytes, the element's matrix followed by the element pointer and a key. The
 // constructors are RenderSystem's (imported); only their layout matters here.
 struct VisibleElement {

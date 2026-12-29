@@ -4030,4 +4030,10 @@ needs a particle with geometry or the in-game check: a bare Particle returns no 
 Remaining runtime links are listed in `notes/agents/cutover.md` (the ParticleStructure trio, the U9b
 octree/portal RVAs, the Bones eight, DebugViewPort::Update/Render and the vtable/data lookups).
 
+## Render3DCore_7c U8 cutover batch 6: DebugViewPort (2026-12-29)
 
+`Update` (0x10022890) leaves hidden layers untouched. A visible layer runs `ViewPort::Update`, copies the
+source visible list and rebases its matrices into the debug camera's view. `Render` (0x10022d00) clears
+stencil, renders each element with the debug flags, then draws the source camera's frustum even when the
+list is empty. Neither method resolves the original DLL. `diff_r3d_u8` exercises the visible, hidden and
+empty passes against the original. Next: the eight forwarded Bones methods.

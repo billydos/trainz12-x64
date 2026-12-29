@@ -60,8 +60,8 @@ Result: all 35 `diff_r3d_*` suites pass. u3 reports 1961 NaN-payload-only differ
 | File | Exports | Notes |
 |---|---:|---|
 | `Bones.cpp` | 8 | `BoneBlender::UpdateBoneModifiers`, `SkeletonModifier::Add/InsertBefore x2/InsertAfter x2/SwitchParticles/AddToBoneBlenders` |
-| `Particle.cpp` | 3 | `TestCollisionGeometry`, `TestCollision`, `SetCell` || `ParticleStructure.cpp` | 3 | `EnumerateAttachmentPoints` x2, `SetCurrentReferencePoint` — both blocked on cross-module dependencies: the enumeration is a `__RTDynamicCast` against the original's RTTI descriptors (0x100c12e0 AttachmentPoint / 0x100c127c Particle) and `SetCurrentReferencePoint` (0x10053a30) needs the scene unit's pose maths and the `ReferencePointList` chunk walk. They become local with a cross-module-RTTI story (or an RTTI-free `IsOfType` equivalence check) and a transcribed pose builder (2026-11-29) |
-| `DebugViewPort.cpp` | 2 | `Update`, `Render` |
+| `Particle.cpp` | 3 | `TestCollisionGeometry`, `TestCollision`, `SetCell` |
+| `ParticleStructure.cpp` | 3 | `EnumerateAttachmentPoints` x2 and `SetCurrentReferencePoint` need the attachment-point RTTI pair, scene pose maths and a `ReferencePointList` chunk walk. |
 | `SimpleRemainCamera.cpp` | 3 | the three portal/warp `Camera` constructors |
 | `U9bBridge.cpp`, `U9bRem.cpp` | 8 | six original RVAs for `Cell::Cull/AddAllToVisible`, `PhysicalPortal::Traverse/Enter/Leave`, `VirtualPortal::CreateCamera`; two `CellNode` helpers at 0x1d1c0/0x1d850 |
 
@@ -94,6 +94,9 @@ msvcr80's `__RTDynamicCast` with per-module RTTI descriptors (ours via `typeid`,
 0xc1260/0xc127c for its own objects), which is the route the `ParticleStructure` enumeration can follow once
 its `AttachmentPoint` descriptor pair is routed the same way. See MODLOG "Render3DCore_7c U8 cutover batch 5".
 
+Batch 6 (2026-12-29) removed `DebugViewPort::Update` and `Render` from the forwarders. The U8 differential
+test compares traversal, the copied visible list, stencil state, per-element debug draws and the source frustum.
+
 ## What is still forwarded (by address or vtable)
 
 - `Particle.cpp`: `AabbVftable`, `BvBaseVftable`, `BvTable` (vtable slot reads) and the `ParticleBoundingVolume`
@@ -110,11 +113,11 @@ its `AttachmentPoint` descriptor pair is routed the same way. See MODLOG "Render
 ## Suggested order
 
 1. `SplineSegment::GetRatio`: reconcile the one-ulp residual (test `diff_r3d_tails2`) and delete the forward.
-2. `DebugViewPort::Update/Render`, the `ParticleStructure` three methods.
+2. The `ParticleStructure` three methods.
 3. `Particle::TestCollision/TestCollisionGeometry/SetCell` (needs `Ray`/`CollisionResult` internals).
 4. ~~`Camera` six remaining; all are local-file methods and `diff_r3d_u8` already builds the fixtures.~~ Done
    2026-12-15 (batch 4).
-5. `ViewPort` seven; `diff_r3d_u8` covers most traversal entry points.
+5. ~~`ViewPort` seven and `DebugViewPort::Update/Render`.~~ Done (batches 5 and 6).
 6. `Bones` eight; `diff_r3d_simple_rem`/`u9b2` have the modifier fixtures.
 7. ~~The four `BatchCalculateDiffuse` bodies; `u7` has the fixture.~~ Done 2026-12-03 (batch 3).
 8. `U9b` octree/portal RVAs; the largest remaining piece (private helpers, display state save/restore).

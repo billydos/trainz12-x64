@@ -155,6 +155,34 @@ CATALOG = [
         'vp-getallwithin-copy',
         ['diff_r3d_u8'],
     ),
+    (
+        'DebugViewPort.cpp',
+        'if (!IsVisible()) return;',
+        'if (IsVisible()) return;',
+        'debug-visibility',
+        ['diff_r3d_u8'],
+    ),
+    (
+        'DebugViewPort.cpp',
+        'm = MultiplyMatrix(m, change);',
+        'm = MultiplyMatrix(change, m);',
+        'debug-matrix-order',
+        ['diff_r3d_u8'],
+    ),
+    (
+        'DebugViewPort.cpp',
+        'VCall<void>(display, 0xd0, 4);',
+        'VCall<void>(display, 0xd0, 1);',
+        'debug-stencil-mask',
+        ['diff_r3d_u8'],
+    ),
+    (
+        'DebugViewPort.cpp',
+        'item.matrix, debugFlags);',
+        'item.matrix, 0);',
+        'debug-element-flags',
+        ['diff_r3d_u8'],
+    ),
     # Not catalogued: the GetElementAt near guard (return null for an exactly zero near distance). The fixture
     # asserts it, but a bare Particle never returns a hit through the forwarded Particle::TestCollisionGeometry,
     # so every outcome is null and a mutated guard survives. It needs a particle with geometry or the in-game

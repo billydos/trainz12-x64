@@ -67,6 +67,12 @@ void TransformPlane(Plane& out, const Matrix4& m, const Plane& p)
     out.d = AddSS(AddSS(sy, sz), sx);
 }
 
+}  // namespace
+
+namespace CameraDetail {
+
+using namespace SolidsDetail;
+
 // 0x1001ab30: out = a * b, row-major 4x4. The original's term order and left-associative grouping per element
 // are kept (they differ from a plain nested loop, which matters in the last bits).
 Matrix4 MultiplyMatrix(const Matrix4& a, const Matrix4& b)
@@ -119,12 +125,12 @@ void BuildCachedOrientation(Matrix3& orientation, const Quaternion& q)
     orientation.m[8] = SubSS(1.0f, AddSS(yy, xx));
 }
 
-}  // namespace
+}  // namespace CameraDetail
 
 Ray __cdecl Camera::GetRay(float x, float y) const
 {
     Camera& self = *const_cast<Camera*>(this);
-    BuildCachedOrientation(self.cachedOrientation, OriRef());
+    CameraDetail::BuildCachedOrientation(self.cachedOrientation, OriRef());
     const float* m = self.cachedOrientation.m;
     const Vector3& position = PosRef();
 
@@ -187,7 +193,7 @@ Camera::Camera(const Camera& o, const Matrix4& transform) : Particle()
     if (o.dirtyViewTransform) o.UpdateCachedViewTransform();
     Matrix4 inverse = transform;
     inverse.Invert();
-    const Matrix4 result = MultiplyMatrix(inverse, o.cachedViewTransform);
+    const Matrix4 result = CameraDetail::MultiplyMatrix(inverse, o.cachedViewTransform);
     for (int i = 0; i < 16; ++i) X87Copy(cachedViewTransform.m[i], result.m[i]);
     dirtyViewTransform = 0;
     dirtyViewCone = 0;

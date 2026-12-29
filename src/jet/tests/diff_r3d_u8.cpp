@@ -512,6 +512,8 @@ static void StateCall(unsigned slot, int a = 0, int b = 0, const Rect* rect = nu
     for (float& f : c.f) f = 0.0f;
     c.rect = rect ? *rect : Rect{};
 }
+static void __cdecl DClear(void*, int mask) { StateCall(0xd0, mask); }
+static void __cdecl DStateClearStencil(void*, long value) { StateCall(0x1a8, value); }
 static void __cdecl DStateViewport(void*, const Rect* r) { StateCall(0x190, 0, 0, r); }
 static void __cdecl DStateScissor(void*, const Rect* r) { StateCall(0x194, 0, 0, r); }
 static void __cdecl DStateMask(void*, int key, unsigned long v) { StateCall(0x1ac, key, static_cast<int>(v)); }
@@ -608,12 +610,14 @@ static FARPROC* DisplayTable()
         t[0x54 / 4] = reinterpret_cast<FARPROC>(DSetModelView);
         t[0xa8 / 4] = reinterpret_cast<FARPROC>(DGetMode);
         t[0xac / 4] = reinterpret_cast<FARPROC>(DSetMode);
+        t[0xd0 / 4] = reinterpret_cast<FARPROC>(DClear);
         t[0xe0 / 4] = reinterpret_cast<FARPROC>(DDrawUser);
         t[0x180 / 4] = reinterpret_cast<FARPROC>(DStateProjection);
         t[0x184 / 4] = reinterpret_cast<FARPROC>(DStateTransitionView);
         t[0x188 / 4] = reinterpret_cast<FARPROC>(DState3DView);
         t[0x190 / 4] = reinterpret_cast<FARPROC>(DStateViewport);
         t[0x194 / 4] = reinterpret_cast<FARPROC>(DStateScissor);
+        t[0x1a8 / 4] = reinterpret_cast<FARPROC>(DStateClearStencil);
         t[0x1ac / 4] = reinterpret_cast<FARPROC>(DStateMask);
         t[0x1b4 / 4] = reinterpret_cast<FARPROC>(DStateDepthTest);
         t[0x1bc / 4] = reinterpret_cast<FARPROC>(DStateStencil);
@@ -689,6 +693,10 @@ struct DebugViewPortApi {
     void(__thiscall* drop)(void*);
     void(__thiscall* assign)(void*, const void*);
     void*(__cdecl* getViewPort)(void*);
+    void(__cdecl* update)(void*, float);
+    void(__cdecl* render)(void*);
+    void(__cdecl* add)(void*, void*, const Mat4*, unsigned long);
+    void(__cdecl* removeAll)(void*);
 };
 
 static ViewPortApi LoadViewPort(int side)
@@ -760,6 +768,10 @@ static DebugViewPortApi LoadDebugViewPort(int side)
     a.drop = Proc<decltype(a.drop)>(side, "??1DebugViewPort@Jet@@UAE@XZ");
     a.assign = Proc<decltype(a.assign)>(side, "??4DebugViewPort@Jet@@QAEAAV01@ABV01@@Z");
     a.getViewPort = Proc<decltype(a.getViewPort)>(side, "?GetViewPort@DebugViewPort@Jet@@QBAPAVViewPort@2@XZ");
+    a.update = Proc<decltype(a.update)>(side, "?Update@DebugViewPort@Jet@@UAAXM@Z");
+    a.render = Proc<decltype(a.render)>(side, "?Render@DebugViewPort@Jet@@UAAXXZ");
+    a.add = Proc<decltype(a.add)>(side, "?Add@ViewPoint@Jet@@QAAXPAVElement@2@ABVMatrix4@2@K@Z");
+    a.removeAll = Proc<decltype(a.removeAll)>(side, "?RemoveAll@ViewPoint@Jet@@QAAXXZ");
     return a;
 }
 
@@ -861,6 +873,13 @@ static void CompareStateCalls(const DebugLog& a, const DebugLog& b, const char* 
     // the lighting and blend setters record through their own slots
     Check(a.lightSetN == b.lightSetN && std::memcmp(a.lightSet, b.lightSet, sizeof a.lightSet) == 0, what, round);
     Check(a.blendSetN == b.blendSetN && std::memcmp(a.blendSet, b.blendSet, sizeof a.blendSet) == 0, what, round);
+}
+
+static void SetLayerVisible(void* port, bool visible)
+{
+    using Fn = void(__cdecl*)(void*, bool);
+    static Fn set = reinterpret_cast<Fn>(GetProcAddress(renderSystem, "?SetVisible@Layer@Jet@@QAAX_N@Z"));
+    set(port, visible);
 }
 
 // The pipeline slots of one ViewPort per side: Update (trace point + traversal + the ViewPoint rebuild over a
@@ -1003,11 +1022,7 @@ static void ViewPortSlotsRound(const CameraApi* capi, const ViewPortSlotsApi* ap
         logs[1] = DebugLog{};
         for (int v = 0; v < 2; ++v) {
             *reinterpret_cast<void**>(static_cast<char*>(kernel) + 0x7c) = displayMem[v];
-            // Layer::SetVisible through the shared RenderSystem (bit 0 of the layer's flags)
-            using SetVisibleFn = void(__cdecl*)(void*, bool);
-            static SetVisibleFn setVisible =
-                reinterpret_cast<SetVisibleFn>(GetProcAddress(renderSystem, "?SetVisible@Layer@Jet@@QAAX_N@Z"));
-            setVisible(vp[v], visible != 0);
+            SetLayerVisible(vp[v], visible != 0);
             g_log = &logs[v];
             g_expectedList = static_cast<const unsigned char*>(vp[v]) + 0x78;
             g_expectedPort = vp[v];
@@ -1154,6 +1169,100 @@ static void ViewPortSlotsRound(const CameraApi* capi, const ViewPortSlotsApi* ap
     }
 
     *reinterpret_cast<void**>(static_cast<char*>(kernel) + 0x7c) = savedDisplay;
+}
+
+struct DebugElement {
+    FARPROC* table;
+    int id;
+};
+struct DebugEntry {
+    Mat4 matrix;
+    DebugElement* element;
+    unsigned long key;
+};
+struct DebugList {
+    unsigned count, capacity;
+    DebugEntry* data;
+};
+static_assert(sizeof(DebugEntry) == 0x48);
+
+static void __cdecl ElRenderDebug(DebugElement* self, void* display, void* port, Mat4* matrix, unsigned long flags)
+{
+    auto* list = static_cast<const DebugList*>(g_expectedList);
+    if (port != g_expectedPort || display != *reinterpret_cast<void**>(static_cast<char*>(g_fakeKernel) + 0x7c) ||
+        matrix != &list->data[self->id].matrix || g_log->drawCalls)
+        ++g_log->unknownCall;
+    StateCall(0x14, self->id, static_cast<int>(flags));
+}
+
+static void DebugViewPortRound(const CameraApi* capi, const ViewPortApi* api, const DebugViewPortApi* dapi,
+                               DebugViewPortObj dvp[2][2], bool awkward, int round)
+{
+    void*& display = *reinterpret_cast<void**>(static_cast<char*>(g_fakeKernel) + 0x7c);
+    void* saved = display;
+    alignas(16) unsigned char displayMem[2][0x120] = {}, state[2][0x150] = {};
+    FARPROC table[6] = {};
+    table[5] = reinterpret_cast<FARPROC>(ElRenderDebug);
+    DebugElement elements[] = {{table, 0}, {table, 1}};
+    Mat4 model[2];
+    for (auto& m : model)
+        for (float& x : m.m) x = FRange(-5.0f, 5.0f);
+    const Vec3 from = RandomVec(awkward), to = round % 5 ? RandomVec(awkward) : Vec3{};
+    const Quat sourceQ = RandomQuat(awkward), debugQ = round % 5 ? RandomQuat(awkward) : Quat{0, 0, 0, 1};
+    DebugList* list[2];
+    for (int v = 0; v < 2; ++v) {
+        *reinterpret_cast<FARPROC**>(displayMem[v]) = DisplayTable();
+        *reinterpret_cast<void**>(displayMem[v] + 0x54) = state[v];
+        state[v][0x40] = 7;
+        state[v][0xa0] = 0x18;
+        auto* port = dvp[v][0].bytes;
+        *reinterpret_cast<unsigned long*>(port + 0xf8) = 0x8041;
+        auto* source = static_cast<unsigned char*>(dapi[v].getViewPort(port));
+        capi[v].setPosition(api[v].getCamera(source), &from);
+        capi[v].setOrientation(api[v].getCamera(source), &sourceQ);
+        capi[v].setPosition(api[v].getCamera(port), &to);
+        capi[v].setOrientation(api[v].getCamera(port), &debugQ);
+        for (int i = 0; i < 2; ++i) dapi[v].add(source + 0x84, &elements[i], &model[i], 17 + i);
+        list[v] = reinterpret_cast<DebugList*>(port + 0x78);
+    }
+
+    // Hide after the first update: clearing the source must leave the debug copy intact until shown again.
+    for (int pass = 0; pass < 3; ++pass) {
+        DebugLog logs[2] = {};
+        const unsigned expected = pass == 2 ? 0 : 2;
+        for (int v = 0; v < 2; ++v) {
+            auto* port = dvp[v][0].bytes;
+            auto* source = static_cast<unsigned char*>(dapi[v].getViewPort(port));
+            display = displayMem[v];
+            g_log = &logs[v];
+            g_expectedPort = port;
+            g_expectedList = list[v];
+            if (pass == 1) dapi[v].removeAll(source + 0x84);
+            SetLayerVisible(port, pass != 1);
+            const auto tick = api[v].getTraversalNumber();
+            dapi[v].update(port, 0.125f);
+            Check(api[v].getTraversalNumber() - tick == (pass != 1), "DebugViewPort traversal", round);
+            auto& src = *reinterpret_cast<DebugList*>(source + 0x78);
+            Check(list[v]->count == expected && list[v]->capacity == src.capacity && list[v]->data != src.data,
+                  "DebugViewPort list copy", round);
+            for (unsigned i = 0; i < list[v]->count; ++i) {
+                const auto& item = list[v]->data[i];
+                Check(item.element == &elements[i] && item.key == 17 + i, "DebugViewPort element/key", round);
+                if (!pass) Check(SameFloats(src.data[i].matrix.m, model[i].m, 16), "DebugViewPort source intact", round);
+            }
+            dapi[v].render(port);
+            Check(!logs[v].unknownCall && logs[v].drawCalls == 1 && logs[v].modelViewCalls == 1,
+                  "DebugViewPort frustum after elements", round);
+        }
+        for (unsigned i = 0; i < list[0]->count && i < list[1]->count; ++i)
+            CheckFloats(list[0]->data[i].matrix.m, list[1]->data[i].matrix.m, 16, "DebugViewPort model-view", round);
+        CompareStateCalls(logs[0], logs[1], "DebugViewPort stencil and element calls", round);
+        Check(std::memcmp(state[0], state[1], sizeof state[0]) == 0, "DebugViewPort display state", round);
+        CheckFloats(logs[0].modelView, logs[1].modelView, 16, "DebugViewPort camera matrix", round);
+        CheckFloats(reinterpret_cast<const float*>(logs[0].drawVerts), reinterpret_cast<const float*>(logs[1].drawVerts),
+                    24 * 4, "DebugViewPort frustum", round);
+    }
+    display = saved;
 }
 
 static void ViewPortRound(const CameraApi* capi, const ViewPortApi* api, const DebugViewPortApi* dapi, void* group,
@@ -1304,16 +1413,17 @@ static void ViewPortRound(const CameraApi* capi, const ViewPortApi* api, const D
     Check(*(void**)(dvp[0][0].bytes + 0xf4) != nullptr && *(void**)(dvp[1][0].bytes + 0xf4) != nullptr &&
               *(unsigned*)(dvp[0][0].bytes + 0xf8) == *(unsigned*)(dvp[1][0].bytes + 0xf8),
           "DebugViewPort assign", round);
-    // DebugViewPort's copy shares the camera pointer with its source; dropping both would delete it twice, as it
-    // would in the original.
-    for (int v = 0; v < 2; ++v) dapi[v].drop(&dvp[v][0].bytes);
-
     {
         const void* viewPoints[2] = {vp[0][1].bytes + 0x84, vp[1][1].bytes + 0x84};
         void* cams[2] = {cam[0].bytes, cam[1].bytes};
         void* ports[2] = {vp[0][1].bytes, vp[1][1].bytes};
         ViewPortSlotsRound(capi, g_slotsApi, viewPoints, cams, ports, g_fakeKernel, awkward, round);
     }
+
+    DebugViewPortRound(capi, api, dapi, dvp, awkward, round);
+    // DebugViewPort's copy shares the camera pointer with its source; dropping both would delete it twice, as it
+    // would in the original.
+    for (int v = 0; v < 2; ++v) dapi[v].drop(&dvp[v][0].bytes);
 
     for (int v = 0; v < 2; ++v) {
         api[v].clear(&vp[v][0].bytes);
