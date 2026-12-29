@@ -48,7 +48,7 @@ EMOJI = {"Engine core": "🔧", "Input": "🎮", "Graphics": "🎨", "User inter
          "Game": "🚂", "Not seen loaded": "💤"}
 STATUS_ICON = {"done": "✅", "done*": "✅", "partial": "🟡", "not started": "⬜"}
 FOLDER = {n: FOLDERS[label] for label, _, g, names in GROUPS if g == "jet" for n in names}
-ORIGINAL_REQUIRED = {"RenderOpenGL_7c"}
+ORIGINAL_REQUIRED = {"Render3DCore_7c", "RenderOpenGL_7c"}
 
 
 def map_path(group, fname):
@@ -189,11 +189,9 @@ def block():
         "|---|---:|---:|---:|---|",
         *rows,
         "",
-        "`done*`: KernelStandard_7c keeps one export, `HardwareException::GetCallStack` (an x86 stack walk), "
-        "forwarded to the original until the x64 rewrite.",
-        "RenderSystem_7c has no export forwarders and no private-code dependency on the retail DLL; "
-        "only optional data/table mirrors remain. RenderOpenGL_7c exports are local, but the internal "
-        "display/vtable, vertex-buffer and shader backend is still being ported.",
+        "Local exports do not guarantee a standalone module. Render3DCore_7c still uses the original DLL for "
+        "[portal and camera operations, shared data and virtual tables](notes/agents/cutover.md). "
+        "RenderOpenGL_7c has a local display but its backend is incomplete. Both count as partial.",
         "",
         "</details>",
         END,

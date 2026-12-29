@@ -20,13 +20,6 @@ alignas(4) unsigned char JetR3dDebugVolumeColor[16];
 
 namespace Jet {
 
-class DebugAccess {
-protected:
-    friend class DebugRender;
-    static __declspec(dllimport) bool globalBoundingVolumes;       // ?globalBoundingVolumes@DebugAccess@Jet@@1_NA
-    static __declspec(dllimport) unsigned long boundingVolumeMask; // ?boundingVolumeMask@DebugAccess@Jet@@1KA
-};
-
 // ---- Primitive3D ------------------------------------------------------------------------------------------------
 
 Primitive3D::Primitive3D() = default;

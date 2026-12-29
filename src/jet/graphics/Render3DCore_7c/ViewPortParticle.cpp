@@ -2,7 +2,7 @@
 // alias pointer array {count, capacity, data} (+0x130..+0x138). The array is a plain Jet::Alloc block of pointers,
 // grown to exactly count+1 (0x1002ef90 copies it, 0x10075af0 appends, 0x10075aa0 removes one, 0x10075a40 deletes the
 // aliases but leaves the array alone).
-#include <jet/Render3DCoreParticle.h>
+#include "SimpleRemain.h"
 
 #include <cstring>
 #include <new>
@@ -134,9 +134,7 @@ bool ViewPortParticle::CheckVisible(const ViewPoint& view)
         using FnIsWithin = bool(__cdecl*)(void*, const ViewPoint*);
         if (reinterpret_cast<FnIsWithin>((*reinterpret_cast<void***>(bv))[8 / 4])(bv, &view)) {
             SetVisited();
-            const unsigned int frame = *reinterpret_cast<unsigned int*>(
-                reinterpret_cast<char*>(*reinterpret_cast<void* const*>(reinterpret_cast<char const*>(&view) + 0x7c)) + 0x3c);
-            SetLastCulledFrame(frame);
+            SetLastCulledFrame(view.CurrentFrame());
             return true;
         }
     }

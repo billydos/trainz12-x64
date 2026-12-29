@@ -1,8 +1,8 @@
 ﻿// Unit U9b (wave 4): the remaining scene exports. ReferencePoint members, the Cell statistics block and the
 // CellNode particle-tree operations, Portal Enter/Leave, the PhysicalPortal/Mirror cull and camera state.
 //
-// CellNode removal and bounds are local. Cell visibility and the portal display bridges live in U9bBridge.cpp.
-#include <jet/Render3DCoreScene.h>
+// The Cell traversal and split helpers are local. Only the portal display bridges live in U9bBridge.cpp.
+#include "SimpleRemain.h"
 
 #include <jet/FastDynamicArray.h>
 #include <jet/Geometry.h>
@@ -21,36 +21,33 @@
 
 namespace Jet {
 
-// The scene code only needs the camera pointer and the two calls it makes on a view point.
-class ViewPoint {
-public:
-    void __cdecl AddPortal(Portal* portal, const Matrix4& m, unsigned int flags);
-    void __cdecl Update(Camera* camera);
-
-    unsigned char unknown0[4];  // +0x00
-    Camera* camera;             // +0x04
-};
-
 // ---- CellNode --------------------------------------------------------------------------------------------
 //
 // 0x4c bytes: parent, two children, the owning cell, the split axis/value, the particle chunk list
 // (FastDynamicArray<Particle*,13> at +0x18), subtree counters, cull state and the node's AABB.
 class CellNode {
 public:
+    JET_HEAP_OBJECT
     CellNode* parent;      // +0x00
     CellNode* child[2];    // +0x04, +0x08
     Cell* cell;            // +0x0c
     float splitValue;      // +0x10
     int axis;              // +0x14  -1 for a leaf
     FastDynamicArray<Particle*, 13> particles;  // +0x18
-    unsigned int depth;    // +0x1c
-    unsigned int subCount; // +0x20
+    unsigned int unknown1c; // +0x1c
+    int depth;              // +0x20
     unsigned int count;    // +0x24
     int cullState;         // +0x28
     float unknown2c;       // +0x2c
     AxisAlignedBox bounds; // +0x30
     unsigned char flags;   // +0x48
     unsigned char padding[3];
+
+    void Append(Particle* particle)
+    {
+        particles.Add(particle);
+        ++count;
+    }
 };
 JET_LAYOUT32(sizeof(CellNode) == 0x4c);
 
@@ -171,6 +168,147 @@ void RebuildNodeBounds(CellNode* node)
     node->flags |= 1;
 }
 
+// Cell clips AABBs against six inward-facing planes, testing the farthest corner first. Once any
+// plane cuts the box, the second corner cannot change the result unless another plane excludes it.
+struct PlaneCorners {
+    bool x, y, z;
+
+    float Project(const AxisAlignedBox& box, const Vector3& normal, bool farthest) const
+    {
+        const float px = normal.x * (x == farthest ? box.max.x : box.min.x);
+        const float py = normal.y * (y == farthest ? box.max.y : box.min.y);
+        const float pz = normal.z * (z == farthest ? box.max.z : box.min.z);
+        return (px + py) + pz;
+    }
+};
+
+enum NodeVisibility { Outside = 1, Inside = 2, Partial = 3 };
+
+NodeVisibility Classify(const AxisAlignedBox& box, const Plane* planes, const PlaneCorners* corners, unsigned* stats)
+{
+    bool partial = false;
+    for (int i = 0; i < 6; ++i) {
+        const Plane& p = planes[i];
+        ++stats[Cell::STAT_CULL_PLANE_TESTS];
+        if (p.d > corners[i].Project(box, p.normal, true)) return Outside;
+        if (partial) {
+            ++stats[Cell::STAT_CULL_PARTIAL];
+        } else {
+            ++stats[Cell::STAT_CULL_PLANE_TESTS];
+            partial = p.d > corners[i].Project(box, p.normal, false);
+        }
+    }
+    return partial ? Partial : Inside;
+}
+
+float& Coordinate(Vector3& v, int axis)
+{
+    return axis == 0 ? v.x : axis == 1 ? v.y : v.z;
+}
+
+float Coordinate(const Vector3& v, int axis)
+{
+    return axis == 0 ? v.x : axis == 1 ? v.y : v.z;
+}
+
+Vector3 NearCenter(const Camera& camera)
+{
+    const Vector3& p = camera.GetPosition();
+    const float* z = camera.GetCachedOrientation().m + 6;
+    const float nearDistance = camera.GetNearClipDistance();
+    return {p.x - z[0] * nearDistance, p.y - z[1] * nearDistance, p.z - z[2] * nearDistance};
+}
+
+// 0x1cef0: restore the parent's partition before splitting a leaf whose bounds were tightened.
+void SplitNode(CellNode& n, unsigned* stats)
+{
+    ++stats[Cell::STAT_CULL_SPLITS];
+    if (n.flags & 1) {
+        if (CellNode* parent = n.parent) {
+            n.bounds = parent->bounds;
+            Coordinate(parent->child[0] == &n ? n.bounds.max : n.bounds.min, parent->axis) = X87Copy(parent->splitValue);
+        }
+        n.flags &= ~1;
+    }
+    const Vector3& lo = n.bounds.min;
+    const Vector3& hi = n.bounds.max;
+    const float dx = hi.x - lo.x, dy = hi.y - lo.y, dz = hi.z - lo.z;
+    n.axis = dx > dy ? (dx > dz ? 0 : 2) : (dy > dz ? 1 : 2);
+    n.splitValue = (Coordinate(hi, n.axis) + Coordinate(lo, n.axis)) * 0.5f;
+    for (int i = 0; i < 2; ++i) {
+        auto* child = n.child[i] = new CellNode{};
+        child->parent = &n;
+        child->cell = n.cell;
+        child->axis = -1;
+        child->depth = n.depth + 1;
+        child->cullState = Partial;
+        child->bounds = n.bounds;
+        Coordinate(i ? child->bounds.min : child->bounds.max, n.axis) = X87Copy(n.splitValue);
+    }
+    stats[Cell::STAT_TOTAL_PARTICLES] += 2;
+}
+
+// A point has a single owner in a half-open partition, but a touching box belongs to both lists.
+void Distribute(CellNode& n, Particle* particle)
+{
+    const AxisAlignedBox& box = VolumeOf(particle)->GetAxisAlignedBoundingBox(true);
+    const Vector3& p = particle->GetPosition();
+    const Vector3& lo = n.bounds.min;
+    const Vector3& hi = n.bounds.max;
+    if (p.x >= lo.x && p.x < hi.x && p.y >= lo.y && p.y < hi.y && p.z >= lo.z && p.z < hi.z)
+        NodeOf(particle) = n.child[n.splitValue > Coordinate(p, n.axis) ? 0 : 1];
+    if (n.splitValue > Coordinate(box.max, n.axis)) {
+        n.child[0]->Append(particle);
+    } else {
+        if (!(Coordinate(box.min, n.axis) > n.splitValue)) n.child[0]->Append(particle);
+        n.child[1]->Append(particle);
+    }
+}
+
+// 0x1d350: visited particles still need redistribution when a leaf becomes a branch.
+void CullParticles(CellNode& n, ViewPoint& view, const Matrix4& matrix, bool unchecked, unsigned* stats)
+{
+    stats[Cell::STAT_CULL_PARTICLES] += n.count;
+    ++stats[unchecked ? Cell::STAT_CULL_UNCHECKED : Cell::STAT_CULL_CHECKED];
+    auto submit = [&](Particle* particle) {
+        Matrix4 modelView;
+        particle->GetModelView(modelView, matrix);
+        particle->Cull(view, modelView);
+        particle->SetVisited();
+    };
+    if (unchecked) {
+        // The fast path publishes its totals only after all virtual callbacks for this node.
+        unsigned visited = 0;
+        for (auto it = n.particles.First(); it != n.particles.End(); ++it) {
+            if ((*it)->IsVisited()) ++visited;
+            else submit(*it);
+        }
+        stats[Cell::STAT_CULL_VISITED] += visited;
+        stats[Cell::STAT_CULL_VISIBLE] += n.count - visited;
+        return;
+    }
+    const bool distribute = n.axis >= 0;
+    for (auto it = n.particles.First(); it != n.particles.End(); ++it) {
+        Particle* particle = *it;
+        if (particle->IsVisited()) {
+            ++stats[Cell::STAT_CULL_VISITED];
+        } else {
+            ++stats[Cell::STAT_CULL_TESTED];
+            if (particle->CheckVisible(view)) {
+                ++stats[Cell::STAT_CULL_VISIBLE];
+                submit(particle);
+            } else {
+                ++stats[Cell::STAT_CULL_REJECTED];
+            }
+        }
+        if (distribute) Distribute(n, particle);
+    }
+    if (distribute) {
+        n.particles.RemoveAll();
+        n.count = 0;
+    }
+}
+
 RenderingCacheManager* CacheManagerOf(ViewPort& port)
 {
     RenderKernel* const kernel = *reinterpret_cast<RenderKernel**>(reinterpret_cast<char*>(&port) + 0x18);
@@ -223,8 +361,7 @@ CellNode* __cdecl Cell::InsertParticle(Particle* particle)
     CellNode* const node = this->node;
     CallOnChild(VolumeOf(particle), particle, 6);  // OnChildAdded (slot 6)
     if (node->axis < 0) GrowNodeBounds(node, particle);
-    node->particles.Add(particle);
-    ++node->count;
+    node->Append(particle);
     ++particleCount;
     ++reinterpret_cast<unsigned int*>(&stats)[0];
     return node;
@@ -268,10 +405,92 @@ CellNode* __cdecl Cell::ObjectMoved(Particle* particle, CellNode* oldNode)
     if (this->node->axis < 0) GrowNodeBounds(this->node, particle);
     if (oldNode != this->node) {
         RemoveFromNode(oldNode, particle);
-        this->node->particles.Add(particle);
-        ++this->node->count;
+        this->node->Append(particle);
     }
     return this->node;
+}
+
+// 0x1ce50: a full traversal queue wraps at the read position. Preserve breadth-first order on growth.
+void Cell::NodeQueue::Push(CellNode* item)
+{
+    if (count == capacity) {
+        capacity += 128;
+        auto** next = static_cast<CellNode**>(Alloc::New(capacity * sizeof(CellNode*)));
+        if (count) {
+            std::memcpy(next, data + read, (count - read) * sizeof(CellNode*));
+            std::memcpy(next + count - read, data, read * sizeof(CellNode*));
+            Alloc::Delete(data);
+        }
+        data = next;
+        read = 0;
+        write = count;
+    }
+    data[write] = item;
+    if (++write == capacity) write = 0;
+    ++count;
+}
+
+CellNode* Cell::NodeQueue::Pop()
+{
+    if (!count) return nullptr;
+    CellNode* result = data[read];
+    if (++read == capacity) read = 0;
+    --count;
+    return result;
+}
+
+void Cell::NodeQueue::PushChildren(CellNode* parent, const Vector3& eye)
+{
+    const int first = parent->splitValue > Coordinate(eye, parent->axis) ? 1 : 0;
+    Push(parent->child[first]);
+    Push(parent->child[1 - first]);
+}
+
+// 0x1c8e0: the fully visible subtree drains its own queue before the outer cull resumes.
+void __cdecl Cell::AddAllToVisible(CellNode* current, ViewPoint& view, const Matrix4& m, int)
+{
+    const Vector3 eye = NearCenter(*view.camera);
+    NodeQueue queue;
+    for (; current; current = queue.Pop()) {
+        if (current->count)
+            CullParticles(*current, view, m, DebugAccess::portalState, reinterpret_cast<unsigned*>(&stats));
+        if (current->axis >= 0) queue.PushChildren(current, eye);
+    }
+}
+
+// 0x1c040: partial trees share the cell's persistent ring. Do not visit newly split children this pass.
+void __cdecl Cell::Cull(ViewPoint& view, const Matrix4& m)
+{
+    static Profile::Info info = {"Cell::Cull", "C:/src/trainz/candidate/ts12_sp1/Jet/Src/Jet/Render3DCore/Cell.cpp",
+                                 0, 0, -1, 0x80000000, 0, 0};
+    Profile profile(&info);
+    view.Add(this, m);
+    const Plane* planes = view.camera->GetFrustum();
+    const Vector3 eye = NearCenter(*view.camera);
+    PlaneCorners corners[6];
+    for (int i = 0; i < 6; ++i) {
+        const Vector3& normal = planes[i].normal;
+        corners[i] = {normal.x >= 0, normal.y >= 0, normal.z >= 0};
+    }
+    auto* counters = reinterpret_cast<unsigned*>(&stats);
+    for (CellNode* n = node; n; n = ring.Pop()) {
+        ++counters[STAT_CULL_NODES];
+        if (n->axis < 0 && !n->count) continue;
+        n->cullState = Classify(n->bounds, planes, corners, counters);
+        if (n->cullState == Outside) continue;
+        if (n->cullState == Inside) {
+            AddAllToVisible(n, view, m, 0);
+            continue;
+        }
+        const bool leaf = n->axis < 0;
+        if (leaf && n->count > 20) {
+            if (n->depth < 18 && counters[STAT_CULL_SPLITS] < 30) SplitNode(*n, counters);
+        } else if (leaf && !(n->flags & 1)) {
+            RebuildNodeBounds(n);
+        }
+        if (n->count) CullParticles(*n, view, m, false, counters);
+        if (!leaf) ring.PushChildren(n, eye);
+    }
 }
 
 // ---- Portal Enter/Leave ----------------------------------------------------------------------------------

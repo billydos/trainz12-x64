@@ -8,7 +8,7 @@ were done. Each reconstructed function or module replaces the original in the re
 before the next one. The x64 build is only attempted once nothing original is left. This gives a playable game
 at every step and catches mistakes while they are small.
 
-## Phase 0: infrastructure (now)
+## Phase 0: infrastructure
 - Ghidra project with every native module of the game process, auto-analysed.
 - Free names applied: Jet DLL exports (12k mangled C++ signatures), MSVC RTTI (4186 classes, vtables),
   `Class::Method>` log strings, imported names.
@@ -45,37 +45,37 @@ at every step and catches mistakes while they are small.
   compare.
 - A set of sessions with scripted rolling stock run on both, compared by traces.
 
-## Status (2026-10-19)
+## Status (2026-12-29)
 - Phase 0: done. Phase 1: trainz.exe 65.6% of functions named, 850 TrainzScript natives mapped, Jet SDK 1.0
   headers available as a naming reference.
 - Phase 2, Kernel_7c: **done, 256/256 exports ours**, verified by differential probes and in game (Version,
   UId, FastDynamicArray, plugin system, LZSS/BlowFish, main loop, EditItem block). The game reaches the menu
   with the original Kernel_7c removed, JetLog identical to the baseline.
-- Phase 2, KernelStandard_7c: forwarding proxy in game, unit U1 (math) ours and bit-exact: 34/1762 exports.
+- Phase 2, KernelStandard_7c: 1762/1762 exports local, including `HardwareException::GetCallStack`.
+  The x86 stack walk needs a replacement for x64.
 - Phase 3, Kernel_7c x64: builds as x64 against a KernelStandard stand-in; the task and EditItem probes give
   the original's output and a golden codec/container test matches the 32-bit build. 8 hazards found and fixed
   or recorded (MODLOG "Kernel_7c on x64").
-- Phase 3 deps: x64 builds via vcpkg in `D:\trainz12-decomp\thirdparty` (OpenAL Soft, OpenSSL 3,
-  libjpeg-turbo, nvtt); Cg, d3dx9, XULRunner, SpeedTree still open.
-- Phase 2, RenderOpenGL_7c: M1 descriptors done; M2 WGL/GL table local (compiling), M3
-  `DisplayTextureOpenGL` local and smoke-tested in a real GL context (2026-11-24). The display
-  object/vtable and `JetGetPluginsRenderOpenGL` are the next units; the module still forwards
-  that one export to the renamed original.
+- Phase 3 deps: x64 builds via vcpkg (OpenAL Soft, OpenSSL 3, libjpeg-turbo, nvtt).
+  See steps 6 and 7 for the browser, Cg and SpeedTree decisions.
+- Phase 2, RenderOpenGL_7c: 51/51 exports local. The standalone display presents frames, but the
+  lab run showed a white menu. Texture creation and the remaining backend work are tracked in
+  [notes/RenderOpenGL.md](notes/RenderOpenGL.md).
 - Phase 2, RenderSystem_7c U16: private `DisplayNull` + 29-entry format table, bitmap
   resource/factories, shared texture data and local vtables/RTTI are implemented. With zero
   `*_orig*` files in `bin`, the game reaches the route/session page and renders its background
   and route thumbnail. One optional retail-data mirror literal remains. Still open: clean
   differential fixture and all `diff_rs_*`, OpenGL/DirectX9/NullRender launches, driving
   session and clean exit. See MODLOG "RenderSystem U16: independent module".
-- Phase 2, Render3DCore_7c: the export layer is complete (2500/2500) and the runtime cutover is in batches:
-  cross-unit calls and Cell, Camera transforms and bodies, the four `BatchCalculateDiffuse` lights, and the
-  seven `ViewPort` traversal/render slots (incl. the hit tests through msvcr80's `__RTDynamicCast`) are local.
-  Still forwarded: the Bones eight, `DebugViewPort::Update/Render`, three `Particle` collision methods, the
-  `ParticleStructure` trio, three portal Camera constructors and the U9b octree/portal RVAs;
-  see `notes/agents/cutover.md`.
+- Phase 2, Render3DCore_7c: **2500/2500 exports local, original DLL still required**. Through batch 12,
+  the viewport and debug viewport, Bones, ParticleStructure, Particle collision and Cell tree traversal
+  run locally. This is Win32 differential coverage, not an in-game or x64 sign-off.
+  Next: the four portal calls in `U9bBridge.cpp`, then three portal/warp camera constructors.
+  [The cutover inventory](notes/agents/cutover.md) also tracks the remaining data, vtables and helpers.
 
-## Next steps (one fresh session each; read MODLOG.md first, work sequentially to save the usage limit)
-After each step, refresh the README progress block: `python -I tools/progress.py --exports D:/trainz12-decomp/exports --write`.
+## Next steps
+Read `MODLOG.md` first. Refresh the README with `python -I tools/progress.py --write`.
+When export ownership changes, also pass `--exports DIR` with the full set of Jet export tables.
 1. ~~Kernel_7c: EditItem block + Compress/Encrypt vbtables → 256/256, probe + menu check.~~ Done 2026-10-19.
 2. ~~Kernel_7c x64: build the module as x64 in a standalone test harness (no game yet) to find 64-bit hazards early.~~
    Done 2026-10-19.
@@ -98,9 +98,8 @@ After each step, refresh the README progress block: `python -I tools/progress.py
    524 .srt trees in the user's content). Keep it 32-bit in a helper process behind a TNI bridge.
 7b. ~~KernelStandard_7c units U6-U14 (needed before x64).~~ Done 2026-10-26: U6-U13 (2026-10-21..26), U14a (the string
     classes) and U14b (the foundation cut-over: Alloc, PackedHeap(MP), PoolBlockAlloc, ReferenceCount,
-    PString/PStringCache, KernelStandardInit and every data export). 1761/1762 exports ours; only
-    HardwareException::GetCallStack (an x86 stack walk) is forwarded, and the crash report writers are called in the
-    original by address. Both move with the x64 rewrite.
+    PString/PStringCache, KernelStandardInit and every data export). U14b reached 1761/1762 exports;
+    U16 moved `HardwareException::GetCallStack` locally, bringing the count to 1762/1762.
 8. Render stack (RenderSystem, Render3D*, RenderOpenGL), then InterfaceSystem, WaterSystem.
    8a. ~~RenderSystem_7c: inventory, unit order, U0 forwarding proxy in game.~~ Done 2026-10-26: 2687 exports in
        units U1-U9 (`notes/RenderSystem.md`); every other render module and trainz.exe stand on it.
@@ -218,11 +217,9 @@ After each step, refresh the README progress block: `python -I tools/progress.py
             and clean shutdown. Build-time parser tables and vertex recipes still
             use a pristine DLL; removing that input is a separate build milestone.
     8e. Render3DCore, Render3DFoundation, RenderOpenGL, then InterfaceSystem, WaterSystem (own inventories).
-        Render3DCore started 2026-11-24 with its own plan (`notes/Render3DCore.md`): the proxy target and U1a
-        `AxisAlignedBox` are local (25/2500 exports, `diff_r3d_u1` 29,000 checks, 0 mismatches). The next unit is U1b:
-        the nine remaining `AxisAlignedBox` interactions (`GetMinMaxCollision`, the line/OrientedBox/Cylinder/Ellipsoid
-        tests, the OrientedBox constructor and maximize) plus `Plane`. The 802 unnamed global functions (48.9 KB) and
-        the shared cache/static state stay with the classes that own them.
+        Render3DCore: the export layer is complete. Continue the [runtime cutover](notes/agents/cutover.md)
+        with `PhysicalPortal::Traverse`, `Enter`, `Leave` and `VirtualPortal::CreateCamera`. Before removing
+        the original DLL, check its remaining runtime uses, then test a route and a clean shutdown.
         WaterSystem_7c is **done**: all 490 exports are local (0 forwarders, no import or
         runtime load of `WaterSystem_7c_orig.dll`). U7b/U8 (the material base, Bump, Ocean,
         FresWave and OneTex), U9 (WaterTile/Water/WaterTiled/WaterSurface) and U10 (the three

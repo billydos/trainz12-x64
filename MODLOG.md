@@ -4068,4 +4068,21 @@ original helper on an empty list. All 149 U9a bodies are local; U3 vtables and U
 `Cell::RemoveParticle` and `ObjectMoved` now remove particle references from the node, its ancestors and
 overlapping sibling branches locally. `CellNode::CalculateExtents` clips the new union to the previous leaf
 bounds and keeps the safe empty-leaf reset. `diff_r3d_u9b_rem` covers split-plane ties, duplicate references,
-movement back to the root and a two-chunk leaf. `Cell::Cull` and `AddAllToVisible` remain separate bridges.
+movement back to the root and a two-chunk leaf.
+
+## Render3DCore_7c U9b cutover batch 12: Cell visibility (2026-12-29)
+
+`Cell::Cull` (0x1001c040) and `Cell::AddAllToVisible` (0x1001c8e0) now run in `U9bRem.cpp` and update
+`Cell::stats` directly. Partial nodes use the cell's ring; fully visible subtrees drain a separate queue.
+Both particle walks skip visited entries. The checked walk calls `CheckVisible` first; both accepted paths
+call `GetModelView`, `Cull`, then `SetVisited`. `Particle`, `ViewPortParticle` and `ParticleAlias` now get
+the cull frame from the render kernel's display through `ViewPoint::CurrentFrame`.
+
+Four U9b RVA bridges remain: `PhysicalPortal::Traverse`, `Enter`, `Leave` and `VirtualPortal::CreateCamera`.
+The portal and mirror camera constructors still depend on the original DLL.
+
+Win32 Release, isolated build 61388 fixture: `diff_r3d_u9b_rem`, `u9a`, `u9b`, `u8`, `simple_rem`,
+`tails2` and `livepaths` ran 404,932 checks with 0 mismatches (105 NaN-payload-only differences in U8).
+All six Cell visibility mutations were detected. Export and thunk checks passed for all 2,500 entries.
+The six affected exported vtables matched; the same 39 other tables differed as in batch 11.
+No in-game run. The README now counts Render3DCore as partial until its runtime dependencies are removed.

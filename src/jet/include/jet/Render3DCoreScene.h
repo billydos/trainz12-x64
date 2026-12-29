@@ -6,13 +6,8 @@
 // original's slot numbering: Portal's Traverse/Enter/Leave/CreateCamera start at slot 48, and Cell's ObjectMoved is
 // its only new slot.
 //
-// The private pieces that have no exported entry point still run the original's implementation by RVA:
-//   - Cell's constructor allocates a Cell::CellAxisAlignedBoundingBox, a U3 particle-bounding-volume subclass that
-//     has no exported constructor; the Cell constructor therefore runs the original constructor on `this` and only
-//     restores our vftable afterwards.
-//   - Cell::Cull/AddAllToVisible (the octree split/rebalance helpers) and PhysicalPortal::Enter/Leave/Traverse plus
-//     the VirtualPortal/Mirror camera builders; these are local exports that bridge to the original bodies.
-// Cell's stats block and its Add/Remove/InsertParticle/RemoveParticle/ObjectMoved operations are local (U9bRem.cpp).
+// Cell owns its node tree, statistics and both traversal paths. PhysicalPortal display operations and
+// VirtualPortal::CreateCamera still use the original bodies in U9bBridge.cpp.
 #pragma once
 
 #include <jet/KernelStandard.h>
@@ -110,9 +105,8 @@ JET_LAYOUT32(sizeof(AttachmentPoint) == 0x134);
 // ---- Cell (0x158 bytes) --------------------------------------------------------------------------------------
 //
 // Cell = Particle + the cell's own CellNode* (+0x12c), the particle count (+0x130), a traversal ring buffer
-// {count, capacity, data, read, write} at +0x138..+0x148 and Array<CellNode*> at +0x14c..+0x154. The CellNode and
-// the bounding volume are opaque here: the constructor is the original's, the destructor frees the node tree
-// itself. The class only adds ObjectMoved as a new virtual slot (48).
+// {count, capacity, data, write, read} at +0x138..+0x148 and Array<CellNode*> at +0x14c..+0x154.
+// The class only adds ObjectMoved as a new virtual slot (48).
 class Cell : public Particle {
 public:
     Cell();
@@ -125,8 +119,16 @@ public:
         STAT_TOTAL_CELLS = 1,
         STAT_TOTAL_PARTICLES = 2,
         STAT_CULL_NODES = 4,
+        STAT_CULL_UNCHECKED = 6,
+        STAT_CULL_CHECKED = 7,
+        STAT_CULL_SPLITS = 9,
         STAT_CULL_PLANE_TESTS = 11,
         STAT_CULL_PARTIAL = 12,
+        STAT_CULL_PARTICLES = 13,
+        STAT_CULL_VISIBLE = 14,
+        STAT_CULL_VISITED = 15,
+        STAT_CULL_TESTED = 16,
+        STAT_CULL_REJECTED = 17,
         STAT_COUNT = 19,
     };
 
@@ -152,11 +154,19 @@ private:
     CellNode* node;             // +0x12c  the cell's own node
     unsigned int particleCount; // +0x130
     unsigned int unknown134;    // +0x134  copied, not touched by the constructor
-    unsigned int ringCount;     // +0x138
-    unsigned int ringCapacity;  // +0x13c
-    void** ringData;            // +0x140
-    unsigned int ringRead;      // +0x144
-    unsigned int ringWrite;     // +0x148
+    struct NodeQueue {
+        unsigned int count = 0, capacity = 0;
+        CellNode** data = nullptr;
+        unsigned int write = 0, read = 0;
+        // Traversal storage belongs to this cell, even when a copy shares the source tree.
+        NodeQueue() = default;
+        NodeQueue(const NodeQueue&) = delete;
+        NodeQueue& operator=(const NodeQueue&) = delete;
+        ~NodeQueue() { if (data) Alloc::Delete(data); }
+        void Push(CellNode* item);
+        CellNode* Pop();
+        void PushChildren(CellNode* parent, const Vector3& eye);
+    } ring;                      // +0x138
     unsigned int arrayCount;    // +0x14c
     unsigned int arrayCapacity; // +0x150
     void** arrayData;           // +0x154

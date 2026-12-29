@@ -1,9 +1,7 @@
 # Render3DCore_7c wave 5: live kernel paths (U10 remainder + U9b final)
 
-Status: 2026-11-25. U10 is complete: the 39 exports that needed a render kernel, material manager or geometry chunk are
-local definitions and differentially verified. U9b has local definitions for the last 7 exports; `Mirror::CreateCamera`
-is a full local transcription, the other six are local bodies that still call the original's private implementation at
-its RVA and copy its `stats`/`traversed`/`total`/`enableStencilMode` back into our module state.
+Status: 2026-12-29. U10's 39 live-kernel exports are local. Of the seven U9b exports below, only the four
+portal bridges still call original RVAs. Camera construction also uses original exports.
 
 ## U10: implemented (39/39)
 
@@ -27,15 +25,15 @@ position/colour views and `InitializeBuffers(display, true)`.
 | export | body |
 |---|---|
 | `Mirror::CreateCamera` | full local transcription: model view, reflection matrix (`nx=-m4`, `ny=-m5`, `nz=-m6`, `d=m12*nx+m13*ny+m14*nz`), then the original `Camera` constructor by name |
-| `Cell::Cull`, `Cell::AddAllToVisible` | local definitions; call the original octree body at 0x1c040 / 0x1c8e0 and copy the 19-word `Cell::stats` block home |
+| `Cell::Cull`, `Cell::AddAllToVisible` | local since batch 12; update the 19-word `Cell::stats` block directly |
 | `PhysicalPortal::Traverse/Enter/Leave` | local definitions; call 0x53f30 / 0x542d0 / 0x54690 and copy `Portal::traversed`, `Portal::total`, `Portal::enableStencilMode` home |
 | `VirtualPortal::CreateCamera` | local definition; call 0x75c10 (two-model-view composition not decoded yet) |
 
-The module's own state is therefore consistent after every call; the remaining work is replacing the six internal
-`OrigRva` calls with transcriptions. The private octree split/visibility helpers (0x1ce50/0x1cef0/0x1d350/0x1d850) and
-the display state block save/restore are the blocker for those bodies.
+`Cull` walks partially visible nodes on the cell's ring. `AddAllToVisible` drains a fully visible subtree
+on its own queue before the outer walk resumes. It skips particle visibility tests only when `portalState`
+is set; both paths still check `IsVisited` and mark the particle after `Cull`.
 
-## Test
+## Wave 5 test (2026-11-25)
 
 `tests/diff_r3d_livepaths.cpp` (built by hand / scratch target because the main `foreach` list is not ours):
 
@@ -68,7 +66,7 @@ missing/wrong 0, extra 0.
   `ray.point + ray.direction*t` in world space. Cone surface is `x^2+y^2 = (r/h)^2 z^2` with `0<=z<=h`; cylinder and
   tube include the `creationFlags & 4` inside case. The 2D test's Z branch compares
   `|point.z*1.19e-7| > |direction.z|`, then signs, then `t=-point.z/direction.z`.
-- `Cell::stats` is a 4-byte pointer followed by 18 words; the cull counters are indices 4, 11 and 12.
+- `Cell::stats` is a 4-byte pointer followed by 18 words; indices 3..18 are cull counters.
 - `Portal::traversed/total` are private statics at the module data block; `enableStencilMode` starts true.
 
 ## Files
@@ -78,7 +76,8 @@ missing/wrong 0, extra 0.
 - `src/jet/graphics/Render3DCore_7c/U10LiveIndices.cpp` - box-solid and tube index builders.
 - `src/jet/graphics/Render3DCore_7c/U10LiveCollision.cpp` - cone/cylinder/tube ray tests and 2D/3D collision entry.
 - `src/jet/graphics/Render3DCore_7c/U10LiveLines.cpp` - `RenderLines` Add/AddPolygon/Cull.
-- `src/jet/graphics/Render3DCore_7c/U9bBridge.cpp` - the seven U9b definitions and state sync.
+- `src/jet/graphics/Render3DCore_7c/U9bBridge.cpp` - four portal bridges, portal state sync and `Mirror::CreateCamera`.
+- `src/jet/graphics/Render3DCore_7c/U9bRem.cpp` - both `Cell` visibility methods.
 - `src/jet/graphics/Render3DCore_7c/RenderPrimitive.cpp`, `RenderShapes.cpp`, `RenderLines.cpp`,
   `RenderPolyline.cpp`, `RenderPolygon.cpp` - removed the forwarders now defined in the U10Live files.
 - `src/jet/graphics/Render3DCore_7c/implemented.d/u10_live.txt` (39), `u9b_final.txt` (7); the seven U9b names were

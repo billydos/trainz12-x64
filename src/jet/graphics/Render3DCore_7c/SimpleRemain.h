@@ -28,6 +28,15 @@ class CollisionResult;
 class IndexedMeshInstance;
 class Light;
 
+class DebugAccess {
+protected:
+    friend class DebugRender;
+    friend class Cell;
+    static __declspec(dllimport) bool globalBoundingVolumes;
+    static __declspec(dllimport) unsigned long boundingVolumeMask;
+    static __declspec(dllimport) bool portalState;
+};
+
 // ---- Transformation (0x30 bytes): a row-vector 3x3 rotation then the translation ---------------------------------
 // +0x00..+0x24 Matrix3 (row-major), +0x24..+0x30 Vector3. Transform computes v * M + t; InverseTransform
 // computes (v - t) * M^T (dot with the rows).
@@ -175,6 +184,7 @@ public:
     const Camera* __cdecl GetCamera() const;
     const Portal* __cdecl GetPortal() const;
     RenderKernel* __cdecl GetRenderKernel() const;
+    unsigned int CurrentFrame() const { return renderKernel->GetDisplay()->GetCurrentFrame(); }
     const ViewPort* __cdecl GetViewPort() const;
     void __cdecl RemoveAll();
     void __cdecl Render(ViewPort& port);

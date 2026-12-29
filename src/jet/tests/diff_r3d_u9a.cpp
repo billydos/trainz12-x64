@@ -319,6 +319,9 @@ struct Api {
     void(__cdecl* setPositionXY)(void*, const Vec2&);
     void(__cdecl* setEnabled)(void*, bool);
     void(__cdecl* setCullSizeCheck)(void*, bool);
+    bool(__cdecl* checkVisible)(void*, const void*);
+    bool(__cdecl* vpCheckVisible)(void*, const void*);
+    bool(__cdecl* aliasCheckVisible)(void*, const void*);
     void(__thiscall* rayCtor)(Ray*);
     bool(__cdecl* collide)(void*, const Ray&, Hit&, const void*);
     bool(__cdecl* geometry)(const void*, const Ray&, float&, Face&);
@@ -463,6 +466,9 @@ static void LoadApi(int s)
         Proc<void(__cdecl*)(void*, const Vec2&)>(s, "?SetPositionXY@Particle@Jet@@UAAXABVVector2@2@@Z");
     q.setEnabled = Proc<void(__cdecl*)(void*, bool)>(s, "?SetEnabled@Particle@Jet@@QAAX_N@Z");
     q.setCullSizeCheck = Proc<void(__cdecl*)(void*, bool)>(s, "?SetCullSizeCheck@Particle@Jet@@QAAX_N@Z");
+    q.checkVisible = Proc<decltype(q.checkVisible)>(s, "?CheckVisible@Particle@Jet@@UAA_NABVViewPoint@2@@Z");
+    q.vpCheckVisible = Proc<decltype(q.vpCheckVisible)>(s, "?CheckVisible@ViewPortParticle@Jet@@UAA_NABVViewPoint@2@@Z");
+    q.aliasCheckVisible = Proc<decltype(q.aliasCheckVisible)>(s, "?CheckVisible@ParticleAlias@Jet@@UAA_NABVViewPoint@2@@Z");
     q.rayCtor = Proc<decltype(q.rayCtor)>(s, "??0Ray@Jet@@QAE@XZ");
     q.collide = Proc<decltype(q.collide)>(s, "?TestCollision@Particle@Jet@@UAA_NABVRay@2@AAVCollisionResult@2@PBV12@@Z");
     q.geometry = Proc<decltype(q.geometry)>(s, "?TestCollisionGeometry@Particle@Jet@@UBA_NABVRay@2@AAMAAVConstFaceDescriptor@2@@Z");
@@ -1374,6 +1380,90 @@ static void RunCollisions(int s)
     for (int i = 3; i >= 0; --i) a[s].dtor(nodes[i]);
 }
 
+static void RunVisibility()
+{
+    constexpr unsigned mark = 0x12345678;
+    unsigned* counters[2] = {};
+    unsigned saved[2] = {};
+    HMODULE systems[] = {GetModuleHandleA("RenderSystem_7c.dll"), GetModuleHandleA("RenderSystem_7c_orig.dll")};
+    for (int i = 0; i < 2; ++i) {
+        if (!systems[i]) continue;
+        counters[i] = reinterpret_cast<unsigned*>(GetProcAddress(systems[i], "?currentVisited@Element@Jet@@0IA"));
+        if (counters[i]) {
+            saved[i] = *counters[i];
+            *counters[i] = mark;
+        }
+    }
+
+    void* view[0x70 / 4] = {};
+    void* kernel[0x80 / 4] = {};
+    unsigned display[0x40 / 4] = {}, port[0x54 / 4] = {};
+    view[0] = kernel;
+    kernel[0x7c / 4] = display;
+    view[0x18 / 4] = port;
+    unsigned& frame = display[0x3c / 4];
+    unsigned& mask = port[0x50 / 4];
+
+    // Replace only the volume test, not the particle's virtual Element setters.
+    struct Volume {
+        void** table;
+        const void* view;
+        bool inside;
+        unsigned calls;
+    };
+    auto within = +[](Volume* volume, const void* v) -> bool {
+        Check(v == volume->view, "CheckVisible forwards view");
+        ++volume->calls;
+        return volume->inside;
+    };
+    void* table[] = {nullptr, nullptr, reinterpret_cast<void*>(within)};
+    for (Api& q : a) {
+        ZeroObjects(3);
+        q.ctor0(nodes[0]);
+        q.vpCtor0(nodes[1]);
+        q.vpSetRenderFlags(nodes[1], 4);
+        q.aliasCtor(nodes[2], nodes[1]);
+        auto visited = [](int i) -> unsigned& { return *reinterpret_cast<unsigned*>(nodes[i] + 4); };
+        auto last = [](int i) -> unsigned& { return *reinterpret_cast<unsigned*>(nodes[i] + 8); };
+        for (int i = 0; i < 3; ++i) {
+            visited(i) = 10 + i;
+            last(i) = 20 + i;
+        }
+        auto probe = [&](int i, decltype(q.checkVisible) fn, bool inside, unsigned calls, bool expected, const char* what) {
+            Volume volume{table, view, inside, 0};
+            void*& bv = *reinterpret_cast<void**>(nodes[i] + 0x4c);
+            void* original = bv;
+            bv = &volume;
+            const unsigned oldVisit = visited(i), oldFrame = last(i);
+            const bool result = fn(nodes[i], view);
+            bv = original;
+            Check(result == expected && volume.calls == calls && visited(i) == (expected ? mark : oldVisit) &&
+                      last(i) == (expected ? frame : oldFrame), what);
+        };
+        frame = 0x31415926;
+        probe(0, q.checkVisible, false, 1, false, "Particle outside");
+        probe(0, q.checkVisible, true, 1, true, "Particle visible");
+        frame = 0x456789ab;
+        mask = 2;
+        probe(1, q.vpCheckVisible, true, 0, false, "ViewPortParticle masked");
+        mask = 4;
+        probe(1, q.vpCheckVisible, true, 1, true, "ViewPortParticle visible");
+        frame = 0x89abcdef;
+        probe(2, q.aliasCheckVisible, true, 0, false, "ParticleAlias target already visited");
+        Check(visited(1) == mark && last(1) == 0x456789ab, "visited target keeps previous frame");
+        visited(1) = 11;
+        probe(2, q.aliasCheckVisible, false, 1, false, "ParticleAlias outside");
+        Check(visited(1) == 11 && last(1) == 0x456789ab, "rejected alias preserves target");
+        probe(2, q.aliasCheckVisible, true, 1, true, "ParticleAlias visible");
+        Check(visited(1) == mark && last(1) == frame, "visible alias stamps target");
+        q.aliasDtor(nodes[2]);
+        q.vpDtor(nodes[1]);
+        q.dtor(nodes[0]);
+    }
+    for (int i = 1; i >= 0; --i)
+        if (counters[i]) *counters[i] = saved[i];
+}
+
 static void RunVtable(int s)
 {
     ZeroObjects();
@@ -1526,6 +1616,7 @@ int main(int argc, char** argv)
     }
 
     for (int s = 0; s < 2; ++s) RunVtable(s);
+    RunVisibility();
 
     std::printf("%llu checks, %llu mismatches\n", checks, bad);
     return bad ? 1 : 0;

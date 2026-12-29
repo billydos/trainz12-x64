@@ -1,8 +1,5 @@
-﻿// Unit U9b wave 5: the last seven scene exports. Cell::Cull / AddAllToVisible and the PhysicalPortal display bodies
-// still run the original implementation at its RVA, but the module's own statistics, traversal counter and global
-// stencil switch are synchronised after every call, so the local accessors agree with what just happened. Mirror's
-// warp camera is a local transcription; VirtualPortal's camera composes two model views and stays on the original
-// body until that composition is verified.
+﻿// The portal display operations still use the original bodies and synchronise their counters.
+// Mirror's warp camera is local; VirtualPortal's camera still delegates the model-view composition.
 #include <jet/Render3DCoreScene.h>
 
 #include <jet/Render3DCoreCamera.h>
@@ -13,22 +10,15 @@
 
 #include <cstring>
 
-#pragma warning(disable : 4789)
-
 namespace Jet {
 
 #ifdef LIVEPATCH_BUILD
 // the patch DLL carries only this file; the final module gets these from U9bRem.cpp / Portals.cpp
-#pragma data_seg(".data$r3dcstats")
-unsigned int* Cell::stats = nullptr;
-unsigned int g_liveCellStats[18] = {};
-#pragma data_seg()
 unsigned int Portal::total = 0;
 unsigned int Portal::traversed = 0;
 bool Portal::enableStencilMode = true;
 #endif
 
-class CellNode;
 class ViewPoint;
 
 namespace {
@@ -72,16 +62,6 @@ void SyncPortalState(HMODULE orig)
         PortalStateAccess::EnableStencilMode() = *p != 0;
 }
 
-void CopyOrigCellStats(unsigned int* dst)
-{
-    HMODULE const orig = OrigModule();
-    if (!orig) return;
-    auto** symbol = static_cast<unsigned int**>(static_cast<void*>(GetProcAddress(orig, "?stats@Cell@Jet@@0PAIA")));
-    if (!symbol || !*symbol) return;
-    for (int i = 0; i < 19; ++i) dst[i] = (*symbol)[i];
-}
-
-
 Camera* BuildWarpedCamera(void* memory, Camera* source, const Vector3* position, const Matrix4& warp)
 {
     using Fn = Camera*(__thiscall*)(void*, const Camera*, const Vector3*, const Matrix4*);
@@ -95,19 +75,6 @@ void Identity(Matrix4& m)
 }
 
 }  // namespace
-
-void __cdecl Cell::Cull(ViewPoint& view, const Matrix4& m)
-{
-    OrigRva<void(__cdecl*)(Cell*, ViewPoint*, const Matrix4*)>(0x1c040)(this, &view, &m);
-    CopyOrigCellStats(reinterpret_cast<unsigned int*>(&stats));
-}
-
-void __cdecl Cell::AddAllToVisible(CellNode* node, ViewPoint& view, const Matrix4& m, int flags)
-{
-    OrigRva<void(__cdecl*)(Cell*, CellNode*, ViewPoint*, const Matrix4*, int)>(0x1c8e0)(
-        this, node, &view, &m, flags);
-    CopyOrigCellStats(reinterpret_cast<unsigned int*>(&stats));
-}
 
 void __cdecl PhysicalPortal::Traverse(ViewPoint& view, const Matrix4& m, Camera* camera)
 {

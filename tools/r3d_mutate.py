@@ -31,6 +31,48 @@ FIXTURE = os.path.join(ROOT, 'testdir-u9')
 CATALOG = [
     (
         'U9bRem.cpp',
+        'parent->splitValue > Coordinate(eye, parent->axis) ? 1 : 0',
+        'parent->splitValue > Coordinate(eye, parent->axis) ? 0 : 1',
+        'cell-cull-order',
+        ['diff_r3d_u9b_rem'],
+    ),
+    (
+        'U9bRem.cpp',
+        'p.d > corners[i].Project(box, p.normal, true)',
+        'p.d >= corners[i].Project(box, p.normal, true)',
+        'cell-cull-touch',
+        ['diff_r3d_u9b_rem'],
+    ),
+    (
+        'U9bRem.cpp',
+        'leaf && n->count > 20',
+        'leaf && n->count >= 20',
+        'cell-cull-split',
+        ['diff_r3d_u9b_rem'],
+    ),
+    (
+        'U9bRem.cpp',
+        'n.splitValue > Coordinate(box.max, n.axis)',
+        'n.splitValue >= Coordinate(box.max, n.axis)',
+        'cell-cull-overlap',
+        ['diff_r3d_u9b_rem'],
+    ),
+    (
+        'U9bRem.cpp',
+        'if (particle->IsVisited()) {',
+        'if (particle->IsVisited()) { continue;',
+        'cell-cull-visited',
+        ['diff_r3d_u9b_rem'],
+    ),
+    (
+        'U9bRem.cpp',
+        'if (particle->CheckVisible(view)) {',
+        'if (!particle->CheckVisible(view)) {',
+        'cell-cull-reject',
+        ['diff_r3d_u9b_rem'],
+    ),
+    (
+        'U9bRem.cpp',
         'RemoveEntry(parent, particle);',
         'RemoveEntry(node, particle);',
         'cell-ancestor',

@@ -1,10 +1,8 @@
 # Render3DCore_7c: reconstruction plan
 
-Status: 2026-11-24. Wave 1 is merged: U0 (proxy), U1a (`AxisAlignedBox`), U1b (`Plane`), U1c (`OrientedBox` +
-`AxisAlignedBox` tail), U1d1 (lines and 2D), U1d2 (polygons and solids) and U2 (splines). **505/2500 exports** are
-local and differentially verified; the rest forwards to `Render3DCore_7c_orig.dll` through the generated `.def`.
-Wave 2 (U3, U4, U5, U6, U8, U9, U10) is next; the per-unit export slices and pre-decompiled listings are in
-`notes/agents/r3d_workstreams/`.
+Status (2026-12-29): **2500/2500 exports local**. The module still needs `Render3DCore_7c_orig.dll`
+at runtime. Batch 12 moved Cell visibility to local code. See the [cutover inventory](agents/cutover.md)
+for the remaining portal calls, camera constructors, data and vtables.
 
 Sources: `src/jet/graphics/Render3DCore_7c/`, header `src/jet/include/jet/Render3DCore.h`, test
 `src/jet/tests/diff_r3d_u1.cpp`. Decompiled from the pristine `D:\trainz12-decomp\bin\Render3DCore_7c.dll` with the
@@ -82,7 +80,7 @@ the original's until the units that read and write them move together, as in Ren
 | U7 | lights: `Light`, `AmbientLight`, `OmniLight`, `ParallelLight`, `SpotLight`, `CubeMapLight` | 95/95 | ✅ 2026-12-03; the four `BatchCalculateDiffuse` bodies and the `ParallelLight` closure are local |
 | U8 | `Camera`, `ViewPort`, `DebugViewPort`: frustum, clip planes, view-cone and oriented-box maths, traversal | 159 exports | Both viewport classes are local; three portal camera constructors in `SimpleRemainCamera.cpp` still forward. |
 | U9a | `Particle`, `ParticleAlias`, `ParticleStructure`, `ViewPortParticle`, `ITree<Particle>` | 149/149 | Local bodies including cell removal; still uses original bounding-volume vtables |
-| U9b | `AttachmentPoint/Observer`, `Cell`, `Portal` families, `Mirror`, `ReferencePoint`, `Location`, `Corona`, `Function`, bone/skeleton modifiers | 113/209 | ✅ 2026-11-24; camera/display paths forward |
+| U9b | `AttachmentPoint/Observer`, `Cell`, `Portal` families, `Mirror`, `ReferencePoint`, `Location`, `Corona`, `Function`, bone/skeleton modifiers | 209 exports | Cell visibility is local; four portal RVA bridges remain |
 | U9b2 | bone/skeleton modifiers: `BoneModifier`, `BoneBlender`, `SkeletonModifier` | 64/64 | Local including the influence loop, insertion and particle switches; host list from RenderSystem |
 | U10 | render primitives: `RenderPrimitive`, `Render2DPrimitive`, `Render3DPrimitive`, `RenderBox`, `RenderSphere`, `RenderPlane`, `RenderLines`, `RenderTube`, ... | 166/230 | ✅ 2026-11-24; geometry build/collision paths forward to U5/U6 |
 | U11 | `BackgroundLoadingThread`, `BackgroundResource`, `Facility`, `JetGetPluginsRender3DCore`, exported singletons/statics | 49/167 | 🟡 background threads/resources done; plugin entry/statics later |
@@ -214,3 +212,10 @@ simple_rem 29,200, tails3 76,066, final15 10,712; every diff_r3d_* green.
 `check_exports --forbid-dll` still reports 25 static imports and many dynamic RVA/vtable lookups
 into `Render3DCore_7c_orig.dll`; that cutover is the remaining work (notes/agents/static_cutover.md,
 notes/agents/dynamic_cutover.md).
+
+## U9b cutover batch 12 (2026-12-29)
+
+`Cell::Cull` and `Cell::AddAllToVisible` now walk partial and fully visible subtrees locally, with no
+`Cell::stats` mirror. `Particle`, `ViewPortParticle` and `ParticleAlias` use the display frame through
+`ViewPoint::CurrentFrame`. The remaining U9b RVA bridges are `PhysicalPortal::Traverse`, `Enter`, `Leave`
+and `VirtualPortal::CreateCamera`. The three portal/warp camera constructors remain separate dependencies.

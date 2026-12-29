@@ -7,6 +7,7 @@
 #include <jet/Render3DCoreBounds.h>
 #include <jet/Render3DCoreLines.h>
 #include <jet/Render3DCoreScene.h>
+#include "SimpleRemain.h"
 
 #include <windows.h>
 
@@ -925,8 +926,7 @@ bool Particle::CheckVisible(const ViewPoint& view)
     if (flags & 2) {
         if (BvIsWithinView(boundingVolume, view)) {
             SetVisited();
-            SetLastCulledFrame(*reinterpret_cast<unsigned int*>(
-                reinterpret_cast<char*>(*reinterpret_cast<void* const*>(reinterpret_cast<char const*>(&view) + 0x7c)) + 0x3c));
+            SetLastCulledFrame(view.CurrentFrame());
             return true;
         }
     }

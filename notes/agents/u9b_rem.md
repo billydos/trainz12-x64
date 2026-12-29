@@ -1,8 +1,7 @@
 # U9b wave 4 `scene remainder`: report
 
-Status: done. All 34 scene exports that were still forwarded are now local definitions; none of this slice forwards
-any more. U9b is 200/209 local; the remaining 9 are `SkeletonModifier`/`BoneBlender` methods of U9b2, not this
-slice. The module builds and the export audit is clean.
+Wave 4 results: all 34 scene exports in this slice gained local definitions. At that point U9b was 200/209
+local; the remaining nine were `SkeletonModifier`/`BoneBlender` methods of U9b2.
 
 - `diff_r3d_u9b_rem.exe <dir> 1000` -> `8000 checks, 0 mismatches`
 - `diff_r3d_u9b.exe <dir> 1000` -> `2060 checks, 0 mismatches`
@@ -13,7 +12,7 @@ slice. The module builds and the export audit is clean.
 - `python tools/check_exports.py build32-r3d-u9b/Release/Render3DCore_7c.dll D:/trainz12-decomp/exports/Render3DCore_7c.tsv`
   -> `DLL 2500 exports, TSV 2500; missing/wrong 0, extra 0`; the merged implemented list has 1794 names.
 
-## Files
+## Wave 4 files
 
 - `src/jet/graphics/Render3DCore_7c/U9bRem.cpp` - the new bodies: ReferencePoint, Cell statistics/tree operations,
   Portal `Enter`/`Leave`, PhysicalPortal `Cull`/`IsBackfacing`/`CreateCamera`, Mirror `Cull`, VirtualPortal/Mirror
@@ -34,24 +33,21 @@ slice. The module builds and the export audit is clean.
 
 No file outside U9b was edited.
 
-## Implemented (27 real bodies + 7 local bridges)
+## Current bodies (batch 12, 2026-12-29)
 
 | class | names |
 |---|---|
 | `ReferencePoint` | default/full/copy ctors, assign, dtor, `Get/SetName`, `Get/SetPosition`, `Get/SetOrientation`, `GetSubNames` (12/12) |
-| `Cell` | `Add`, `Remove`, `ObjectMoved`, `InsertParticle`, `RemoveParticle`, `GetStat`, `GetStats`, `Reset`, `ResetAll`, `stats`; `Cull`/`AddAllToVisible` are RVA bridges (12/12) |
+| `Cell` | `Add`, `Remove`, `ObjectMoved`, `InsertParticle`, `RemoveParticle`, `GetStat`, `GetStats`, `Reset`, `ResetAll`, `stats`, `Cull`, `AddAllToVisible` (12/12) |
 | `Portal` | `Enter`, `Leave` (20/20) |
 | `PhysicalPortal` | `Cull`, `IsBackfacing`, `CreateCamera`; `Traverse`/`Enter`/`Leave` are RVA bridges (18/18) |
 | `VirtualPortal` | `CreateCamera` (RVA bridge; the rest was already local) (12/12) |
-| `Mirror` | `Cull`; `CreateCamera` RVA bridge (12/12) |
+| `Mirror` | `Cull`, `CreateCamera` (12/12) |
 | `Corona` | `cache` data (6/6) |
 
-The seven bridges are local exports (not `.def` forwarders) that call the original body at
-`Render3DCore_7c_orig.dll + RVA`: `Cell::Cull` 0x1c040, `Cell::AddAllToVisible` 0x1c8e0,
-`PhysicalPortal::Traverse` 0x53f30, `Enter` 0x542d0, `Leave` 0x54690, `VirtualPortal::CreateCamera` 0x75c10 and
-`Mirror::CreateCamera` 0x2bcc0. Their behaviour is exact, but while they are bridges the original touches its own
-copies of `Cell::stats`, `Portal::traversed` and `Portal::enableStencilMode`; the local accessors read our block.
-That divergence disappears when the octree/display bodies themselves move.
+Four local exports in `U9bBridge.cpp` still call `Render3DCore_7c_orig.dll + RVA`:
+`PhysicalPortal::Traverse` 0x53f30, `Enter` 0x542d0, `Leave` 0x54690 and `VirtualPortal::CreateCamera` 0x75c10.
+The physical portal bridges copy portal state back. `Cell` no longer mirrors statistics from the original.
 
 ## Facts established
 
@@ -76,8 +72,7 @@ The U9a header's inline bodies are not the original's. The exports are aliased t
 The exported `stats` symbol is a 4-byte pointer and the original treats the following words as one array. Ours is
 the head of an ordered `.data$r3dcstats` block of 19 words: `[0]` live particles, `[1]` cells constructed, `[2]`
 particles ever inserted, `[3..18]` cull counters. `GetStat(i)` reads `(&stats)[i]`, `GetStats()` returns `&stats`,
-`Reset()` clears 3..18, `ResetAll()` clears 0..18. The delegated `Cell` constructor counts `[1]`/`[2]` in our block
-after the original constructor ran (the original incremented its own copy).
+`Reset()` clears 3..18, `ResetAll()` clears 0..18. The local `Cell` constructor increments `[1]` and `[2]`.
 
 ### Cell tree operations
 
@@ -99,6 +94,19 @@ AABB +0x30..+0x44, flags +0x48.
 - `Add`: reads `particle+0x24` (Particle's cell node), moves the particle out of the old cell when needed, then
   `InsertParticle` and stores the returned node. `Remove` returns `oldCell == this`, not "particle was found".
 - `ObjectMoved`: slot 5, grow, and when the node changed 0x1d1c0 + list add + count++ (no cell/stats counter).
+
+### Cell visibility (batch 12)
+
+`Cell::Cull` (0x1c040) adds the cell to the view, skips empty leaves and rejects outside nodes. Partial
+nodes use the cell's FIFO ring and the checked particle walk. A partial leaf with more than 20 particles
+can split when `subCount < 18` and the split counter is below 30. Newly split children wait until the
+next pass. `Cell::AddAllToVisible` (0x1c8e0) drains a fully inside subtree on a separate FIFO without
+reclassifying descendants. Both queues push child 1 first when the near-plane center lies below the split
+coordinate, child 0 first otherwise.
+
+Only the full walk with `portalState` set uses the unchecked path. Both paths test `IsVisited` first.
+The checked path then requires `CheckVisible`. Accepted particles run `GetModelView`, `Cull`, `SetVisited`
+in that order. On checked split nodes, distribution follows each entry, even visited or rejected ones.
 
 ### Portal Enter/Leave
 
@@ -123,8 +131,8 @@ unused.
 
 ### ViewPoint
 
-Still a U9 forwarder. `U9bRem.cpp` declares the minimal layout it needs (`camera` at +4) and the two calls it makes
-(`AddPortal`, `Update`), which link to the original's exports.
+`ViewPoint::CurrentFrame` reads `renderKernel->GetDisplay()->GetCurrentFrame()` for the last-culled
+frame stamps in `Particle`, `ViewPortParticle` and `ParticleAlias` (including its target).
 
 ## Test
 
@@ -155,6 +163,4 @@ normal build; this unit did not edit it.
 
 ## Remaining
 
-None for this slice. The only U9b forwards left are nine U9b2 methods (`SkeletonModifier::Add/InsertBefore/
-InsertAfter/AddToBoneBlenders/SwitchParticles/Update` and `BoneBlender::UpdateBoneModifiers`); they need the bone
-modifier RTTI/blender trees and are outside this task.
+The four portal RVA bridges above and the original camera constructors used by the portal and mirror paths.

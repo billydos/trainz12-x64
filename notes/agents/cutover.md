@@ -1,5 +1,5 @@
 # Render3DCore_7c cutover: removing the runtime dependency on the original
-Status 2026-11-27. The export layer is complete (2500/2500, 0 forwarders). This note tracks the remaining
+Status 2026-12-29. The export layer is complete (2500/2500, 0 forwarders). This note tracks the remaining
 runtime links: every place that resolves a name, address or vtable from `Render3DCore_7c_orig.dll`.
 
 Inventory: `python tools/r3d_cutover_inv.py` (names and RVAs) and `python tools/r3d_dyn_inv.py` (all lines that
@@ -58,7 +58,7 @@ Result: all 35 `diff_r3d_*` suites pass. u3 reports 1961 NaN-payload-only differ
 | File | Exports | Notes |
 |---|---:|---|
 | `SimpleRemainCamera.cpp` | 3 | the three portal/warp `Camera` constructors |
-| `U9bBridge.cpp` | 6 | original RVAs for `Cell::Cull/AddAllToVisible`, `PhysicalPortal::Traverse/Enter/Leave`, `VirtualPortal::CreateCamera` |
+| `U9bBridge.cpp` | 4 | original RVAs for `PhysicalPortal::Traverse/Enter/Leave`, `VirtualPortal::CreateCamera` |
 
 Batch 3 (2026-12-03) removed the four `BatchCalculateDiffuse` forwarders (`AmbientLight`, `OmniLight`,
 `ParallelLight`, `SpotLight`; `CubeMapLight`'s empty override was already local). The bodies are transcriptions
@@ -104,7 +104,12 @@ Batch 10 (2026-12-29) removed the three `Particle` forwards. The collision walk 
 child with the world ray and the best distance so far. `SetCell` uses the local scene operations.
 
 Batch 11 (2026-12-29) replaced the private `CellNode` calls at 0x1d1c0 and 0x1d850. Removal from split
-trees and rebuilding leaf bounds are local; visibility and portal traversal still use the U9b bridges.
+trees and rebuilding leaf bounds are local.
+
+Batch 12 (2026-12-29) moved `Cell::Cull` and `Cell::AddAllToVisible` to `U9bRem.cpp`. Partial and full
+subtrees now update local `Cell::stats` without copying the original's block. `ViewPoint::CurrentFrame`
+reads the display frame for `Particle`, `ViewPortParticle` and `ParticleAlias`. The four portal bridges
+and three camera constructors above are separate dependencies.
 
 ## What is still forwarded (by address or vtable)
 
@@ -128,7 +133,7 @@ trees and rebuilding leaf bounds are local; visibility and portal traversal stil
 5. ~~`ViewPort` seven and `DebugViewPort::Update/Render`.~~ Done (batches 5 and 6).
 6. ~~`Bones` eight.~~ Done (batch 7).
 7. ~~The four `BatchCalculateDiffuse` bodies; `u7` has the fixture.~~ Done 2026-12-03 (batch 3).
-8. `U9b` octree/portal RVAs; the largest remaining piece (private helpers, display state save/restore).
+8. ~~`U9b` cell tree and visibility.~~ Done (batches 11 and 12). Portal traversal, display state and camera paths remain.
 9. Vtables/data: `MultiPassState`, `U5aFinal` descriptors, `U5aRem` caches (rewrite the cache test first),
    `U11Plugins`.
 10. Re-run `python tools/compare_vtables.py <orig> <ours>` after every link change.

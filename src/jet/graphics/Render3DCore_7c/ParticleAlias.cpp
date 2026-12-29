@@ -1,7 +1,7 @@
 // Unit U9a of Render3DCore_7c: Jet::ParticleAlias. 0x140 bytes: ViewPortParticle plus the aliased view-port particle
 // at +0x13c. An alias is registered in its target's alias array; setting a new target unregisters the old one, creates
 // a private bounding volume bound to the alias and copies the target's render flags.
-#include <jet/Render3DCoreParticle.h>
+#include "SimpleRemain.h"
 
 #include <new>
 
@@ -111,12 +111,10 @@ bool ParticleAlias::CheckVisible(const ViewPoint& view)
         void* const bv = boundingVolume;
         using FnIsWithin = bool(__cdecl*)(void*, const ViewPoint*);
         if (reinterpret_cast<FnIsWithin>((*reinterpret_cast<void***>(bv))[8 / 4])(bv, &view)) {
-            const unsigned int frame = *reinterpret_cast<unsigned int*>(
-                reinterpret_cast<char*>(*reinterpret_cast<void* const*>(reinterpret_cast<char const*>(&view) + 0x7c)) + 0x3c);
             SetVisited();
-            SetLastCulledFrame(frame);
+            SetLastCulledFrame(view.CurrentFrame());
             aliasTarget->SetVisited();
-            aliasTarget->SetLastCulledFrame(frame);
+            aliasTarget->SetLastCulledFrame(view.CurrentFrame());
             return true;
         }
     }

@@ -185,6 +185,13 @@ struct Api {
     void(__cdecl* cellAdd)(void*, void*);
     bool(__cdecl* cellRemove)(void*, void*);
     void*(__cdecl* cellMoved)(void*, void*, void*);
+    void(__cdecl* cellCull)(void*, void*, const Mat4*);
+    void(__cdecl* cellAll)(void*, void*, void*, const Mat4*, int);
+    void(__thiscall* viewCtor)(void*, void*, void*, const void*);
+    void(__thiscall* viewDtor)(void*);
+    void(__cdecl* viewAdd)(void*, void*, const Mat4*);
+    Vec4*(__cdecl* frustum)(void*);
+    void(__thiscall* cameraDtor)(void*);
 
     void(__thiscall* pCtor0)(void*);
     void(__thiscall* pCtorCopy)(void*, const void*);
@@ -237,6 +244,14 @@ static void LoadApi(int s)
     q.cellAdd = Proc<void(__cdecl*)(void*, void*)>(s, "?Add@Cell@Jet@@UAAXPAVParticle@2@@Z");
     q.cellRemove = Proc<bool(__cdecl*)(void*, void*)>(s, "?Remove@Cell@Jet@@UAA_NPAVParticle@2@@Z");
     q.cellMoved = Proc<decltype(q.cellMoved)>(s, "?ObjectMoved@Cell@Jet@@EAAPAVCellNode@2@PAVParticle@2@PAV32@@Z");
+    q.cellCull = Proc<decltype(q.cellCull)>(s, "?Cull@Cell@Jet@@UAAXAAVViewPoint@2@ABVMatrix4@2@@Z");
+    q.cellAll = Proc<decltype(q.cellAll)>(s, "?AddAllToVisible@Cell@Jet@@AAAXPAVCellNode@2@AAVViewPoint@2@ABVMatrix4@2@H@Z");
+    q.viewCtor = Proc<decltype(q.viewCtor)>(
+        s, "??0ViewPoint@Jet@@QAE@PAV?$Array@UVisibleElement@Jet@@$0IA@@1@PAVRenderKernel@1@PBVViewPort@1@@Z");
+    q.viewDtor = Proc<decltype(q.viewDtor)>(s, "??1ViewPoint@Jet@@QAE@XZ");
+    q.viewAdd = Proc<decltype(q.viewAdd)>(s, "?Add@ViewPoint@Jet@@QAAXPAVElement@2@ABVMatrix4@2@@Z");
+    q.frustum = Proc<decltype(q.frustum)>(s, "?GetFrustum@Camera@Jet@@QAAPAVPlane@2@XZ");
+    q.cameraDtor = Proc<decltype(q.cameraDtor)>(s, "??1Camera@Jet@@UAE@XZ");
 
     q.pCtor0 = Proc<void(__thiscall*)(void*)>(s, "??0Particle@Jet@@QAE@XZ");
     q.pCtorCopy = Proc<void(__thiscall*)(void*, const void*)>(s, "??0Particle@Jet@@QAE@ABV01@@Z");
@@ -444,7 +459,7 @@ struct CellNode {
     float split;
     int axis;
     ParticleChunk* head;
-    unsigned depth, subtree, count, state;
+    unsigned unknown1c, depth, count, state;
     float unknown;
     Vec3 min, max;
     unsigned char flags;
@@ -540,6 +555,227 @@ static void RunLeafBounds(int s, Record& r)
     }
     a[s].cellDtor(cell);
     for (auto& p : particles) a[s].pDtor(p);
+}
+
+struct CullParticle {
+    alignas(16) unsigned char object[0x12c];
+    unsigned id;
+    const Api* api;
+    Record* trace;
+};
+
+// Keep the real visit markers and transforms. Only replace the visibility decision and the draw sink.
+static bool __cdecl TestParticle(CullParticle* p, const void*)
+{
+    p->trace->Word(0x10000 + p->id);
+    return p->id % 5 != 2;
+}
+
+static void __cdecl SubmitParticle(CullParticle* p, void* view, const Mat4* matrix)
+{
+    p->trace->Word(0x20000 + p->id);
+    p->trace->Word(p->api->cellGetStat(14));
+    p->trace->Word(p->api->cellGetStat(15));
+    p->api->viewAdd(view, p, matrix);
+}
+
+static void RecordNode(Record& r, const CellNode* n, const CellNode* parent, const void* cell)
+{
+    r.Bool(n->parent == parent && n->cell == cell);
+    r.Word(n->axis);
+    r.Word(n->depth);
+    r.Word(n->count);
+    r.Word(n->state);
+    r.Word(n->flags & 1);
+    r.Byte(&n->min, 2 * sizeof(Vec3));
+    if (auto* chunk = n->head) {
+        do {
+            r.Word(chunk->count);
+            for (unsigned i = 0; i < chunk->count; ++i) {
+                auto* p = static_cast<CullParticle*>(chunk->items[i]);
+                r.Word(p->id);
+                r.Bool(*reinterpret_cast<CellNode**>(p->object + 0x24) == n);
+            }
+            chunk = chunk->next;
+        } while (chunk != n->head);
+    }
+    if (n->axis >= 0) {
+        r.Byte(&n->split, sizeof(float));
+        for (auto* child : n->child) RecordNode(r, child, n, cell);
+    }
+}
+
+struct CullCase {
+    const char* name;
+    unsigned count;
+    Vec4 plane;
+    Vec3 extent = {4, 3, 3};
+    unsigned depth = 0, splits = 0;
+    bool portal = false;
+};
+
+static void RunCull(int s, Record& r, const CullCase& test, bool& portalState)
+{
+    const Api& api = a[s];
+    HMODULE rs = GetModuleHandleA("RenderSystem_7c.dll");
+    auto reset = reinterpret_cast<void(__cdecl*)()>(GetProcAddress(rs, "?ResetVisited@Element@Jet@@SAXXZ"));
+    auto visit = reinterpret_cast<void(__cdecl*)(void*)>(GetProcAddress(rs, "?SetVisited@Element@Jet@@UBAXXZ"));
+    auto visited = reinterpret_cast<bool(__cdecl*)(const void*)>(GetProcAddress(rs, "?IsVisited@Element@Jet@@QBA_NXZ"));
+    if (!reset || !visit || !visited) std::exit(2);
+    struct Visible { Mat4 matrix; void* element; unsigned key; } items[512]{};
+    struct { unsigned count, capacity; Visible* data; } list{0, 512, items};
+    alignas(16) unsigned char cell[0x158]{}, camera[0x264]{}, view[0x70]{};
+    api.cellResetAll();
+    api.cellCtor0(cell);
+    api.cameraCtorPos(camera, {1, 0, 0.5f}, {0, 0, 0, 1});
+    *reinterpret_cast<float*>(camera + 0x140) = 1;
+    Vec4* planes = api.frustum(camera);
+    for (int i = 0; i < 6; ++i) planes[i] = {0, 0, 1, -64};
+    planes[0] = test.plane;
+    planes[5] = {0, -1, 0, -8};
+    api.viewCtor(view, &list, nullptr, nullptr);
+    *reinterpret_cast<void**>(view + 4) = camera;
+    const Mat4 matrix{{0, 2, 0, 0, -3, 0, 0, 0, 0, 0, 4, 0, 5, 6, 7, 1}};
+    auto& root = *reinterpret_cast<CellNode**>(cell + 0x12c);
+    CellNode* const saved = root;
+    const bool wide = test.count == 256;
+    std::vector<CellNode> tree(wide ? 511 : 0);
+    std::vector<ParticleChunk> chunks(wide ? 256 : 0);
+    if (wide) {
+        // A 256-leaf frontier wraps the 128-entry queue before it grows. Only leaves borrow chunks.
+        root = tree.data();
+        for (unsigned i = 0; i < tree.size(); ++i) {
+            CellNode& n = tree[i];
+            n.parent = i ? &tree[(i - 1) / 2] : nullptr;
+            n.cell = cell;
+            n.min = {-4, -4, -4};
+            n.max = {4, 4, 4};
+            n.flags = 1;
+            n.axis = -1;
+            if (i < 255) {
+                n.axis = i % 3;
+                n.child[0] = &tree[2 * i + 1];
+                n.child[1] = &tree[2 * i + 2];
+            }
+        }
+    }
+    std::vector<CullParticle> particles(test.count + 1);
+    void* slots[48];
+    void** original = nullptr;
+    auto add = [&](unsigned i) {
+        CullParticle& p = particles[i];
+        api.pCtor0(&p);
+        p.id = i;
+        p.api = &api;
+        p.trace = &r;
+        const float x = i == 19 ? 4.f : static_cast<float>(i % 5) - 2;
+        api.pSetPosition(&p, {x, x, x});
+        if (wide) {
+            CellNode& leaf = tree[255 + i];
+            leaf.count = 1;
+            leaf.head = &chunks[i];
+            chunks[i] = {leaf.head, leaf.head, 1, {&p}};
+            *reinterpret_cast<CellNode**>(p.object + 0x24) = &leaf;
+        } else {
+            api.cellAdd(cell, &p);
+            auto* volume = *reinterpret_cast<unsigned char**>(p.object + 0x4c);
+            volume[4] &= ~8u;
+            auto* box = reinterpret_cast<Vec3*>(volume + 0x28);
+            box[0] = {x - 1, x - 1, x - 1};
+            box[1] = {x + 1, x + 1, x + 1};
+        }
+        auto& table = *reinterpret_cast<void***>(p.object);
+        if (!original) {
+            original = table;
+            std::memcpy(slots, table, sizeof slots);
+            slots[3] = reinterpret_cast<void*>(&SubmitParticle);
+            slots[30] = reinterpret_cast<void*>(&TestParticle);
+        }
+        table = slots;
+    };
+    unsigned count = test.count;
+    for (unsigned i = 0; i < count; ++i) add(i);
+    const Vec3 e = test.extent;
+    root->min = {-e.x, -e.y, -e.z};
+    root->max = e;
+    root->depth = test.depth;
+    const_cast<unsigned*>(api.cellGetStats())[9] = test.splits;
+    auto pass = [&](bool all, bool portal) {
+        reset();
+        if (count > 1) visit(&particles[1]);
+        portalState = portal;
+        list.count = 0;
+        *reinterpret_cast<unsigned*>(view + 0x64) = 0;
+        if (all) api.cellAll(cell, root, view, &matrix, 17);
+        else api.cellCull(cell, view, &matrix);
+        r.Word(list.count);
+        r.Word(*reinterpret_cast<unsigned*>(view + 0x64));
+        for (unsigned i = 0; i < list.count; ++i) {
+            const Visible& item = list.data[i];
+            r.Word(item.element == cell ? ~0u : static_cast<CullParticle*>(item.element)->id);
+            r.Word(item.key);
+            r.Byte(&item.matrix, sizeof(Mat4));
+        }
+        for (unsigned i = 0; i < count; ++i) {
+            r.Bool(visited(&particles[i]));
+            r.Bool(*reinterpret_cast<CellNode**>(particles[i].object + 0x24) == root);
+        }
+        r.Byte(api.cellGetStats(), 19 * sizeof(unsigned));
+        r.Byte(cell + 0x138, 8);
+        r.Byte(cell + 0x144, 8);
+        RecordNode(r, root, nullptr, cell);
+    };
+    pass(false, test.portal);
+    if (root->axis >= 0) {
+        if (!wide) add(count++);  // a new root entry must survive unchecked traversal, then redistribute
+        pass(true, true);
+        pass(false, false);
+        pass(true, false);
+    }
+    root = saved;
+    api.viewDtor(view);
+    api.cameraDtor(camera);
+    api.cellDtor(cell);
+    for (unsigned i = 0; i < count; ++i) {
+        auto& p = particles[i];
+        *reinterpret_cast<void***>(p.object) = original;
+        *reinterpret_cast<CellNode**>(p.object + 0x24) = nullptr;
+        api.pDtor(&p);
+    }
+    api.cellResetAll();
+}
+
+static void CheckCull()
+{
+    auto* portal = reinterpret_cast<bool*>(GetProcAddress(GetModuleHandleA("DebugInterface_7c.dll"),
+                                                         "?portalState@DebugAccess@Jet@@1_NA"));
+    if (!portal) std::exit(2);
+    const bool saved = *portal;
+    const CullCase cases[] = {
+        {"empty leaf", 0, {1, 0, 0, 0}},
+        {"outside", 4, {1, 0, 0, 5}},
+        {"inside checked", 5, {-1, 0, 0, -4}},
+        {"inside unchecked", 5, {-1, 0, 0, -4}, {4, 3, 3}, 0, 0, true},
+        {"touching far corner", 20, {-1, 1, -1, 10}},
+        {"split X", 21, {-1, 1, -1, 0}},
+        {"split Y, depth 17", 21, {1, 0, 0, 0}, {3, 5, 3}, 17},
+        {"split tie Z, 29 prior splits", 21, {0, 0, -1, 0}, {4, 4, 4}, 0, 29},
+        {"depth limit", 21, {0, 0, 1, 0}, {4, 3, 3}, 18},
+        {"split limit", 21, {0, 1, 0, 0}, {4, 3, 3}, 0, 30},
+        {"wrapped queues", 256, {1, 0, 0, 0}},
+    };
+    for (const auto& test : cases) {
+        Record records[2];
+        for (int s = 0; s < 2; ++s) RunCull(s, records[s], test, *portal);
+        const auto& left = records[0];
+        const auto& right = records[1];
+        Check(left.words == right.words, test.name);
+        if (left.bytes.size() == right.bytes.size())
+            CheckBytes(left.bytes.data(), right.bytes.data(), left.bytes.size(), test.name);
+        else
+            Check(false, test.name);
+    }
+    *portal = saved;
 }
 
 static void RunPortalCamera(int s, Record& r)
@@ -639,6 +875,7 @@ int main(int argc, char** argv)
     }
     Check(tree[0].words == tree[1].words, "CellNode split traversal, chunk order, flags and counts");
     Check(tree[0].bytes == tree[1].bytes, "CellNode rebuilt and clipped bounds");
+    CheckCull();
 
     for (int round = 0; round < rounds; ++round) {
         Record rec[2];

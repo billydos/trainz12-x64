@@ -2,9 +2,7 @@
 //
 // Cell = Particle + own CellNode* + particle count + a traversal ring + an Array<CellNode*>. See
 // Render3DCoreScene.h. This file owns construction, copying, IDs, extents and the node-tree destructor; the
-// statistics block and the particle-tree operations (Add/Remove/ObjectMoved/InsertParticle/RemoveParticle) are in
-// U9bRem.cpp, and Cell::Cull/AddAllToVisible there still run the original's octree body by RVA. The destructor
-// frees the node tree itself so the Particle destructor still runs exactly once.
+// particle-tree operations, traversal and statistics live in U9bRem.cpp.
 #include <jet/Render3DCoreBounds.h>
 #include <jet/Render3DCoreScene.h>
 
@@ -116,11 +114,6 @@ Cell::Cell() : Particle()
     }
     node = reinterpret_cast<CellNode*>(n);
     particleCount = 0;
-    ringCount = 0;
-    ringCapacity = 0;
-    ringData = nullptr;
-    ringRead = 0;
-    ringWrite = 0;
     arrayCount = 0;
     arrayCapacity = 0;
     arrayData = nullptr;
@@ -147,11 +140,6 @@ Cell::Cell(const Cell& o) : Particle(o)
     node = o.node;
     particleCount = o.particleCount;
     unknown134 = o.unknown134;
-    ringCount = o.ringCount;
-    ringCapacity = o.ringCapacity;
-    ringData = o.ringData;
-    ringRead = o.ringRead;
-    ringWrite = o.ringWrite;
     arrayCount = 0;
     arrayCapacity = 0;
     arrayData = nullptr;
@@ -164,11 +152,6 @@ Cell& Cell::operator=(const Cell& o)
     node = o.node;
     particleCount = o.particleCount;
     unknown134 = o.unknown134;
-    ringCount = o.ringCount;
-    ringCapacity = o.ringCapacity;
-    ringData = o.ringData;
-    ringRead = o.ringRead;
-    ringWrite = o.ringWrite;
     CopyArray(&arrayCount, &o.arrayCount);
     return *this;
 }
@@ -184,10 +167,6 @@ Cell::~Cell()
     if (arrayData) {
         Alloc::Delete(arrayData);
         arrayData = nullptr;
-    }
-    if (ringData) {
-        Alloc::Delete(ringData);
-        ringData = nullptr;
     }
 }
 
