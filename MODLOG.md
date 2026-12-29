@@ -4062,3 +4062,10 @@ mixed-module attachments, nonempty output, duplicate names, multi-chunk lookup a
 children with the original ray. The base `TestCollisionGeometry` (0x1004f940) leaves outputs unchanged.
 `SetCell` (0x1004fd40) uses the base scene operations. Empty leaves reset bounds instead of invoking the
 original helper on an empty list. All 149 U9a bodies are local; U3 vtables and U9b node helpers remain.
+
+## Render3DCore_7c U9b cutover batch 11: CellNode (2026-12-29)
+
+`Cell::RemoveParticle` and `ObjectMoved` now remove particle references from the node, its ancestors and
+overlapping sibling branches locally. `CellNode::CalculateExtents` clips the new union to the previous leaf
+bounds and keeps the safe empty-leaf reset. `diff_r3d_u9b_rem` covers split-plane ties, duplicate references,
+movement back to the root and a two-chunk leaf. `Cell::Cull` and `AddAllToVisible` remain separate bridges.

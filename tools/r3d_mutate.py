@@ -30,6 +30,34 @@ FIXTURE = os.path.join(ROOT, 'testdir-u9')
 # file, old text, new text, label, tests that must fail
 CATALOG = [
     (
+        'U9bRem.cpp',
+        'RemoveEntry(parent, particle);',
+        'RemoveEntry(node, particle);',
+        'cell-ancestor',
+        ['diff_r3d_u9b_rem'],
+    ),
+    (
+        'U9bRem.cpp',
+        'if (coord < node->splitValue) first = 0;',
+        'if (coord <= node->splitValue) first = 0;',
+        'cell-split-plane',
+        ['diff_r3d_u9b_rem'],
+    ),
+    (
+        'U9bRem.cpp',
+        'bounds.Minimize(node->bounds);',
+        'bounds.Maximize(node->bounds);',
+        'cell-bounds-clip',
+        ['diff_r3d_u9b_rem'],
+    ),
+    (
+        'U9bRem.cpp',
+        'bounds.Maximize(VolumeOf(*it)->GetAxisAlignedBoundingBox(true));',
+        'bounds.Maximize(VolumeOf(*it)->GetAxisAlignedBoundingBox(false));',
+        'cell-stale-box',
+        ['diff_r3d_u9b_rem'],
+    ),
+    (
         'Particle.cpp',
         'GlobalToLocal(local.point);',
         'LocalToGlobal(local.point);',

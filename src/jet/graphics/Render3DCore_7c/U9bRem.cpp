@@ -1,15 +1,12 @@
 ﻿// Unit U9b (wave 4): the remaining scene exports. ReferencePoint members, the Cell statistics block and the
 // CellNode particle-tree operations, Portal Enter/Leave, the PhysicalPortal/Mirror cull and camera state.
 //
-// The octree split/merge bodies of Cell::Cull/AddAllToVisible and the display-stencil bodies of
-// PhysicalPortal::Enter/Leave/Traverse plus the two virtual-portal camera builders still call the original's
-// private implementation by RVA: they depend on the unexported CellNode split helpers
-// 0x1ce50/0x1cef0/0x1d290/0x1d350/0x1d850 and on the display state block save/restore. Those seven exports are
-// local definitions that bridge to the original body; everything else here is a transcription.
+// CellNode removal and bounds are local. Cell visibility and the portal display bridges live in U9bBridge.cpp.
 #include <jet/Render3DCoreScene.h>
 
 #include <jet/FastDynamicArray.h>
 #include <jet/Geometry.h>
+#include <jet/KernelStandard.h>
 #include <jet/Render3DCoreBounds.h>
 #include <jet/Render3DCoreCamera.h>
 #include <jet/RenderSystem.h>
@@ -51,8 +48,7 @@ public:
     unsigned int count;    // +0x24
     int cullState;         // +0x28
     float unknown2c;       // +0x2c
-    float min[3];          // +0x30
-    float max[3];          // +0x3c
+    AxisAlignedBox bounds; // +0x30
     unsigned char flags;   // +0x48
     unsigned char padding[3];
 };
@@ -79,18 +75,6 @@ F OrigProc(const char* name)
     return fn;
 }
 
-void* OrigBase()
-{
-    static void* base = static_cast<void*>(OrigModule());
-    return base;
-}
-
-template <class F>
-F OrigRva(unsigned int rva)
-{
-    return reinterpret_cast<F>(static_cast<char*>(OrigBase()) + rva);
-}
-
 float X87Copy(float f)
 {
     __asm {
@@ -110,41 +94,15 @@ ParticleBoundingVolume* VolumeOf(Particle* p)
     return *reinterpret_cast<ParticleBoundingVolume**>(reinterpret_cast<char*>(p) + 0x4c);
 }
 
-// 0x1d1c0: CellNode::RemoveParticle(node in ESI, particle on the stack, body address as the third argument).
-void __declspec(naked) R3DCellNodeRemove(CellNode*, Particle*, void*)
-{
-    __asm {
-        push esi
-        mov esi, dword ptr [esp + 8]
-        push dword ptr [esp + 0xc]
-        mov eax, dword ptr [esp + 0x14]
-        call eax
-        add esp, 4
-        pop esi
-        ret
-    }
-}
-
 // 0x1d760: widen a leaf node's AABB with the particle's current axis-aligned bounding box.
 void GrowNodeBounds(CellNode* node, Particle* particle)
 {
-    ParticleBoundingVolume* const volume = VolumeOf(particle);
-    if (volume->dirtyFlags & 8) volume->RecalculateAxisAlignedBoxVolume();
-    const AxisAlignedBox& box = volume->axisAlignedBox;
+    const AxisAlignedBox& box = VolumeOf(particle)->GetAxisAlignedBoundingBox(true);
     if (node->count != 0) {
-        if (node->min[0] > box.min.x) node->min[0] = box.min.x;
-        if (node->min[1] > box.min.y) node->min[1] = box.min.y;
-        if (node->min[2] > box.min.z) node->min[2] = box.min.z;
-        if (box.max.x > node->max[0]) node->max[0] = box.max.x;
-        if (box.max.y > node->max[1]) node->max[1] = box.max.y;
-        if (box.max.z > node->max[2]) node->max[2] = box.max.z;
+        node->bounds.Maximize(box);
     } else {
-        node->min[0] = X87Copy(box.min.x);
-        node->min[1] = X87Copy(box.min.y);
-        node->min[2] = X87Copy(box.min.z);
-        node->max[0] = X87Copy(box.max.x);
-        node->max[1] = X87Copy(box.max.y);
-        node->max[2] = X87Copy(box.max.z);
+        node->bounds.min = {X87Copy(box.min.x), X87Copy(box.min.y), X87Copy(box.min.z)};
+        node->bounds.max = {X87Copy(box.max.x), X87Copy(box.max.y), X87Copy(box.max.z)};
     }
 }
 
@@ -155,22 +113,62 @@ void CallOnChild(ParticleBoundingVolume* volume, Particle* particle, int slot)
     vtable[slot](volume, particle);
 }
 
-void RemoveFromNode(CellNode* node, Particle* particle)
+bool RemoveEntry(CellNode* node, Particle* particle)
 {
-    R3DCellNodeRemove(node, particle, OrigRva<void*>(0x1d1c0));
+    const auto it = node->particles.Find(particle);
+    if (it == node->particles.End()) return false;
+    node->particles.Remove(it);
+    --node->count;
+    return true;
 }
 
-// 0x1d850: rebuild a node's AABB from its particles (cdecl, stack argument).
+// 0x1d290: try the half containing the original node's center. Only a hit there warrants the other half.
+bool RemoveFromBranch(CellNode* node, Particle* particle, const Vector3& center)
+{
+    const bool removed = RemoveEntry(node, particle);
+    if (node->axis < 0) return removed;
+    const float coord = node->axis == 0 ? center.x : node->axis == 1 ? center.y : center.z;
+    int first;
+    if (coord < node->splitValue) first = 0;
+    else if (coord > node->splitValue) first = 1;
+    else return removed;  // On the split plane or unordered.
+    if (!RemoveFromBranch(node->child[first], particle, center)) return removed;
+    RemoveFromBranch(node->child[1 - first], particle, center);
+    return true;
+}
+
+// 0x1d1c0/0x1d220: a straddling particle can also appear in ancestors and their opposite subtrees.
+void RemoveFromNode(CellNode* node, Particle* particle)
+{
+    RemoveEntry(node, particle);
+    if (!node->parent) return;
+    const Vector3 center = node->bounds.GetCenter();
+    while (CellNode* parent = node->parent) {
+        RemoveEntry(parent, particle);
+        CellNode* sibling = parent->child[0] == node ? parent->child[1] : parent->child[0];
+        RemoveFromBranch(sibling, particle, center);
+        node = parent;
+    }
+}
+
+// 0x1d850: removal can shrink a leaf's bounds, never expand them past its old limits.
 void RebuildNodeBounds(CellNode* node)
 {
-    // 0x1d8a4 dereferences the first particle even when the last one has just left the cell.
-    if (node->particles.IsEmpty()) {
-        std::memset(node->min, 0, sizeof node->min);
-        std::memset(node->max, 0, sizeof node->max);
-        node->flags |= 1;
-        return;
+    static Profile::Info info = {"CellNode::CalculateExtents",
+                                 "C:/src/trainz/candidate/ts12_sp1/Jet/Src/Jet/Render3DCore/CellNode.cpp",
+                                 0, 0, -1, 0x80000000, 0, 0};
+    Profile profile(&info);
+    auto it = node->particles.First();
+    if (it == node->particles.End()) {
+        // The original dereferences an empty list after the final detach.
+        node->bounds.Zero();
+    } else {
+        AxisAlignedBox bounds = VolumeOf(*it)->GetAxisAlignedBoundingBox(true);
+        while (++it != node->particles.End()) bounds.Maximize(VolumeOf(*it)->GetAxisAlignedBoundingBox(true));
+        bounds.Minimize(node->bounds);
+        node->bounds = bounds;
     }
-    OrigRva<void(__cdecl*)(CellNode*)>(0x1d850)(node);
+    node->flags |= 1;
 }
 
 RenderingCacheManager* CacheManagerOf(ViewPort& port)

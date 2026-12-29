@@ -89,15 +89,16 @@ AABB +0x30..+0x44, flags +0x48.
   0x1d760 grow rule, list add, `node->count++`, `cell->particleCount++`, `stats[0]++`.
 - 0x1d760 grow: recalculate the volume when `dirtyFlags & 8`, then min/max with the original's comparison
   direction (`COMISS`/`JBE`: a NaN keeps the node's value); an empty node copies the six floats with x87.
-- `RemoveParticle`: 0x1d1c0 (remove from node/tree) through a naked ESI thunk. **The original helper clobbers ESI**,
-  so the thunk saves/restores it; without that the C++ caller corrupts its own locals. Then slot 5 (`+0x14`,
-  OnChildRemoved), 0x1d850 rebuild when the node is a leaf, `particleCount--`, `stats[0]--`.
+- `RemoveParticle` (batch 11): remove one matching entry per node. Walk back up the parent chain and
+  search the opposite subtrees using the starting node's center (0x1d1c0, 0x1d220, 0x1d290). On a split
+  plane neither child is searched. Otherwise visit the far child only after a hit in the near one.
+  Then notify slot 5 (`OnChildRemoved`), rebuild if the root is a leaf, and decrement the cell and live counts.
+- `CalculateExtents` (0x1d850): union the remaining particles' current AABBs in chunk order, intersect
+  with the previous bounds and set flag 1. An empty leaf resets to zero instead of dereferencing the
+  nonexistent first particle at 0x1d8a4.
 - `Add`: reads `particle+0x24` (Particle's cell node), moves the particle out of the old cell when needed, then
   `InsertParticle` and stores the returned node. `Remove` returns `oldCell == this`, not "particle was found".
 - `ObjectMoved`: slot 5, grow, and when the node changed 0x1d1c0 + list add + count++ (no cell/stats counter).
-- The original rebuild reads the first particle unconditionally (0x1001d8a4). `diff_r3d_u9b_rem` keeps an
-  anchor in each cell for the comparison, then checks the local last detach separately: an empty leaf
-  returns to zero bounds without invoking the unsafe original helper.
 
 ### Portal Enter/Leave
 
@@ -139,12 +140,14 @@ Still a U9 forwarder. `U9bRem.cpp` declares the minimal layout it needs (`camera
    backface bool, warp matrix and the whole constructed Camera are compared for both a data buffer and a null
    buffer, against the original constructor.
 
-Build/run (the shared CMake loop does not list `u9b_rem`; the test is built with a temporary
-`-DCMAKE_PROJECT_trainz12_jet_INCLUDE=<include that adds the target>`, or with `cl` directly):
+Before the random rounds, `diff_r3d_u9b_rem` compares cell transfers, split trees, `ObjectMoved`, and
+multi-chunk leaves with stale bounds. It checks final detach separately on the local module.
 
 ```
-cmake --build build32-r3d-u9b --config Release --target Render3DCore_7c
-diff_r3d_u9b_rem.exe <testdir with our DLL + Render3DCore_7c_orig.dll> 1000
+cmake --build build32 --config Release --target Render3DCore_7c diff_r3d_u9b_rem
+copy build32\Release\Render3DCore_7c.dll testdir-u9\
+copy build32\Release\diff_r3d_u9b_rem.exe testdir-u9\
+testdir-u9\diff_r3d_u9b_rem.exe testdir-u9 1000
 ```
 
 The main `src/jet/CMakeLists.txt` foreach list needs `u9b_rem` added at integration so the target exists in the

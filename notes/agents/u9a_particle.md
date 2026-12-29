@@ -1,7 +1,7 @@
 # U9a `Particle`: report
 
-Status: **149 of 149** U9a bodies are local. The embedded volume still uses the original vtables, and
-removal from a cell still reaches the U9b node helpers in the original DLL.
+Status: **149 of 149** U9a bodies are local. Cell removal and bounds are local as of batch 11.
+The embedded volume still uses the original vtables.
 
 ## Files
 

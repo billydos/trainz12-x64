@@ -58,7 +58,7 @@ Result: all 35 `diff_r3d_*` suites pass. u3 reports 1961 NaN-payload-only differ
 | File | Exports | Notes |
 |---|---:|---|
 | `SimpleRemainCamera.cpp` | 3 | the three portal/warp `Camera` constructors |
-| `U9bBridge.cpp`, `U9bRem.cpp` | 8 | six original RVAs for `Cell::Cull/AddAllToVisible`, `PhysicalPortal::Traverse/Enter/Leave`, `VirtualPortal::CreateCamera`; two `CellNode` helpers at 0x1d1c0/0x1d850 |
+| `U9bBridge.cpp` | 6 | original RVAs for `Cell::Cull/AddAllToVisible`, `PhysicalPortal::Traverse/Enter/Leave`, `VirtualPortal::CreateCamera` |
 
 Batch 3 (2026-12-03) removed the four `BatchCalculateDiffuse` forwarders (`AmbientLight`, `OmniLight`,
 `ParallelLight`, `SpotLight`; `CubeMapLight`'s empty override was already local). The bodies are transcriptions
@@ -101,8 +101,10 @@ Batch 9 (2026-12-29) removed `ParticleStructure`'s three forwarders. The U9a tes
 enumerators, including retail objects, and checks reference-frame selection and reset against the original.
 
 Batch 10 (2026-12-29) removed the three `Particle` forwards. The collision walk tests each surviving
-child with the world ray and the best distance so far. `SetCell` uses the local scene operations; the two
-private U9b node helpers below the cell interface still use the original DLL.
+child with the world ray and the best distance so far. `SetCell` uses the local scene operations.
+
+Batch 11 (2026-12-29) replaced the private `CellNode` calls at 0x1d1c0 and 0x1d850. Removal from split
+trees and rebuilding leaf bounds are local; visibility and portal traversal still use the U9b bridges.
 
 ## What is still forwarded (by address or vtable)
 

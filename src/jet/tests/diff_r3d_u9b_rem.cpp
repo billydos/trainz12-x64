@@ -184,6 +184,7 @@ struct Api {
     void(__thiscall* cellDtor)(void*);
     void(__cdecl* cellAdd)(void*, void*);
     bool(__cdecl* cellRemove)(void*, void*);
+    void*(__cdecl* cellMoved)(void*, void*, void*);
 
     void(__thiscall* pCtor0)(void*);
     void(__thiscall* pCtorCopy)(void*, const void*);
@@ -235,6 +236,7 @@ static void LoadApi(int s)
     q.cellDtor = Proc<void(__thiscall*)(void*)>(s, "??1Cell@Jet@@UAE@XZ");
     q.cellAdd = Proc<void(__cdecl*)(void*, void*)>(s, "?Add@Cell@Jet@@UAAXPAVParticle@2@@Z");
     q.cellRemove = Proc<bool(__cdecl*)(void*, void*)>(s, "?Remove@Cell@Jet@@UAA_NPAVParticle@2@@Z");
+    q.cellMoved = Proc<decltype(q.cellMoved)>(s, "?ObjectMoved@Cell@Jet@@EAAPAVCellNode@2@PAVParticle@2@PAV32@@Z");
 
     q.pCtor0 = Proc<void(__thiscall*)(void*)>(s, "??0Particle@Jet@@QAE@XZ");
     q.pCtorCopy = Proc<void(__thiscall*)(void*, const void*)>(s, "??0Particle@Jet@@QAE@ABV01@@Z");
@@ -431,6 +433,115 @@ static void RunCellTransfers(int s, Record& r)
     a[s].cellResetAll();
 }
 
+struct ParticleChunk {
+    ParticleChunk *next, *prev;
+    unsigned count;
+    void* items[13];
+};
+struct CellNode {
+    CellNode *parent, *child[2];
+    void* cell;
+    float split;
+    int axis;
+    ParticleChunk* head;
+    unsigned depth, subtree, count, state;
+    float unknown;
+    Vec3 min, max;
+    unsigned char flags;
+};
+static_assert(sizeof(CellNode) == 0x4c && sizeof(ParticleChunk) == 0x40);
+
+// Link a split tree to a real cell without requiring a display and a culling pass. Each borrowed
+// chunk keeps an anchor so neither DLL will free it. Repeated entries model a straddling particle.
+static void RunSplitTree(int s, Record& r, float center, bool omitLeft, bool move)
+{
+    alignas(16) unsigned char cell[0x158]{}, anchor[0x12c]{}, particle[0x12c]{};
+    a[s].cellCtor0(cell);
+    a[s].pCtor0(anchor);
+    a[s].pCtor0(particle);
+    a[s].cellAdd(cell, anchor);
+    a[s].cellAdd(cell, particle);
+    auto* root = *reinterpret_cast<CellNode**>(cell + 0x12c);
+    CellNode nodes[6]{};
+    ParticleChunk chunks[6]{};
+    for (int i = 0; i < 6; ++i) {
+        CellNode& n = nodes[i];
+        n.parent = i < 2 ? root : &nodes[(i - 2) / 2];
+        n.parent->child[i % 2] = &n;
+        n.cell = cell;
+        n.axis = i < 2 ? 1 : -1;
+        n.count = i == 4 && omitLeft ? 1 : 2;
+        n.head = &chunks[i];
+        chunks[i] = {n.head, n.head, n.count, {anchor, particle}};
+    }
+    root->axis = 0;
+    CellNode* leaf = &nodes[3];
+    leaf->min = {2, center - 3, 5};
+    leaf->max = {4, center + 3, 7};
+    auto& owner = *reinterpret_cast<CellNode**>(particle + 0x24);
+    owner = leaf;
+    if (move) {
+        owner = static_cast<CellNode*>(a[s].cellMoved(cell, particle, leaf));
+        Check(owner == root, "ObjectMoved returns root");
+    } else {
+        Check(a[s].cellRemove(cell, particle) && !owner, "Remove detaches split particle");
+    }
+    r.Word(root->count);
+    r.Word(root->head->count);
+    r.Word(*reinterpret_cast<unsigned*>(cell + 0x130));
+    for (const CellNode& n : nodes) {
+        r.Word(n.count);
+        r.Word(n.head->count);
+        r.Bool(n.head->items[0] == anchor);
+    }
+    root->child[0] = root->child[1] = nullptr;
+    a[s].cellDtor(cell);
+    a[s].pDtor(particle);
+    a[s].pDtor(anchor);
+}
+
+static void RunLeafBounds(int s, Record& r)
+{
+    alignas(16) unsigned char cell[0x158]{}, particles[15][0x12c]{};
+    a[s].cellCtor0(cell);
+    auto* root = *reinterpret_cast<CellNode**>(cell + 0x12c);
+    for (auto& p : particles) {
+        a[s].pCtor0(p);
+        a[s].cellAdd(cell, p);
+    }
+    // Populate both chunks, leaving one stale box to force virtual recalculation.
+    for (int i = 0; i < 15; ++i) {
+        auto* volume = *reinterpret_cast<unsigned char**>(particles[i] + 0x4c);
+        volume[4] &= ~8u;
+        auto* box = reinterpret_cast<Vec3*>(volume + 0x28);
+        box[0] = {-2, -1, -1};
+        box[1] = {1, 2, 1};
+        if (i == 1) box[0].x = -9;
+        if (i == 6) {
+            volume[4] |= 8;
+            box[1].y = 100;
+        }
+        if (i == 14) {
+            box[0] = {-3, -4, -2};
+            box[1] = {3, 4, 50};
+        }
+    }
+    root->min = {-7, -10, -15};
+    root->max = {8, 20, 19};
+    root->flags = 0x40;
+    for (int i : {0, 14, 13, 1}) {
+        Check(a[s].cellRemove(cell, particles[i]), "multi-chunk removal");
+        r.Byte(&root->min, sizeof(Vec3) * 2);
+        r.Word(root->flags);
+        r.Word(root->count);
+        r.Word(root->head->count);
+        r.Word(root->head->next->count);
+        r.Bool(root->head->items[0] == particles[i == 1 ? 2 : 1]);
+    }
+    a[s].cellDtor(cell);
+    for (auto& p : particles) a[s].pDtor(p);
+}
+
 static void RunPortalCamera(int s, Record& r)
 {
     alignas(16) unsigned char cell[0x158];
@@ -514,6 +625,20 @@ int main(int argc, char** argv)
     for (int s = 0; s < 2; ++s) RunCellTransfers(s, transfers[s]);
     Check(transfers[0].words == transfers[1].words, "SetCell node, cell and live counts");
     Check(transfers[0].bytes == transfers[1].bytes, "SetCell bounds");
+
+    Record tree[2];
+    for (int s = 0; s < 2; ++s) {
+        a[s].cellResetAll();
+        RunSplitTree(s, tree[s], -1, false, false);
+        RunSplitTree(s, tree[s], -1, true, false);
+        RunSplitTree(s, tree[s], 0, false, false);
+        RunSplitTree(s, tree[s], 1, false, false);
+        RunSplitTree(s, tree[s], 1, true, true);
+        RunLeafBounds(s, tree[s]);
+        a[s].cellResetAll();
+    }
+    Check(tree[0].words == tree[1].words, "CellNode split traversal, chunk order, flags and counts");
+    Check(tree[0].bytes == tree[1].bytes, "CellNode rebuilt and clipped bounds");
 
     for (int round = 0; round < rounds; ++round) {
         Record rec[2];
