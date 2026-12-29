@@ -90,6 +90,16 @@ float SqSum3(float a, float b, float c)
     return r;
 }
 
+float CylindricalRadius(const Vector3& scale, float radius, float axialLength)
+{
+    __m128 radialScale = _mm_load_ss(&scale.y);
+    const __m128 scaleX = _mm_load_ss(&scale.x);
+    if (_mm_comige_ss(scaleX, radialScale)) radialScale = scaleX;
+    const float scaledRadius = _mm_cvtss_f32(_mm_mul_ss(_mm_load_ss(&radius), radialScale));
+    const float halfHeight = MulSS(MulSS(axialLength, scale.z), 0.5f);
+    return ApproxLengthSquared(SqSum2(halfHeight, scaledRadius));
+}
+
 template <class T>
 T* AllocateInstance(unsigned int size)
 {
@@ -398,11 +408,7 @@ Particle* RenderCylinder::CreateInstance() const
 // 0x643a0
 float RenderCylinder::GetGeometryRadius() const
 {
-    float m = scale.y;
-    if (_mm_comige_ss(_mm_load_ss(&scale.x), _mm_load_ss(&scale.y))) m = scale.x;
-    const float h = MulSS(MulSS(height, scale.z), 0.5f);
-    const float r = MulSS(radius, m);
-    return ApproxLengthSquared(SqSum2(h, r));
+    return CylindricalRadius(scale, radius, height);
 }
 
 // 0x64430
@@ -551,11 +557,7 @@ Particle* RenderTube::CreateInstance() const
 // 0x6aa90
 float RenderTube::GetGeometryRadius() const
 {
-    float m = scale.y;
-    if (_mm_comige_ss(_mm_load_ss(&scale.x), _mm_load_ss(&scale.y))) m = scale.x;
-    const float h = MulSS(MulSS(thickness, scale.z), 0.5f);
-    const float r = MulSS(radius, m);
-    return ApproxLengthSquared(SqSum2(h, r));
+    return CylindricalRadius(scale, radius, thickness);
 }
 
 // 0x6ab20

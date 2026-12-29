@@ -702,6 +702,36 @@ static void RunClass(const ClassDef& cd, int round)
     if (api[1].dtor) api[1].dtor(obj[1]);
 }
 
+static void RunRadiusNaNs(const char* name, unsigned axialOffset)
+{
+    const uint32_t scaleBits[] = {0xff800000u, 0xffc00001u, 0x80000000u};
+    const uint32_t radiusBits = 0x7fc00000u;
+    const uint32_t axialBits = 0xc2e4edf8u;
+    float results[2];
+    for (int side = 0; side < 2; ++side) {
+        const Api api = LoadApi(side, name);
+        if (!api.ctor0 || !api.dtor || !api.radius) {
+            Check(false, M(name, "%s radius test exports").c_str());
+            return;
+        }
+        alignas(16) unsigned char shape[0x194]{};
+        api.ctor0(shape);
+        void** const table = *reinterpret_cast<void***>(shape);
+        const auto radius = reinterpret_cast<decltype(api.radius)>(table[0xdc / 4]);
+        if (radius != api.radius) {
+            Check(false, M(name, "%s GetGeometryRadius slot").c_str());
+            api.dtor(shape);
+            return;
+        }
+        std::memcpy(shape + 0x164, scaleBits, sizeof scaleBits);
+        std::memcpy(shape + 0x188, &radiusBits, sizeof radiusBits);
+        std::memcpy(shape + axialOffset, &axialBits, sizeof axialBits);
+        results[side] = radius(shape);
+        api.dtor(shape);
+    }
+    CheckBits(M(name, "%s GetGeometryRadius competing NaNs").c_str(), results[0], results[1]);
+}
+
 static void RunLinesStatics(int round)
 {
     using FnSet = void(__cdecl*)(bool);
@@ -742,6 +772,9 @@ int main(int argc, char** argv)
         for (const ClassDef& cd : classes) RunClass(cd, round);
         RunLinesStatics(round);
     }
+    RunRadiusNaNs("RenderCylinder", 0x18c);
+    RunRadiusNaNs("RenderTube", 0x190);
+    RunRadiusNaNs("RenderCone", 0x18c);
 
     std::printf("%llu checks, %llu mismatches\n", checks, bad);
     return bad ? 1 : 0;
