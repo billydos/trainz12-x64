@@ -40,11 +40,6 @@ void __cdecl Portal::Traverse(ViewPoint&, const Matrix4&, Camera*)
     ++traversed;
 }
 
-Camera* __cdecl Portal::CreateCamera(Camera*, const Vector3*, void*, Matrix4&) const
-{
-    return nullptr;
-}
-
 int __cdecl Portal::GetID() const
 {
     return 13;

@@ -3,7 +3,7 @@
 // Layouts and behaviour follow the TS12 assembly (notes/agents/r3d_workstreams/u9b_scene_asm.txt). Ordinary members are
 // __cdecl (this on the stack, as in the rest of this module); constructors, assignments and destructors are
 // __thiscall. The classes extend U9a's Particle with the original's own fields, so the exported vtables keep the
-// original's slot numbering: Portal's Traverse/Enter/Leave/CreateCamera start at slot 48, and Cell's ObjectMoved is
+// original's slot numbering: Portal's Traverse/Enter/Leave start at slot 48, and Cell's ObjectMoved is
 // its only new slot.
 //
 // Cell owns its node tree, statistics and both traversal paths. Portal cameras are scoped to a traversal.
@@ -176,8 +176,8 @@ JET_LAYOUT32(sizeof(Cell) == 0x158);
 
 // ---- Portal family -------------------------------------------------------------------------------------------
 //
-// Portal = Particle + the enter counter (+0x12c) + the stencil byte (+0x130), and four new virtual slots:
-// Traverse, Enter, Leave, CreateCamera. PhysicalPortal adds the size (+0x134), the destination cell (+0x13c),
+// Portal = Particle + the enter counter (+0x12c) + the stencil byte (+0x130).
+// PhysicalPortal adds the size (+0x134), the destination cell (+0x13c),
 // a traversal stamp (+0x140) and the non-reenterant flag (+0x144). VirtualPortal adds the warp matrix (+0x148) and
 // a reference particle (+0x188); Mirror is a VirtualPortal with its own vtable.
 
@@ -191,10 +191,6 @@ public:
     virtual void __cdecl Traverse(ViewPoint& view, const Matrix4& m, Camera* camera);          // slot 48
     virtual void __cdecl Enter(Display* display, ViewPort& port, Matrix4& m, unsigned int a, unsigned int b);  // 49
     virtual void __cdecl Leave(Display* display, ViewPort& port, Matrix4& m, unsigned int a, unsigned int b);  // 50
-protected:
-    virtual Camera* __cdecl CreateCamera(Camera* camera, const Vector3* position, void* data,
-                                         Matrix4& warp) const;  // slot 51
-public:
     virtual int __cdecl GetID() const override;
     virtual bool __cdecl IsOfType(int id) const override;
 
@@ -242,7 +238,7 @@ public:
 
 protected:
     virtual Camera* __cdecl CreateCamera(Camera* camera, const Vector3* position, void* data,
-                                         Matrix4& result) const override;
+                                         Matrix4& result) const;
     bool __cdecl IsBackfacing(const Camera* camera) const;
 
 private:

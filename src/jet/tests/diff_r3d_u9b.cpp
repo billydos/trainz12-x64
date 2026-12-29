@@ -9,6 +9,7 @@
 //
 // usage: diff_r3d_u9b.exe <dir with Render3DCore_7c.dll, Render3DCore_7c_orig.dll and the Jet modules> [rounds]
 #include <windows.h>
+#include "LocalVtable.h"
 
 #include <cstdint>
 #include <cstdio>
@@ -1141,6 +1142,7 @@ static void RunVtables()
     CheckLocalExport("?GetExtents@Cell@Jet@@QBA?AVAxisAlignedBox@2@XZ");
     CheckLocalExport("?GetTotal@Portal@Jet@@SAIXZ");
 
+    Mat4 portalWarp[2]{};
     for (int s = 0; s < 2; ++s) {
         Seed(o0, sizeof o0);
         a[s].apCtor0(o0);
@@ -1166,9 +1168,13 @@ static void RunVtables()
         Seed(o0, sizeof o0);
         a[s].portalCtor0(o0);
         void** const pVt = *reinterpret_cast<void***>(o0);
+        Check(LocalVtableLength(mod[s], pVt) == 51, "Portal vtable length");
         Check(pVt[48] == reinterpret_cast<void*>(RawProc(s, "?Traverse@Portal@Jet@@UAAXAAVViewPoint@2@ABVMatrix4@2@PAVCamera@2@@Z")),
               "Portal slot 48");
-        for (int i = 49; i <= 51; ++i) Check(pVt[i] != nullptr, "Portal new slots");
+        Check(pVt[49] == Proc<void*>(s, "?Enter@Portal@Jet@@UAAXPAVDisplay@2@AAVViewPort@2@AAVMatrix4@2@II@Z"),
+              "Portal Enter slot 49");
+        Check(pVt[50] == Proc<void*>(s, "?Leave@Portal@Jet@@UAAXPAVDisplay@2@AAVViewPort@2@AAVMatrix4@2@II@Z"),
+              "Portal Leave slot 50");
         Check(pVt[7] == reinterpret_cast<void*>(RawProc(s, "?GetID@Portal@Jet@@UBAHXZ")), "Portal GetID slot");
         a[s].portalDtor(o0);
 
@@ -1180,29 +1186,53 @@ static void RunVtables()
         a[s].cellDtor(o0);
 
         const Vec2 zeroSize{0.0f, 0.0f};
+        Seed(o4, sizeof o4);
+        a[s].cellCtor0(o4);
+        a[s].pSetPosition(o4, {2.0f, -3.0f, 5.0f});
         Seed(o0, sizeof o0);
         a[s].ppCtor(o0, o4, zeroSize);
         void** const ppVt = *reinterpret_cast<void***>(o0);
+        Check(LocalVtableLength(mod[s], ppVt) == 52, "PhysicalPortal vtable length");
         Check(ppVt[7] == reinterpret_cast<void*>(RawProc(s, "?GetID@PhysicalPortal@Jet@@UBAHXZ")),
               "PhysicalPortal GetID slot");
-        for (int i = 48; i <= 51; ++i) Check(ppVt[i] != nullptr, "PhysicalPortal new slots");
+        Check(ppVt[48] == Proc<void*>(s, "?Traverse@PhysicalPortal@Jet@@UAAXAAVViewPoint@2@ABVMatrix4@2@PAVCamera@2@@Z"),
+              "PhysicalPortal Traverse slot 48");
+        Check(ppVt[49] == Proc<void*>(s, "?Enter@PhysicalPortal@Jet@@UAAXPAVDisplay@2@AAVViewPort@2@AAVMatrix4@2@II@Z"),
+              "PhysicalPortal Enter slot 49");
+        Check(ppVt[50] == Proc<void*>(s, "?Leave@PhysicalPortal@Jet@@UAAXPAVDisplay@2@AAVViewPort@2@AAVMatrix4@2@II@Z"),
+              "PhysicalPortal Leave slot 50");
+        const bool cameraSlot = ppVt[51] == Proc<void*>(
+            s, "?CreateCamera@PhysicalPortal@Jet@@MBAPAVCamera@2@PAV32@PBVVector3@2@PAXAAVMatrix4@2@@Z");
+        Check(cameraSlot, "PhysicalPortal CreateCamera slot 51");
+        if (cameraSlot) {
+            using CreateCamera = void*(__cdecl*)(const void*, void*, const Vec3*, void*, Mat4&);
+            const auto create = reinterpret_cast<CreateCamera>(ppVt[51]);
+            Check(create(o0, nullptr, nullptr, nullptr, portalWarp[s]) == nullptr, "PhysicalPortal matrix only");
+        }
         a[s].ppDtor(o0);
 
         Seed(o0, sizeof o0);
         a[s].vpCtor(o0, o4, zeroSize);
         void** const vpVt = *reinterpret_cast<void***>(o0);
+        Check(LocalVtableLength(mod[s], vpVt) == 52, "VirtualPortal vtable length");
         Check(vpVt[7] == reinterpret_cast<void*>(RawProc(s, "?GetID@VirtualPortal@Jet@@UBAHXZ")),
               "VirtualPortal GetID slot");
-        Check(vpVt[51] != nullptr, "VirtualPortal CreateCamera slot");
+        Check(vpVt[51] == Proc<void*>(s, "?CreateCamera@VirtualPortal@Jet@@MBAPAVCamera@2@PAV32@PBVVector3@2@PAXAAVMatrix4@2@@Z"),
+              "VirtualPortal CreateCamera slot 51");
         a[s].vpDtor(o0);
 
         Seed(o0, sizeof o0);
         a[s].mCtor(o0, o4, zeroSize);
         void** const mVt = *reinterpret_cast<void***>(o0);
+        Check(LocalVtableLength(mod[s], mVt) == 52, "Mirror vtable length");
         Check(mVt[7] == reinterpret_cast<void*>(RawProc(s, "?GetID@Mirror@Jet@@UBAHXZ")), "Mirror GetID slot");
-        Check(mVt[3] != nullptr && mVt[51] != nullptr, "Mirror Cull/CreateCamera slots");
+        Check(mVt[3] == Proc<void*>(s, "?Cull@Mirror@Jet@@UAAXAAVViewPoint@2@ABVMatrix4@2@@Z"), "Mirror Cull slot 3");
+        Check(mVt[51] == Proc<void*>(s, "?CreateCamera@Mirror@Jet@@MBAPAVCamera@2@PAV32@PBVVector3@2@PAXAAVMatrix4@2@@Z"),
+              "Mirror CreateCamera slot 51");
         a[s].mDtor(o0);
+        a[s].cellDtor(o4);
     }
+    Check(std::memcmp(&portalWarp[0], &portalWarp[1], sizeof(Mat4)) == 0, "PhysicalPortal slot 51 warp matrix");
 }
 
 static void RunAll(int s)
