@@ -47,11 +47,6 @@ F VFn(void* object, unsigned int slot)
     return reinterpret_cast<F>((*reinterpret_cast<void***>(object))[slot / 4]);
 }
 
-// Resolve an export of this DLL (the constructed local implementation) or of the renamed original.
-HMODULE SelfModule();
-void* Original(const char* name);
-void* Local(const char* name);
-
 // Material tail helpers.
 inline void* TextureAt(void* self, unsigned int offset) { return Field<void*>(self, offset); }
 inline void* MaterialTexture(void* self, int slot)

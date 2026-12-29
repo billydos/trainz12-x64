@@ -1,11 +1,10 @@
 // Render3DCore_7c U5b wave 5 (U5bFinal): the multipass material render, cache and geometry-chunk paths.
 //
-// The multipass materials drive a stack MultiPassRenderState built per chunk/pass; the state's construction and
-// leaves that only touch the state block are local (U5bFinalState.cpp), the per-light property pass is still the
-// original's. Everything here is the original's cdecl entry ABI (`this` on the stack).
+// The multipass materials build a stack MultiPassRenderState per chunk/pass.
 #include "U5bFinal.h"
 
 #include <jet/DynamicArray.h>
+#include <jet/Render3DCoreCaches.h>
 #include <jet/Render3DCoreGeometry.h>
 #include <jet/Render3DCoreMaterials.h>
 
@@ -33,22 +32,13 @@ constexpr unsigned int kAlphaHint = 0xc8;
 constexpr unsigned int kVertexType = 0xcc;
 constexpr unsigned int kBumpTexture = 0xd0;
 
-using MaterialAddFn = void(__cdecl*)(void*, void*, const void*, void*, const void*, const void*);
-using BlendAddFn = void(__cdecl*)(void*, void*, const void*, void*, const void*, const void*);
-using ChunkVFn = void(__cdecl*)(void*);
-
-struct ChunkHeader {
-    void* vtable;
-};
-
-void* ChunkCacheAdd() { return Original("?Add@MaterialChunkCache@Jet@@QAAXPAVDisplay@2@PAVViewPort@2@PBVMaterial@2@PAVGeometryChunk@2@PBV?$FastDynamicArray@PAVDisplayLight@Jet@@$0N@U?$Less@PAVDisplayLight@Jet@@PAV12@@2@@2@PBVMatrix4@2@@Z"); }
-
 void MaterialChunkCacheAdd(void* cache, void* display, void* view, const void* material, void* chunk,
                            const void* lights, const void* modelView)
 {
-    // MaterialChunkCache::Add is a cdecl leaf with the same argument order.
-    using Fn = void(__cdecl*)(void*, void*, void*, const void*, void*, const void*, const void*);
-    reinterpret_cast<Fn>(reinterpret_cast<std::uintptr_t>(ChunkCacheAdd()))(cache, display, view, material, chunk, lights, modelView);
+    static_cast<MaterialChunkCache*>(cache)->Add(
+        static_cast<Display*>(display), static_cast<ViewPort*>(view), static_cast<const Material*>(material),
+        static_cast<GeometryChunk*>(chunk), static_cast<const DisplayLightPtrList*>(lights),
+        static_cast<const Matrix4*>(modelView));
 }
 
 void AlphaBlendAdd(void* cache, void* display, void* view, const void* material, void* chunk, const void* lights,
@@ -350,7 +340,7 @@ void* AllocateMultiPassChunk(unsigned int vertices, unsigned int primitives, uns
     using CtorFn = void*(__thiscall*)(void*, unsigned, unsigned, unsigned, unsigned, unsigned);
     const char* const name = tangents2 ? "??0MultiPassBumpChunkT2@Jet@@QAE@IIIII@Z"
                                        : "??0MultiPassBumpChunkT@Jet@@QAE@IIIII@Z";
-    reinterpret_cast<CtorFn>(Local(name))(memory, vertices, primitives, indices, faceNormals, flags);
+    reinterpret_cast<CtorFn>(LocalExport(name))(memory, vertices, primitives, indices, faceNormals, flags);
     (void)self;
     return memory;
 }

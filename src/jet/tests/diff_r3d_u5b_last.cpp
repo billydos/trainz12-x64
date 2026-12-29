@@ -1,6 +1,5 @@
 // Differential test of Render3DCore_7c U5b last wave (U5bLast): the bump tangent generator, the six light-type
-// initialisers of the multipass plugins, InitializeLightRenders, the empty LoadLightPrograms path and the SetScissor
-// early exit, ours against Render3DCore_7c_orig.dll in one process.
+// initialisers, fixed vertex formats, program managers, light-pass properties and the SetScissor early exit.
 //
 // usage: diff_r3d_u5b_last.exe <dir with Render3DCore_7c.dll, Render3DCore_7c_orig.dll and the Jet modules> [rounds]
 #include <windows.h>
@@ -64,31 +63,12 @@ F Proc(HMODULE module, const char* name, const char* side)
     return fn;
 }
 
-struct Patch {
-    unsigned char* target = nullptr;
-    unsigned char saved[5] = {};
-    bool active = false;
-};
-void PatchEnter(Patch& patch, void* target, void* hook)
+bool(__thiscall* release)(void*);
+
+const char* Text(const void* string)
 {
-    patch.target = static_cast<unsigned char*>(target);
-    DWORD old = 0;
-    VirtualProtect(patch.target, 5, PAGE_EXECUTE_READWRITE, &old);
-    std::memcpy(patch.saved, patch.target, 5);
-    patch.target[0] = 0xe9;
-    const std::intptr_t delta = static_cast<unsigned char*>(hook) - (patch.target + 5);
-    *reinterpret_cast<std::int32_t*>(patch.target + 1) = static_cast<std::int32_t>(delta);
-    VirtualProtect(patch.target, 5, old, &old);
-    patch.active = true;
-}
-void PatchRestore(Patch& patch)
-{
-    if (!patch.active) return;
-    DWORD old = 0;
-    VirtualProtect(patch.target, 5, PAGE_EXECUTE_READWRITE, &old);
-    std::memcpy(patch.target, patch.saved, 5);
-    VirtualProtect(patch.target, 5, old, &old);
-    patch.active = false;
+    const auto node = *static_cast<const char* const*>(string);
+    return node ? node + 0x18 : "";
 }
 
 struct ItemView {
@@ -144,44 +124,102 @@ void __cdecl GetVector2Item(void* self, ItemView* out, int type, int stream)
     *out = g_uv;
 }
 
-// A fake plugin vtable: the six per-type initialisers and InitializeLightRenders call only these slots.
+// Record both manager calls without patching the renderer: only the bump plugins dispatch LoadLightPrograms virtually.
 struct Recorder {
-    int caches;
-    int lightRenders;
-    int fixed;
+    int registrations;
+    int registerSlot;
+    int typeCalls;
     int types[6];
     int loadCalls;
-    char vp[8][64];
-    char tc[8][64];
+    int combinerCalls;
+    int overload[12];
+    char file[12][64];
+    char vp[12][64];
+    char tc[12][64];
 };
 Recorder g_rec;
 
-bool __cdecl RecCaches(void*, void*)
+template <int Slot>
+void __cdecl RecRegister(void*)
 {
-    ++g_rec.caches;
-    return true;
+    ++g_rec.registrations;
+    g_rec.registerSlot = Slot;
 }
-void __cdecl RecFixed(void*, void*)
-{
-    ++g_rec.fixed;
-}
+
+int failType = -1;
+
+template <int Index>
 bool __cdecl RecType(void*, void*)
 {
-    ++g_rec.types[g_rec.lightRenders % 6];
-    return true;
+    g_rec.types[g_rec.typeCalls++] = Index;
+    return Index != failType;
 }
-bool __cdecl RecLoad(void*, void* render, void*, const char* vp, const char* tc)
+
+struct FakeKernel {
+    char pad[0x7c];
+    void* display;
+} g_kernel;
+
+struct Program {
+    void* vtable;
+    const int* vbtable;
+    void* refVtable;
+    int refs;
+};
+const int vbtable[] = {0, 4};
+Program vertexProgram{nullptr, vbtable, nullptr, 1}, textureCombiner{nullptr, vbtable, nullptr, 1};
+enum Failure { None, NoVertexManager, VertexError, NoCombinerManager, CombinerError };
+Failure failure;
+
+template <int Slot>
+int* __cdecl CreateVertex(void*, int* result, void* kernel, void** out, unsigned type, bool shared,
+                          const void* name, const void* file, const void* db, const void* defines)
 {
-    using CreatePass = void(__thiscall*)(void*, void*, void*);
-    static CreatePass create = Proc<CreatePass>(
-        orig, "?CreateNewLightPass@MultiPassLightRender@Jet@@QAEXPAVVertexProgram@2@PAVTextureCombiner@2@@Z", "orig");
-    create(render, nullptr, nullptr);
-    if (g_rec.loadCalls < 8) {
-        std::snprintf(g_rec.vp[g_rec.loadCalls], sizeof g_rec.vp[0], "%s", vp ? vp : "(null)");
-        std::snprintf(g_rec.tc[g_rec.loadCalls], sizeof g_rec.tc[0], "%s", tc ? tc : "(null)");
+    Check(kernel == &g_kernel && !*out && type == (Slot == 4 ? 2 : 0) && !shared && !db && !defines,
+          "vertex manager arguments");
+    const int i = g_rec.loadCalls++;
+    g_rec.overload[i] = Slot;
+    std::snprintf(g_rec.vp[i], sizeof g_rec.vp[i], "%s", Text(name));
+    std::snprintf(g_rec.file[i], sizeof g_rec.file[i], "%s", Text(file));
+    *result = failure == VertexError ? 5 : 0;
+    if (!*result) {
+        *out = &vertexProgram;
+        ++vertexProgram.refs;
     }
-    ++g_rec.loadCalls;
-    return true;
+    return result;
+}
+
+int* __cdecl CreateCombiner(void*, int* result, void* kernel, void** out, const void* name, const void* db)
+{
+    Check(kernel == &g_kernel && !*out && !db, "combiner manager arguments");
+    const int i = g_rec.combinerCalls++;
+    std::snprintf(g_rec.tc[i], sizeof g_rec.tc[i], "%s", Text(name));
+    *result = failure == CombinerError ? 7 : 0;
+    if (!*result) {
+        *out = &textureCombiner;
+        ++textureCombiner.refs;
+    }
+    return result;
+}
+void* __cdecl VertexManager(void*)
+{
+    static void* slots[] = {nullptr, nullptr, nullptr, reinterpret_cast<void*>(&CreateVertex<3>),
+                            reinterpret_cast<void*>(&CreateVertex<4>)};
+    static void** manager = slots;
+    return failure == NoVertexManager ? nullptr : &manager;
+}
+void* __cdecl CombinerManager(void*)
+{
+    static void* slots[] = {nullptr, nullptr, reinterpret_cast<void*>(&CreateCombiner)};
+    static void** manager = slots;
+    return failure == NoCombinerManager ? nullptr : &manager;
+}
+
+void* initializedType;
+void __cdecl InitVertex(void*, void* type, void* data, const char* text)
+{
+    Check(!initializedType && !data && !text, "InitializeVertexTypeForAPI arguments");
+    initializedType = type;
 }
 
 struct FakePlugin {
@@ -197,29 +235,41 @@ struct FakePlugin {
 static_assert(offsetof(FakePlugin, lightRender0) == 0x28, "FakePlugin");
 static_assert(offsetof(FakePlugin, names) == 0x34, "FakePlugin names");
 
-void BuildPluginVtable(void** vtable)
+void BuildPluginVtable(void** vtable, HMODULE module)
 {
     std::memset(vtable, 0, 0x48);
-    vtable[0x18 / 4] = reinterpret_cast<void*>(&RecCaches);
-    vtable[0x24 / 4] = reinterpret_cast<void*>(&RecFixed);
-    for (unsigned int i = 0x28; i <= 0x3c; i += 4) vtable[i / 4] = reinterpret_cast<void*>(&RecType);
-    vtable[0x40 / 4] = reinterpret_cast<void*>(&RecLoad);
+    vtable[0x18 / 4] = reinterpret_cast<void*>(&RecRegister<0x18>);
+    vtable[0x20 / 4] = reinterpret_cast<void*>(&RecRegister<0x20>);
+    vtable[0x24 / 4] = reinterpret_cast<void*>(&RecRegister<0x24>);
+    vtable[0x28 / 4] = reinterpret_cast<void*>(&RecType<0>);
+    vtable[0x2c / 4] = reinterpret_cast<void*>(&RecType<1>);
+    vtable[0x30 / 4] = reinterpret_cast<void*>(&RecType<2>);
+    vtable[0x34 / 4] = reinterpret_cast<void*>(&RecType<3>);
+    vtable[0x38 / 4] = reinterpret_cast<void*>(&RecType<4>);
+    vtable[0x3c / 4] = reinterpret_cast<void*>(&RecType<5>);
+    vtable[0x40 / 4] = Proc<void*>(module,
+        "?LoadLightPrograms@MultiPassBumpMaterialPlugin@Jet@@MBA_NPAVMultiPassLightRender@2@PAVRenderKernel@2@PBD2@Z",
+        "plugin");
 }
 
-using MlrCtor = void*(__thiscall*)(void*);
-MlrCtor g_mlrCtor;
+const char* const programNames[15] = {"vp0", "vp1", "vp2", "vp3", "vp4", "tc5", "tc6", "tc7", "tc8", "tc9",
+                                      "tc10", "tc11", "tc12", "tc13", "tc14"};
 
-void* NewMPLightRender()
+bool HasTable(const void* object, HMODULE module, const char* name)
 {
-    void* memory = std::calloc(1, 0x50);
-    g_mlrCtor(memory);
-    return memory;
+    return *static_cast<void* const*>(object) == Proc<void*>(module, name, "vtable");
 }
 
 bool SameMultiPassRender(const void* a, const void* b)
 {
     const unsigned char* x = static_cast<const unsigned char*>(a);
     const unsigned char* y = static_cast<const unsigned char*>(b);
+    const char* table = "??_7MultiPassLightRender@Jet@@6B@";
+    if (!HasTable(a, ours, table) || !HasTable(b, orig, table)) return false;
+    if (std::memcmp(x + 4, y + 4, 12) || std::memcmp(x + 0x14, y + 0x14, 8)) return false;
+    const unsigned scissors = *reinterpret_cast<const unsigned*>(x + 0x14);
+    if (scissors && std::memcmp(*reinterpret_cast<void* const*>(x + 0x1c),
+                                *reinterpret_cast<void* const*>(y + 0x1c), scissors * 4)) return false;
     if (std::memcmp(x + 0x20, y + 0x20, 0x18) != 0) {
         std::printf("multi render counts ours:");
         for (int i = 0; i < 6; ++i) std::printf(" %u", *reinterpret_cast<const unsigned int*>(x + 0x20 + i * 4));
@@ -240,11 +290,13 @@ bool SameMultiPassRender(const void* a, const void* b)
     for (unsigned int p = 0; p < passesA; ++p) {
         const unsigned char* ra = pa + p * 0x104;
         const unsigned char* rb = pb + p * 0x104;
+        if (std::memcmp(ra + 0xfc, rb + 0xfc, 8)) return false;
         for (unsigned int list = 0; list < 21; ++list) {
             const unsigned int offset =
                 list < 1 ? 0x00 : list < 11 ? 0x0c + (list - 1) * 0x0c : 0x84 + (list - 11) * 0x0c;
             const unsigned int countA = *reinterpret_cast<const unsigned int*>(ra + offset);
             const unsigned int countB = *reinterpret_cast<const unsigned int*>(rb + offset);
+            if (std::memcmp(ra + offset + 4, rb + offset + 4, 4)) return false;
             if (countA != countB) {
                 std::printf("property list %u count ours %u orig %u\n", list, countA, countB);
                 return false;
@@ -269,10 +321,14 @@ bool SameLightRender(const void* a, const void* b)
 {
     const unsigned char* x = static_cast<const unsigned char*>(a);
     const unsigned char* y = static_cast<const unsigned char*>(b);
+    const char* table = "??_7MPLightRender@MultiPassRenderState@Jet@@6B@";
+    if (!HasTable(a, ours, table) || !HasTable(b, orig, table)) return false;
+    if (std::memcmp(x + 4, y + 4, 4)) return false;
     for (unsigned int array = 0; array < 6; ++array) {
         const unsigned int offset = 0x08 + array * 0x0c;
         const unsigned int countA = *reinterpret_cast<const unsigned int*>(x + offset);
         const unsigned int countB = *reinterpret_cast<const unsigned int*>(y + offset);
+        if (std::memcmp(x + offset + 4, y + offset + 4, 4)) return false;
         if (countA != countB) {
             std::printf("mlr array %u count ours %u orig %u\n", array, countA, countB);
             return false;
@@ -360,14 +416,6 @@ void TestTangent()
 
 void TestLightInitializers()
 {
-    Patch patches[3];
-    PatchEnter(patches[0], static_cast<unsigned char*>(static_cast<void*>(orig)) + 0x362f0,
-               reinterpret_cast<void*>(&RecLoad));
-    PatchEnter(patches[1], static_cast<unsigned char*>(static_cast<void*>(orig)) + 0x30fe0,
-               reinterpret_cast<void*>(&RecLoad));
-    PatchEnter(patches[2], static_cast<unsigned char*>(static_cast<void*>(orig)) + 0x393d0,
-               reinterpret_cast<void*>(&RecLoad));
-
     struct Variant {
         const char* name;
         const char* family;
@@ -395,34 +443,38 @@ void TestLightInitializers()
         {"?InitializeCubeSpotLightRenders@MultiPassOneTextureMaterialPlugin@Jet@@IBA_NPAVRenderKernel@2@@Z", "onetexture"},
     };
 
-    void* vtable[0x48 / 4];
-    BuildPluginVtable(vtable);
-    const char* names[15] = {"vp0", "vp1", "vp2", "vp3", "vp4", "tc5", "tc6", "tc7", "tc8", "tc9",
-                             "tc10", "tc11", "tc12", "tc13", "tc14"};
-
+    HMODULE modules[] = {ours, orig};
+    void* vtable[2][0x48 / 4];
+    for (int i = 0; i < 2; ++i) BuildPluginVtable(vtable[i], modules[i]);
+    using Ctor = void*(__thiscall*)(void*);
+    using Dtor = void(__thiscall*)(void*);
     for (const Variant& variant : variants) {
         FakePlugin pluginA{}, pluginB{};
         FakePlugin* plugins[2] = {&pluginA, &pluginB};
+        alignas(4) unsigned char storage[2][2][0x50];
         for (int pi = 0; pi < 2; ++pi) {
             FakePlugin* plugin = plugins[pi];
-            plugin->vtable = vtable;
-            plugin->lightRender0 = NewMPLightRender();
-            plugin->lightRender1 = NewMPLightRender();
-            for (unsigned int i = 0; i < 15; ++i)
-                *reinterpret_cast<const char**>(plugin->names + i * 4) = names[i];
+            plugin->vtable = vtable[pi];
+            auto ctor = Proc<Ctor>(modules[pi], "??0MPLightRender@MultiPassRenderState@Jet@@QAE@XZ", variant.family);
+            plugin->lightRender0 = ctor(storage[pi][0]);
+            plugin->lightRender1 = ctor(storage[pi][1]);
+            std::memcpy(plugin->names, programNames, sizeof programNames);
         }
 
         InitFn local = Proc<InitFn>(ours, variant.name, "ours");
         InitFn original = Proc<InitFn>(orig, variant.name, "orig");
 
         std::memset(&g_rec, 0, sizeof g_rec);
-        Check(local(&pluginA, nullptr), "light init result");
+        Check(local(&pluginA, &g_kernel), "light init result");
         Recorder recordA = g_rec;
         std::memset(&g_rec, 0, sizeof g_rec);
-        Check(original(&pluginB, nullptr), "light init original result");
+        Check(original(&pluginB, &g_kernel), "light init original result");
         Recorder recordB = g_rec;
 
-        Check(recordA.loadCalls == recordB.loadCalls, "light init load calls");
+        Check(recordA.loadCalls == 2 && recordA.loadCalls == recordB.loadCalls, "light init load calls");
+        Check(recordA.combinerCalls == 2 && recordA.combinerCalls == recordB.combinerCalls, "light init combiners");
+        CheckBytes(recordA.file, recordB.file, sizeof recordA.file, "light init program files");
+        CheckBytes(recordA.overload, recordB.overload, sizeof recordA.overload, "light init overloads");
         if (std::memcmp(recordA.vp, recordB.vp, sizeof recordA.vp) != 0) {
             for (int i = 0; i < recordA.loadCalls && i < 8; ++i)
                 std::printf("  vp[%d] ours '%s' orig '%s'\n", i, recordA.vp[i], recordB.vp[i]);
@@ -433,46 +485,62 @@ void TestLightInitializers()
         }
         Check(std::memcmp(recordA.vp, recordB.vp, sizeof recordA.vp) == 0, "light init vp names");
         Check(std::memcmp(recordA.tc, recordB.tc, sizeof recordA.tc) == 0, "light init tc names");
-        Check((pluginA.lightRender0 != nullptr) == (pluginB.lightRender0 != nullptr), "light init first render");
-        Check((pluginA.lightRender1 != nullptr) == (pluginB.lightRender1 != nullptr), "light init second render");
+        Check(SameLightRender(pluginA.lightRender0, pluginB.lightRender0), variant.name);
+        Check(SameLightRender(pluginA.lightRender1, pluginB.lightRender1), variant.name);
+        for (int i = 0; i < 2; ++i) {
+            auto dtor = Proc<Dtor>(modules[i], "??1MPLightRender@MultiPassRenderState@Jet@@MAE@XZ", variant.family);
+            dtor(plugins[i]->lightRender0);
+            dtor(plugins[i]->lightRender1);
+        }
+        Check(vertexProgram.refs == 1 && textureCombiner.refs == 1, "light init program lifetime");
     }
-
-    for (int pi = 0; pi < 3; ++pi) PatchRestore(patches[pi]);
 }
 
 void TestLightRenders()
 {
-    void* vtable[0x48 / 4];
-    BuildPluginVtable(vtable);
-    FakePlugin pluginA{}, pluginB{};
-    pluginA.vtable = vtable;
-    pluginB.vtable = vtable;
-
-    using Fn = bool(__cdecl*)(void*, void*);
-    Fn local = Proc<Fn>(ours, "?InitializeLightRenders@MultiPassBumpMaterialPlugin@Jet@@MBA_NPAVRenderKernel@2@@Z", "ours");
-    Fn original =
-        Proc<Fn>(orig, "?InitializeLightRenders@MultiPassBumpMaterialPlugin@Jet@@MBA_NPAVRenderKernel@2@@Z", "orig");
-
-    std::memset(&g_rec, 0, sizeof g_rec);
-    Check(local(&pluginA, nullptr), "InitializeLightRenders");
-    int callsA = g_rec.caches + g_rec.lightRenders;
-    int typesA[6];
-    std::memcpy(typesA, g_rec.types, sizeof typesA);
-    std::memset(&g_rec, 0, sizeof g_rec);
-    Check(original(&pluginB, nullptr), "InitializeLightRenders orig");
-    int callsB = g_rec.caches + g_rec.lightRenders;
-    Check(callsA == callsB, "InitializeLightRenders vtable calls");
-    Check(std::memcmp(typesA, g_rec.types, sizeof typesA) == 0, "InitializeLightRenders type order");
-    Check((pluginA.lightRender0 != nullptr) == (pluginB.lightRender0 != nullptr), "InitializeLightRenders first");
-    Check((pluginA.lightRender1 != nullptr) == (pluginB.lightRender1 != nullptr), "InitializeLightRenders second");
-    if (pluginA.lightRender0 && pluginB.lightRender0) {
-        Check(*reinterpret_cast<unsigned int*>(pluginA.lightRender0) ==
-                  *reinterpret_cast<unsigned int*>(pluginB.lightRender0),
-              "InitializeLightRenders vtable");
+    const char* names[] = {
+        "?InitializeLightRenders@MultiPassBumpMaterialPlugin@Jet@@MBA_NPAVRenderKernel@2@@Z",
+        "?InitializeLightRenders@MultiPassNoTextureMaterialPlugin@Jet@@IBA_NPAVRenderKernel@2@@Z",
+        "?InitializeLightRenders@MultiPassOneTextureMaterialPlugin@Jet@@MBA_NPAVRenderKernel@2@@Z"};
+    HMODULE modules[] = {ours, orig};
+    for (const char* name : names) {
+        FakePlugin plugins[2]{};
+        Recorder records[2]{};
+        void* vtable[2][0x48 / 4];
+        for (int i = 0; i < 2; ++i) {
+            BuildPluginVtable(vtable[i], modules[i]);
+            plugins[i].vtable = vtable[i];
+            std::memcpy(plugins[i].names, programNames, sizeof programNames);
+            auto init = Proc<InitFn>(modules[i], name, "plugin");
+            g_rec = {};
+            Check(init(&plugins[i], &g_kernel), name);
+            records[i] = g_rec;
+            Check(init(&plugins[i], nullptr), "cached light renders");
+            CheckBytes(&records[i], &g_rec, sizeof g_rec, "no reinitialization of cached lights");
+        }
+        CheckBytes(records, records + 1, sizeof g_rec, name);
+        Check(SameLightRender(plugins[0].lightRender0, plugins[1].lightRender0), "InitializeLightRenders first");
+        Check(SameLightRender(plugins[0].lightRender1, plugins[1].lightRender1), "InitializeLightRenders second");
+        for (auto& plugin : plugins) {
+            release(plugin.lightRender0);
+            release(plugin.lightRender1);
+            plugin.lightRender0 = plugin.lightRender1 = nullptr;
+        }
+        failure = CombinerError;
+        failType = 2;
+        for (int i = 0; i < 2; ++i) {
+            g_rec = {};
+            Check(!Proc<InitFn>(modules[i], name, "plugin")(&plugins[i], &g_kernel), "failed light render");
+            Check(!plugins[i].lightRender0 && !plugins[i].lightRender1, "failed light render cleanup");
+            records[i] = g_rec;
+        }
+        CheckBytes(records, records + 1, sizeof g_rec, "light render stops on failure");
+        failure = None;
+        failType = -1;
     }
 }
 
-void TestEmptyLoadPrograms()
+void TestLoadPrograms()
 {
     static const char* names[] = {
         "?LoadLightPrograms@MultiPassBumpMaterialPlugin@Jet@@MBA_NPAVMultiPassLightRender@2@PAVRenderKernel@2@PBD2@Z",
@@ -480,17 +548,82 @@ void TestEmptyLoadPrograms()
         "?LoadLightPrograms@MultiPassOneTextureMaterialPlugin@Jet@@IBA_NPAVMultiPassLightRender@2@PAVRenderKernel@2@PBD2@Z",
     };
     using Fn = bool(__cdecl*)(void*, void*, void*, const char*, const char*);
+    using Ctor = void*(__thiscall*)(void*, unsigned, unsigned, unsigned, unsigned, unsigned);
+    using Dtor = void(__thiscall*)(void*);
+    HMODULE modules[] = {ours, orig};
+    struct Case { const char* vp; const char* tc; void* kernel; Failure error; };
+    FakeKernel noDisplay{};
+    const Case cases[] = {{nullptr, nullptr, nullptr}, {"vp", nullptr, nullptr}, {nullptr, "tc", &noDisplay},
+                          {"vp", nullptr, &g_kernel}, {nullptr, "tc", &g_kernel}, {"vp", "tc", &g_kernel},
+                          {"vp", "tc", &g_kernel, NoVertexManager}, {"vp", "tc", &g_kernel, VertexError},
+                          {"vp", "tc", &g_kernel, NoCombinerManager}, {"vp", "tc", &g_kernel, CombinerError}};
     for (const char* name : names) {
-        void* renderA = NewMPLightRender();
-        void* renderB = NewMPLightRender();
-        Fn local = Proc<Fn>(ours, name, "ours");
-        Fn original = Proc<Fn>(orig, name, "orig");
-        const bool ra = local(nullptr, renderA, nullptr, nullptr, nullptr);
-        const bool rb = original(nullptr, renderB, nullptr, nullptr, nullptr);
-        Check(ra == rb, "empty LoadLightPrograms");
-        Check(*reinterpret_cast<unsigned int*>(static_cast<unsigned char*>(renderA) + 0x08) ==
-                  *reinterpret_cast<unsigned int*>(static_cast<unsigned char*>(renderB) + 0x08),
-              "empty LoadLightPrograms record");
+        for (const auto& test : cases) {
+            failure = test.error;
+            alignas(4) unsigned char renders[2][0x38];
+            Recorder records[2]{};
+            int refs[2][2];
+            bool results[2];
+            for (int i = 0; i < 2; ++i) {
+                Proc<Ctor>(modules[i], "??0MultiPassLightRender@Jet@@QAE@IIIII@Z", "plugin")(renders[i], 1, 0, 0, 0, 0);
+                g_rec = {};
+                const int v = vertexProgram.refs, t = textureCombiner.refs;
+                results[i] = Proc<Fn>(modules[i], name, "plugin")(nullptr, renders[i], test.kernel, test.vp, test.tc);
+                refs[i][0] = vertexProgram.refs - v;
+                refs[i][1] = textureCombiner.refs - t;
+                records[i] = g_rec;
+            }
+            Check(results[0] == results[1], name);
+            CheckBytes(refs, refs + 1, sizeof refs[0], "LoadLightPrograms references");
+            CheckBytes(records, records + 1, sizeof g_rec, "LoadLightPrograms manager calls");
+            Check(SameMultiPassRender(renders[0], renders[1]), "LoadLightPrograms pass");
+            for (int i = 0; i < 2; ++i)
+                Proc<Dtor>(modules[i], "??1MultiPassLightRender@Jet@@UAE@XZ", "plugin")(renders[i]);
+        }
+    }
+    failure = None;
+}
+
+void TestFixedVertexType()
+{
+    const char* names[] = {
+        "?InitializeFixedVertexType@MultiPassBumpMaterialPlugin@Jet@@MBAXPAVRenderKernel@2@@Z",
+        "?InitializeFixedVertexType@MultiPassBump2MaterialPlugin@Jet@@MBAXPAVRenderKernel@2@@Z",
+        "?InitializeFixedVertexType@MultiPassBumpSpec2MaterialPlugin@Jet@@MBAXPAVRenderKernel@2@@Z",
+        "?InitializeFixedVertexType@MultiPassOneTextureMaterialPlugin@Jet@@MBAXPAVRenderKernel@2@@Z"};
+    using Init = void(__cdecl*)(void*, void*);
+    auto shutdown = Proc<void(__cdecl*)()>(renderSystem, "?Shutdown@VertexType@Jet@@SAXXZ", "render system");
+    HMODULE modules[] = {ours, orig};
+    for (const char* name : names) {
+        unsigned char* types[2];
+        for (int i = 0; i < 2; ++i) {
+            FakePlugin plugin{}, other{};
+            auto init = Proc<Init>(modules[i], name, "plugin");
+            initializedType = nullptr;
+            init(&plugin, &g_kernel);
+            types[i] = static_cast<unsigned char*>(plugin.vertexType);
+            Check(types[i] && types[i] == initializedType, "vertex type API registration");
+            const int refs = *reinterpret_cast<int*>(types[i] + 4);
+            init(&plugin, nullptr);
+            Check(types[i] == plugin.vertexType && refs == *reinterpret_cast<int*>(types[i] + 4), "fixed type cached");
+            init(&other, nullptr);
+            Check(types[i] == other.vertexType && refs + 1 == *reinterpret_cast<int*>(types[i] + 4), "fixed type lookup");
+            release(other.vertexType);
+            shutdown();
+        }
+        CheckBytes(types[0] + 4, types[1] + 4, 12, "fixed type refs, ID and stream count");
+        CheckBytes(types[0] + 0x14, types[1] + 0x14, 16, "fixed type API fields and registered name");
+        auto* a = *reinterpret_cast<unsigned char**>(types[0] + 0x10);
+        auto* b = *reinterpret_cast<unsigned char**>(types[1] + 0x10);
+        CheckBytes(a, b, 12, "fixed stream stride, capacity and count");
+        const unsigned n = *reinterpret_cast<unsigned*>(b + 8);
+        if (*reinterpret_cast<unsigned*>(a + 8) == n) {
+            for (unsigned j = 0; j < n; ++j)
+                CheckBytes(*reinterpret_cast<unsigned char**>(a + 12) + j * 32,
+                           *reinterpret_cast<unsigned char**>(b + 12) + j * 32, 29, name);
+        }
+        release(types[0]);
+        release(types[1]);
     }
 }
 
@@ -524,21 +657,28 @@ int main(int argc, char** argv)
     AddVectoredExceptionHandler(1, &VectoredHandler);
     SetCurrentDirectoryA(argv[1]);
 
-    HMODULE kernelStandard = LoadLibraryA("KernelStandard_7c_orig.dll");
-    HMODULE kernel = LoadLibraryA("Kernel_7c_orig.dll");
-    renderSystem = LoadLibraryA("RenderSystem_7c_orig.dll");
+    renderSystem = LoadLibraryA("RenderSystem_7c.dll");
     orig = LoadLibraryA("Render3DCore_7c_orig.dll");
     ours = LoadLibraryA("Render3DCore_7c.dll");
-    if (!orig || !ours || !renderSystem || !kernelStandard || !kernel) {
+    HMODULE kernelStandard = GetModuleHandleA("KernelStandard_7c.dll");
+    if (!orig || !ours || !renderSystem || !kernelStandard || !GetModuleHandleA("Kernel_7c.dll")) {
         std::printf("cannot load the fixture modules\n");
         return 2;
     }
-    g_mlrCtor = Proc<MlrCtor>(orig, "??0MPLightRender@MultiPassRenderState@Jet@@QAE@XZ", "orig");
+    release = Proc<decltype(release)>(kernelStandard,
+                                     "?ReleaseReference@ReferenceCount@Jet@@QBE_NXZ", "KernelStandard");
+    void* slots[0x144 / 4]{};
+    slots[0x38 / 4] = reinterpret_cast<void*>(&InitVertex);
+    slots[0x138 / 4] = reinterpret_cast<void*>(&CombinerManager);
+    slots[0x140 / 4] = reinterpret_cast<void*>(&VertexManager);
+    void** display = slots;
+    g_kernel.display = &display;
 
     TestTangent();
     TestLightInitializers();
     TestLightRenders();
-    TestEmptyLoadPrograms();
+    TestLoadPrograms();
+    TestFixedVertexType();
     TestScissorEarlyOut();
 
     std::printf("%llu checks, %llu mismatches\n", checks, bad);

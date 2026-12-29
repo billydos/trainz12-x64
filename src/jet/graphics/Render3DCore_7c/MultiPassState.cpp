@@ -1,10 +1,7 @@
 // Unit U5b of Render3DCore_7c: MultiPassRenderState::MPLightRender and MultiPassLightRender, transcribed from the
 // TS12 assembly (addresses per member), plus the two trivial MultiPassBumpChunkBase constructors.
 //
-// These classes do not derive from Jet::Material; they are reference-counted containers whose construction is plain
-// field initialisation. They write the *original* class vftable, looked up from Render3DCore_7c_orig.dll, so an object
-// built through an entry point of this DLL is byte-identical to one built by the original and its virtual calls still
-// reach the original slots. The reference-counted arrays use Jet::Array's flat {count, capacity, data} block and its
+// The reference-counted arrays use Jet::Array's flat {count, capacity, data} block and its
 // exact growth step (SIZ 10 for the texture array, SIZ 4 for the texture pair list of a light pass, SIZ 5 for the
 // vertex/texture-combiner pair lists, SIZ 1 for the scissor light list), which the original's inlined appenders
 // reproduce with the same allocation sizes.
@@ -45,8 +42,6 @@ BaseDtorFn BaseDtor()
     return fn;
 }
 
-void* Vtable(const char* name) { return OriginalExport(name); }
-
 }  // namespace
 
 // The exported thiscall entry points are member functions of this local thunk class; implemented.d/u5b_multipass.txt
@@ -72,18 +67,17 @@ public:
 void* __thiscall StateThunks::MPLightRenderCtor()
 {
     unsigned char* const self = reinterpret_cast<unsigned char*>(this);
-    *reinterpret_cast<void**>(self) = Vtable("??_7MPLightRender@MultiPassRenderState@Jet@@6B@");
+    *reinterpret_cast<void**>(self) = FinalData::Tables::MPLightRenderVtable;
     *reinterpret_cast<int*>(self + 0x04) = 1;
     std::memset(self + 0x08, 0, 0x48);
     return this;
 }
 
 // 0x399a0: release every element (the original does not skip nulls), then free the six blocks in reverse order.
-// ReferenceCount::~ReferenceCount is empty in KernelStandard, so the final base-destructor call has no effect.
 void __thiscall StateThunks::MPLightRenderDtor()
 {
     unsigned char* const self = reinterpret_cast<unsigned char*>(this);
-    *reinterpret_cast<void**>(self) = Vtable("??_7MPLightRender@MultiPassRenderState@Jet@@6B@");
+    *reinterpret_cast<void**>(self) = FinalData::Tables::MPLightRenderVtable;
 
     static const unsigned int offsets[6] = {0x08, 0x14, 0x20, 0x2c, 0x38, 0x44};
     for (unsigned int a = 0; a < 6; ++a) {
@@ -105,7 +99,7 @@ void* __thiscall StateThunks::LightRenderCtor(unsigned int a, unsigned int b, un
                                              unsigned int e)
 {
     unsigned char* const self = reinterpret_cast<unsigned char*>(this);
-    *reinterpret_cast<void**>(self) = Vtable("??_7MultiPassLightRender@Jet@@6B@");
+    *reinterpret_cast<void**>(self) = FinalData::Tables::LightRenderVtable;
     *reinterpret_cast<int*>(self + 0x04) = 1;
     std::memset(self + 0x08, 0, 0x18);
     *reinterpret_cast<unsigned int*>(self + 0x20) = a;
@@ -160,14 +154,14 @@ void __thiscall StateThunks::AddScissorLight(unsigned int light)
 // 0x2bfc0: vftable only.
 void* __thiscall StateThunks::BumpChunkBaseCtor()
 {
-    *reinterpret_cast<void**>(this) = Vtable("??_7MultiPassBumpChunkBase@Jet@@6B@");
+    *reinterpret_cast<void**>(this) = FinalData::Tables::BumpChunkBaseVtable;
     return this;
 }
 
 // 0x2bfd0: the copy constructor also writes only the vftable (`RET 4`).
 void* __thiscall StateThunks::BumpChunkBaseCopyCtor(const void*)
 {
-    *reinterpret_cast<void**>(this) = Vtable("??_7MultiPassBumpChunkBase@Jet@@6B@");
+    *reinterpret_cast<void**>(this) = FinalData::Tables::BumpChunkBaseVtable;
     return this;
 }
 

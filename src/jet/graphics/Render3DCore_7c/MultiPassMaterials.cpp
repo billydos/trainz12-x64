@@ -1,13 +1,6 @@
 // Unit U5b of Render3DCore_7c: the cdecl leaves of the multipass materials, transcribed from the TS12 assembly.
 //
-// Every recorded method here is __cdecl in the original (ordinary and virtual alike), so `this` arrives on the stack
-// and a plain `extern "C"` function has the exact entry ABI; implemented.d/u5b_multipass.txt exports these symbols
-// under the original mangled names. Constructors, destructors and every method that needs Jet::Material (U5a), the
-// U4 caches or the material/geometry contract keep forwarding.
-//
-// The virtual leaves (GetType, GetTexture, Activate, UpdateTextureArray) are called directly by their exported name,
-// which is what the differential test compares; the class vftables stay the original's, so an object made by the
-// original still dispatches to the original slot until the owning unit moves.
+// The exported cdecl leaves are also installed in the material vtables.
 #include <jet/Render3DCoreMultiPass.h>
 
 #include <jet/DynamicArray.h>
@@ -19,17 +12,6 @@ namespace Jet {
 namespace MultiPass {
 
 namespace {
-
-// GetType and the IsSupported fallback names are the module's exported static PString objects; returning the
-// original's address keeps the pointer, the interned node and its reference counts identical.
-const void* OriginalType(const char* name) { return OriginalExport(name); }
-
-constexpr const char* kTypeNoTexture = "?UNDECORATED_TYPE@MultiPassNoTextureMaterial@Jet@@2VPString@2@B";
-constexpr const char* kTypeOneTexture = "?UNDECORATED_TYPE@MultiPassOneTextureMaterial@Jet@@2VPString@2@B";
-constexpr const char* kTypeBump = "?UNDECORATED_TYPE@MultiPassBumpMaterial@Jet@@2VPString@2@B";
-constexpr const char* kTypeBump2 = "?UNDECORATED_TYPE@MultiPassBump2Material@Jet@@2VPString@2@B";
-constexpr const char* kTypeBumpSpec = "?UNDECORATED_TYPE@MultiPassBumpSpecMaterial@Jet@@2VPString@2@B";
-constexpr const char* kTypeBumpSpec2 = "?UNDECORATED_TYPE@MultiPassBumpSpec2Material@Jet@@2VPString@2@B";
 
 // A virtual texture slot called with (this, int) on the stack (Activate uses slot 0x3c).
 void CallTextureActivate(void* texture, int value)
@@ -111,27 +93,27 @@ void r3d_u5b_notexture_set_debug(void* self, unsigned char value)
 // ---- GetType of the six multipass material types (0x2d840, 0x2dd90, 0x2e290, 0x2e6a0, 0x31b10, 0x31df0) -------
 const void* r3d_u5b_type_notexture(const void*)
 {
-    return Jet::MultiPass::OriginalType(Jet::MultiPass::kTypeNoTexture);
+    return &MultiPassNoTextureMaterial::UNDECORATED_TYPE;
 }
 const void* r3d_u5b_type_onetexture(const void*)
 {
-    return Jet::MultiPass::OriginalType(Jet::MultiPass::kTypeOneTexture);
+    return &MultiPassOneTextureMaterial::UNDECORATED_TYPE;
 }
 const void* r3d_u5b_type_bump(const void*)
 {
-    return Jet::MultiPass::OriginalType(Jet::MultiPass::kTypeBump);
+    return &MultiPassBumpMaterial::UNDECORATED_TYPE;
 }
 const void* r3d_u5b_type_bump2(const void*)
 {
-    return Jet::MultiPass::OriginalType(Jet::MultiPass::kTypeBump2);
+    return &MultiPassBump2Material::UNDECORATED_TYPE;
 }
 const void* r3d_u5b_type_bumpspec(const void*)
 {
-    return Jet::MultiPass::OriginalType(Jet::MultiPass::kTypeBumpSpec);
+    return &MultiPassBumpSpecMaterial::UNDECORATED_TYPE;
 }
 const void* r3d_u5b_type_bumpspec2(const void*)
 {
-    return Jet::MultiPass::OriginalType(Jet::MultiPass::kTypeBumpSpec2);
+    return &MultiPassBumpSpec2Material::UNDECORATED_TYPE;
 }
 
 // ---- GetTexture (0x2d850, 0x2dda0, 0x2e2a0) ----------------------------------------------------------------

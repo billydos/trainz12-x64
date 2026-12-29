@@ -1,7 +1,6 @@
 # U5b wave 5 (u5b_final): static data, multipass render/cache/chunk paths, light render, and the
 # MultiPassRenderState leaves that only touch the state block / chunk display interface.
-# StateSetup, LoadRenderProperties x2, SetScissor and RenderSingleLightPasses still call the original
-# entry points and stay forwarded.
+# The light pass, scissor and property exports are in u5b_last.txt.
 
 ??0MultiPassRenderState@Jet@@QAE@ABV01@@Z=?StateCopyCtor@Thunks@Final@MultiPass@Jet@@QAEPAXPBX@Z
 ??0MultiPassRenderState@Jet@@QAE@PBVMaterial@1@PAVDisplay@1@PAVViewPort@1@PAVGeometryChunk@1@PBV?$FastDynamicArray@PAVDisplayLight@Jet@@$0N@U?$Less@PAVDisplayLight@Jet@@PAV12@@2@@1@M_NPBVMatrix4@1@ABV?$Array@PBVTexture@Jet@@$09@1@55@Z=?StateCtor1@Thunks@Final@MultiPass@Jet@@QAEPAXPBXPAX110M_N0022@Z

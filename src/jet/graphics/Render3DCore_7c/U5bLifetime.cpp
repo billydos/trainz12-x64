@@ -1,19 +1,11 @@
-// Unit U5b, wave 4: the multipass material, plugin and geometry-chunk lifetimes, transcribed from the TS12
-// assembly.
-//
-// Every constructor and destructor here is a member of a local thunk class, so the thiscall entry ABI and the
-// hidden virtual-base flag argument match the original exactly. The objects are built on the original class
-// vtables (looked up in Render3DCore_7c_orig.dll) and on the RenderSystem_7c Material/MaterialPlugin base
-// constructors, which are local in this tree; the reference-counted cache pointers use the same vbptr arithmetic
-// the original does. Nothing here defines a Material-derived class, so U5a's header stays the only owner of the
-// class bodies.
+// Render3DCore_7c: multipass material, plugin and geometry-chunk lifetimes.
 #include <jet/Render3DCoreMultiPass.h>
 
 #include <jet/DynamicArray.h>
 #include <jet/KernelStandard.h>
 #include <jet/PString.h>
 
-#include <cstring>
+#include <new>
 
 namespace Jet {
 namespace MultiPass {
@@ -35,7 +27,7 @@ using ReferenceCountDtorFn = void(__thiscall*)(void*);
 
 using GeometryChunkCtorFn = void(__thiscall*)(void*, unsigned, unsigned, unsigned, unsigned, unsigned);
 using GeometryChunkDtorFn = void(__thiscall*)(void*);
-using GeometryChunkInitializeFn = bool(__thiscall*)(void*, void*, bool);
+using GeometryChunkInitializeFn = bool(__cdecl*)(void*, void*, bool);
 
 HMODULE RenderSystem()
 {
@@ -66,24 +58,19 @@ PluginDtorFn PluginDtor() { static PluginDtorFn f = Import<PluginDtorFn>("??1Mat
 
 GeometryChunkCtorFn ChunkCtorPNTA()
 {
-    static GeometryChunkCtorFn f = reinterpret_cast<GeometryChunkCtorFn>(OriginalExport(
+    static GeometryChunkCtorFn f = reinterpret_cast<GeometryChunkCtorFn>(LocalExport(
         "??0?$GeometryChunkTemplate@UPackedVertexPNTA@Jet@@VGeometryChunkSingleStream@2@@Jet@@QAE@IIIII@Z"));
     return f;
 }
 GeometryChunkCtorFn ChunkCtorPNTTA()
 {
-    static GeometryChunkCtorFn f = reinterpret_cast<GeometryChunkCtorFn>(OriginalExport(
+    static GeometryChunkCtorFn f = reinterpret_cast<GeometryChunkCtorFn>(LocalExport(
         "??0?$GeometryChunkTemplate@UPackedVertexPNTTA@Jet@@VGeometryChunkSingleStream@2@@Jet@@QAE@IIIII@Z"));
-    return f;
-}
-GeometryChunkDtorFn ChunkStreamDtor()
-{
-    static GeometryChunkDtorFn f = Import<GeometryChunkDtorFn>("??1GeometryChunkSingleStream@Jet@@MAE@XZ");
     return f;
 }
 GeometryChunkInitializeFn ChunkInitializePNTA()
 {
-    static GeometryChunkInitializeFn f = reinterpret_cast<GeometryChunkInitializeFn>(OriginalExport(
+    static GeometryChunkInitializeFn f = reinterpret_cast<GeometryChunkInitializeFn>(LocalExport(
         "?InitializeBuffers@?$GeometryChunkTemplate@UPackedVertexPNTA@Jet@@VGeometryChunkSingleStream@2@@Jet@@UAA_NPAVDisplay@2@_N@Z"));
     return f;
 }
@@ -101,7 +88,7 @@ ReferenceCountDtorFn ReferenceCountDtor()
     return f;
 }
 
-void* Orig(const char* name) { return OriginalExport(name); }
+using FinalData::Tables;
 
 // ---- reference-count helpers ----------------------------------------------------------------------------------
 
@@ -172,74 +159,42 @@ int VbDelta(void* self)
     return table[1];
 }
 
-void Begin(void* self, bool flag, const char* vbtable)
-{
-    if (!flag) return;
-    void* const table = Orig(vbtable);
-    *reinterpret_cast<void**>(static_cast<unsigned char*>(self) + 4) = table;
-    const int delta = *reinterpret_cast<const int*>(static_cast<const unsigned char*>(table) + 4);
-    // the virtual ReferenceCount base's count; the pre-constructor vftable of the original is overwritten by
-    // the Material constructor and then by the class vftable, so only the count is observable.
-    *reinterpret_cast<int*>(static_cast<unsigned char*>(self) + delta + 8) = 1;
-}
-
-void Finish(void* self, const char* materialTable, const char* instanceTable)
-{
-    const int delta = VbDelta(self);
-    *reinterpret_cast<void**>(self) = Orig(materialTable);
-    *reinterpret_cast<void**>(static_cast<unsigned char*>(self) + delta + 4) = Orig(instanceTable);
-    *reinterpret_cast<int*>(static_cast<unsigned char*>(self) + delta) = 0;
-}
-
-// ---- the material vtable / vbtable names ----------------------------------------------------------------------
-
 struct MaterialTables {
-    const char* materialVtable;
-    const char* instanceVtable;
-    const char* vbtable;
-    unsigned int size;
-    unsigned int vbaseOffset;
+    unsigned* material;
+    unsigned* instance;
+    int* vbtable;
 };
 
-// Object sizes and virtual-base offsets read from the assembly (the vbtable's [1] value).
-const MaterialTables kNoTexture = {
-    "??_7MultiPassNoTextureMaterial@Jet@@6BMaterial@1@@",
-    "??_7MultiPassNoTextureMaterial@Jet@@6BPluginInstance@1@@",
-    "??_8MultiPassNoTextureMaterial@Jet@@7B@", 0xd0, 0xc4};
-const MaterialTables kOneTexture = {
-    "??_7MultiPassOneTextureMaterial@Jet@@6BMaterial@1@@",
-    "??_7MultiPassOneTextureMaterial@Jet@@6BPluginInstance@1@@",
-    "??_8MultiPassOneTextureMaterial@Jet@@7B@", 0xdc, 0xd0};
-const MaterialTables kBump = {
-    "??_7MultiPassBumpMaterial@Jet@@6BMaterial@1@@",
-    "??_7MultiPassBumpMaterial@Jet@@6BPluginInstance@1@@",
-    "??_8MultiPassBumpMaterial@Jet@@7B@", 0xe0, 0xd4};
-const MaterialTables kBump2 = {
-    "??_7MultiPassBump2Material@Jet@@6BMaterial@1@@",
-    "??_7MultiPassBump2Material@Jet@@6BPluginInstance@1@@",
-    "??_8MultiPassBump2Material@Jet@@7B@", 0xe0, 0xd4};
-const MaterialTables kBumpSpec = {
-    "??_7MultiPassBumpSpecMaterial@Jet@@6BMaterial@1@@",
-    "??_7MultiPassBumpSpecMaterial@Jet@@6BPluginInstance@1@@",
-    "??_8MultiPassBumpSpecMaterial@Jet@@7B@", 0xe0, 0xd4};
-const MaterialTables kBumpSpec2 = {
-    "??_7MultiPassBumpSpec2Material@Jet@@6BMaterial@1@@",
-    "??_7MultiPassBumpSpec2Material@Jet@@6BPluginInstance@1@@",
-    "??_8MultiPassBumpSpec2Material@Jet@@7B@", 0xe0, 0xd4};
+constexpr MaterialTables kNoTexture = {
+    Tables::NoTextureVtable, Tables::NoTextureInstanceVtable, Tables::NoTextureVbtable};
+constexpr MaterialTables kOneTexture = {
+    Tables::OneTextureVtable, Tables::OneTextureInstanceVtable, Tables::OneTextureVbtable};
+constexpr MaterialTables kBump = {
+    Tables::BumpVtable, Tables::BumpInstanceVtable, Tables::BumpVbtable};
+constexpr MaterialTables kBump2 = {
+    Tables::Bump2Vtable, Tables::Bump2InstanceVtable, Tables::BumpVbtable};
+constexpr MaterialTables kBumpSpec = {
+    Tables::BumpSpecVtable, Tables::BumpSpecInstanceVtable, Tables::BumpVbtable};
+constexpr MaterialTables kBumpSpec2 = {
+    Tables::BumpSpec2Vtable, Tables::BumpSpec2InstanceVtable, Tables::BumpVbtable};
 
-// the per-class type/uid objects, always the renamed original's (data exports stay original-owned)
-const char* const kTypeNoTexture = "?UNDECORATED_TYPE@MultiPassNoTextureMaterial@Jet@@2VPString@2@B";
-const char* const kUidNoTexture = "?UID@MultiPassNoTextureMaterial@Jet@@2VUId@2@B";
-const char* const kTypeOneTexture = "?UNDECORATED_TYPE@MultiPassOneTextureMaterial@Jet@@2VPString@2@B";
-const char* const kUidOneTexture = "?UID@MultiPassOneTextureMaterial@Jet@@2VUId@2@B";
-const char* const kTypeBump = "?UNDECORATED_TYPE@MultiPassBumpMaterial@Jet@@2VPString@2@B";
-const char* const kUidBump = "?UID@MultiPassBumpMaterial@Jet@@2VUId@2@B";
-const char* const kTypeBump2 = "?UNDECORATED_TYPE@MultiPassBump2Material@Jet@@2VPString@2@B";
-const char* const kUidBump2 = "?UID@MultiPassBump2Material@Jet@@2VUId@2@B";
-const char* const kTypeBumpSpec = "?UNDECORATED_TYPE@MultiPassBumpSpecMaterial@Jet@@2VPString@2@B";
-const char* const kUidBumpSpec = "?UID@MultiPassBumpSpecMaterial@Jet@@2VUId@2@B";
-const char* const kTypeBumpSpec2 = "?UNDECORATED_TYPE@MultiPassBumpSpec2Material@Jet@@2VPString@2@B";
-const char* const kUidBumpSpec2 = "?UID@MultiPassBumpSpec2Material@Jet@@2VUId@2@B";
+void Begin(void* self, bool flag, int* vbtable)
+{
+    if (!flag) return;
+    auto* const p = static_cast<unsigned char*>(self);
+    *reinterpret_cast<int**>(p + 4) = vbtable;
+    ::new (p + 4 + vbtable[1]) ReferenceCount;
+}
+
+void Finish(void* self, const MaterialTables& tables)
+{
+    auto* const p = static_cast<unsigned char*>(self);
+    const int delta = VbDelta(self);
+    *reinterpret_cast<void**>(p) = tables.material;
+    *reinterpret_cast<void**>(p + delta + 4) = tables.instance;
+    // During base construction and destruction the real virtual base can be farther away.
+    *reinterpret_cast<int*>(p + delta) = delta - tables.vbtable[1];
+}
 
 // ---- common material bodies -----------------------------------------------------------------------------------
 
@@ -247,7 +202,7 @@ void* NoTextureBody(void* self, bool flag, void* manager, void* chunk, void* ble
 {
     Begin(self, flag, kNoTexture.vbtable);
     MaterialCtor()(self, manager, false);
-    Finish(self, kNoTexture.materialVtable, kNoTexture.instanceVtable);
+    Finish(self, kNoTexture);
 
     unsigned char* const p = static_cast<unsigned char*>(self);
     *reinterpret_cast<void**>(p + 0x9c) = chunk;
@@ -280,7 +235,7 @@ void* OneTextureBody(void* self, bool flag, void* manager, void* chunk, void* bl
 {
     Begin(self, flag, kOneTexture.vbtable);
     NoTextureBody(self, false, manager, chunk, blend, light0, light1);
-    Finish(self, kOneTexture.materialVtable, kOneTexture.instanceVtable);
+    Finish(self, kOneTexture);
 
     unsigned char* const p = static_cast<unsigned char*>(self);
     *reinterpret_cast<void**>(p + 0xc4) = nullptr;   // primary texture
@@ -302,7 +257,7 @@ void* BumpBody(void* self, bool flag, void* manager, void* chunk, void* blend, v
 {
     Begin(self, flag, kBump.vbtable);
     OneTextureBody(self, false, manager, chunk, blend, light0, light1, vertexType);
-    Finish(self, kBump.materialVtable, kBump.instanceVtable);
+    Finish(self, kBump);
 
     unsigned char* const p = static_cast<unsigned char*>(self);
     *reinterpret_cast<void**>(p + 0xd0) = nullptr;   // bump texture
@@ -321,10 +276,7 @@ void* BumpBody(void* self, bool flag, void* manager, void* chunk, void* blend, v
 void NoTextureDtorBody(unsigned char* self)
 {
     unsigned char* const obj = self - 0xc8;
-    const int delta = VbDelta(obj);
-    *reinterpret_cast<void**>(obj) = Orig(kNoTexture.materialVtable);
-    *reinterpret_cast<void**>(obj + delta + 4) = Orig(kNoTexture.instanceVtable);
-    *reinterpret_cast<int*>(obj + delta) = 0;
+    Finish(obj, kNoTexture);
 
     ReleaseCache(*reinterpret_cast<void**>(obj + 0x9c));
     ReleaseCache(*reinterpret_cast<void**>(obj + 0xa0));
@@ -342,10 +294,7 @@ void NoTextureDtorBody(unsigned char* self)
 void OneTextureDtorBody(unsigned char* self)
 {
     unsigned char* const obj = self - 0xd4;
-    const int delta = VbDelta(obj);
-    *reinterpret_cast<void**>(obj) = Orig(kOneTexture.materialVtable);
-    *reinterpret_cast<void**>(obj + delta + 4) = Orig(kOneTexture.instanceVtable);
-    *reinterpret_cast<int*>(obj + delta) = 0;
+    Finish(obj, kOneTexture);
 
     ReleaseDirect(*reinterpret_cast<void**>(obj + 0xcc));
     ReleaseDirect(*reinterpret_cast<void**>(obj + 0xc4));
@@ -355,10 +304,7 @@ void OneTextureDtorBody(unsigned char* self)
 void BumpDtorBody(unsigned char* self)
 {
     unsigned char* const obj = self - 0xd8;
-    const int delta = VbDelta(obj);
-    *reinterpret_cast<void**>(obj) = Orig(kBump.materialVtable);
-    *reinterpret_cast<void**>(obj + delta + 4) = Orig(kBump.instanceVtable);
-    *reinterpret_cast<int*>(obj + delta) = 0;
+    Finish(obj, kBump);
 
     ReleaseDirect(*reinterpret_cast<void**>(obj + 0xd0));
     OneTextureDtorBody(obj + 0xd4);
@@ -443,7 +389,7 @@ public:
     void* __thiscall BumpChunkT2Ctor(unsigned, unsigned, unsigned, unsigned, unsigned);
     void __thiscall BumpChunkTDtor();
     void __thiscall BumpChunkT2Dtor();
-    bool __thiscall BumpChunkTInitialize(void* display, bool load);
+    bool __cdecl BumpChunkTInitialize(void* display, bool load);
 };
 
 // ---- plugins --------------------------------------------------------------------------------------------------
@@ -465,31 +411,31 @@ void ReleasePluginCaches(void* self)
     ReleaseDirect(*reinterpret_cast<void**>(p + 0x30));
 }
 
-void PluginDefaultBase(void* self, const char* type, const char* uid, const char* vtable,
+void PluginDefaultBase(void* self, const PString& type, const UId& uid, unsigned* vtable,
                        const char* const* names, unsigned caches)
 {
-    PluginNamedCtor()(self, Orig(type), Orig(uid));
+    PluginNamedCtor()(self, &type, &uid);
     unsigned char* const p = static_cast<unsigned char*>(self);
     for (unsigned i = 0; i < caches; ++i) *reinterpret_cast<void**>(p + 0x20 + i * 4) = nullptr;
-    *reinterpret_cast<void**>(self) = Orig(vtable);
+    *reinterpret_cast<void**>(self) = vtable;
     if (names) FillNames(p, names);
 }
 
-void PluginNamedBody(void* self, const void* name, const void* id, const char* vtable, unsigned caches,
+void PluginNamedBody(void* self, const void* name, const void* id, unsigned* vtable, unsigned caches,
                      const char* const* defaults, const char* const* args)
 {
     PluginNamedCtor()(self, name, id);
     unsigned char* const p = static_cast<unsigned char*>(self);
     for (unsigned i = 0; i < caches; ++i) *reinterpret_cast<void**>(p + 0x20 + i * 4) = nullptr;
-    *reinterpret_cast<void**>(self) = Orig(vtable);
+    *reinterpret_cast<void**>(self) = vtable;
     for (unsigned i = 0; i < 15; ++i)
         *reinterpret_cast<const char**>(p + 0x34 + i * 4) = args[i] ? args[i] : defaults[i];
 }
 
-void PluginCopyBody(void* self, const void* source, const char* vtable, unsigned last)
+void PluginCopyBody(void* self, const void* source, unsigned* vtable, unsigned last)
 {
     PluginCopyCtor()(self, source);
-    *reinterpret_cast<void**>(self) = Orig(vtable);
+    *reinterpret_cast<void**>(self) = vtable;
     for (unsigned offset = 0x20; offset <= last; offset += 4)
         *reinterpret_cast<void**>(static_cast<unsigned char*>(self) + offset) =
             *reinterpret_cast<void* const*>(static_cast<const unsigned char*>(source) + offset);
@@ -502,13 +448,6 @@ void PluginAssignBody(void* self, const void* source, unsigned last)
         *reinterpret_cast<void**>(static_cast<unsigned char*>(self) + offset) =
             *reinterpret_cast<void* const*>(static_cast<const unsigned char*>(source) + offset);
 }
-
-const char* const kPluginBumpVtable = "??_7MultiPassBumpMaterialPlugin@Jet@@6B@";
-const char* const kPluginBump2Vtable = "??_7MultiPassBump2MaterialPlugin@Jet@@6B@";
-const char* const kPluginBumpSpecVtable = "??_7MultiPassBumpSpecMaterialPlugin@Jet@@6B@";
-const char* const kPluginBumpSpec2Vtable = "??_7MultiPassBumpSpec2MaterialPlugin@Jet@@6B@";
-const char* const kPluginNoTextureVtable = "??_7MultiPassNoTextureMaterialPlugin@Jet@@6B@";
-const char* const kPluginOneTextureVtable = "??_7MultiPassOneTextureMaterialPlugin@Jet@@6B@";
 
 const char* const kBumpNames[15] = {
     "bumpTex_AmbientLight", "bumpTex_ParallelLight", "bumpTex_PointLight", "bumpTex_SpotLight",
@@ -545,12 +484,13 @@ const char* const kOneTextureNames[15] = {
 
 void* __thiscall LifeThunks::BumpPluginCopy(const void* source)
 {
-    PluginCopyBody(this, source, kPluginBumpVtable, 0x6c);
+    PluginCopyBody(this, source, Tables::BumpPluginVtable, 0x6c);
     return this;
 }
 void* __thiscall LifeThunks::BumpPluginDefault()
 {
-    PluginDefaultBase(this, kTypeBump, kUidBump, kPluginBumpVtable, kBumpNames, 5);
+    PluginDefaultBase(this, MultiPassBumpMaterial::UNDECORATED_TYPE, MultiPassBumpMaterial::UID,
+                      Tables::BumpPluginVtable, kBumpNames, 5);
     return this;
 }
 void* __thiscall LifeThunks::BumpPluginNamed(const void* name, const void* id, const char* a1, const char* a2,
@@ -561,12 +501,12 @@ void* __thiscall LifeThunks::BumpPluginNamed(const void* name, const void* id, c
 {
     const char* const args[15] = {a1,  a2,  a3,  a4,  a5,  a6,  a7,  a8,
                                   a9,  a10, a11, a12, a13, a14, a15};
-    PluginNamedBody(this, name, id, kPluginBumpVtable, 5, kBumpNames, args);
+    PluginNamedBody(this, name, id, Tables::BumpPluginVtable, 5, kBumpNames, args);
     return this;
 }
 void __thiscall LifeThunks::BumpPluginDtor()
 {
-    *reinterpret_cast<void**>(this) = Orig(kPluginBumpVtable);
+    *reinterpret_cast<void**>(this) = Tables::BumpPluginVtable;
     ReleasePluginCaches(this);
     PluginDtor()(this);
 }
@@ -579,17 +519,18 @@ void* __thiscall LifeThunks::BumpPluginAssign(const void* source)
 void* __thiscall LifeThunks::Bump2PluginCopy(const void* source)
 {
     BumpPluginCopy(source);
-    *reinterpret_cast<void**>(this) = Orig(kPluginBump2Vtable);
+    *reinterpret_cast<void**>(this) = Tables::Bump2PluginVtable;
     return this;
 }
 void* __thiscall LifeThunks::Bump2PluginDefault()
 {
-    PluginDefaultBase(this, kTypeBump2, kUidBump2, kPluginBump2Vtable, kBump2Names, 5);
+    PluginDefaultBase(this, MultiPassBump2Material::UNDECORATED_TYPE, MultiPassBump2Material::UID,
+                      Tables::Bump2PluginVtable, kBump2Names, 5);
     return this;
 }
 void __thiscall LifeThunks::Bump2PluginDtor()
 {
-    *reinterpret_cast<void**>(this) = Orig(kPluginBumpVtable);
+    *reinterpret_cast<void**>(this) = Tables::BumpPluginVtable;
     ReleasePluginCaches(this);
     PluginDtor()(this);
 }
@@ -597,13 +538,13 @@ void __thiscall LifeThunks::Bump2PluginDtor()
 void* __thiscall LifeThunks::BumpSpecPluginCopy(const void* source)
 {
     BumpPluginCopy(source);
-    *reinterpret_cast<void**>(this) = Orig(kPluginBumpSpecVtable);
+    *reinterpret_cast<void**>(this) = Tables::BumpSpecPluginVtable;
     return this;
 }
 void* __thiscall LifeThunks::BumpSpecPluginDefault()
 {
-    const char* const zeros[15] = {};
-    PluginNamedBody(this, Orig(kTypeBumpSpec), Orig(kUidBumpSpec), kPluginBumpSpecVtable, 5, kBumpSpecNames, zeros);
+    PluginDefaultBase(this, MultiPassBumpSpecMaterial::UNDECORATED_TYPE, MultiPassBumpSpecMaterial::UID,
+                      Tables::BumpSpecPluginVtable, kBumpSpecNames, 5);
     return this;
 }
 void* __thiscall LifeThunks::BumpSpecPluginNamed(const void* name, const void* id, const char* a1, const char* a2,
@@ -614,12 +555,12 @@ void* __thiscall LifeThunks::BumpSpecPluginNamed(const void* name, const void* i
 {
     const char* const args[15] = {a1,  a2,  a3,  a4,  a5,  a6,  a7,  a8,
                                   a9,  a10, a11, a12, a13, a14, a15};
-    PluginNamedBody(this, name, id, kPluginBumpSpecVtable, 5, kBumpSpecNames, args);
+    PluginNamedBody(this, name, id, Tables::BumpSpecPluginVtable, 5, kBumpSpecNames, args);
     return this;
 }
 void __thiscall LifeThunks::BumpSpecPluginDtor()
 {
-    *reinterpret_cast<void**>(this) = Orig(kPluginBumpSpecVtable);
+    *reinterpret_cast<void**>(this) = Tables::BumpSpecPluginVtable;
     BumpPluginDtor();
 }
 void* __thiscall LifeThunks::BumpSpecPluginAssign(const void* source)
@@ -631,19 +572,18 @@ void* __thiscall LifeThunks::BumpSpecPluginAssign(const void* source)
 void* __thiscall LifeThunks::BumpSpec2PluginCopy(const void* source)
 {
     BumpSpecPluginCopy(source);
-    *reinterpret_cast<void**>(this) = Orig(kPluginBumpSpec2Vtable);
+    *reinterpret_cast<void**>(this) = Tables::BumpSpec2PluginVtable;
     return this;
 }
 void* __thiscall LifeThunks::BumpSpec2PluginDefault()
 {
-    const char* const zeros[15] = {};
-    PluginNamedBody(this, Orig(kTypeBumpSpec2), Orig(kUidBumpSpec2), kPluginBumpSpec2Vtable, 5, kBumpSpec2Names,
-                    zeros);
+    PluginDefaultBase(this, MultiPassBumpSpec2Material::UNDECORATED_TYPE, MultiPassBumpSpec2Material::UID,
+                      Tables::BumpSpec2PluginVtable, kBumpSpec2Names, 5);
     return this;
 }
 void __thiscall LifeThunks::BumpSpec2PluginDtor()
 {
-    *reinterpret_cast<void**>(this) = Orig(kPluginBumpSpecVtable);
+    *reinterpret_cast<void**>(this) = Tables::BumpSpecPluginVtable;
     BumpPluginDtor();
 }
 void* __thiscall LifeThunks::BumpSpec2PluginAssign(const void* source)
@@ -654,17 +594,18 @@ void* __thiscall LifeThunks::BumpSpec2PluginAssign(const void* source)
 
 void* __thiscall LifeThunks::NoTexturePluginCopy(const void* source)
 {
-    PluginCopyBody(this, source, kPluginNoTextureVtable, 0x2c);
+    PluginCopyBody(this, source, Tables::NoTexturePluginVtable, 0x2c);
     return this;
 }
 void* __thiscall LifeThunks::NoTexturePluginDefault()
 {
-    PluginDefaultBase(this, kTypeNoTexture, kUidNoTexture, kPluginNoTextureVtable, nullptr, 4);
+    PluginDefaultBase(this, MultiPassNoTextureMaterial::UNDECORATED_TYPE, MultiPassNoTextureMaterial::UID,
+                      Tables::NoTexturePluginVtable, nullptr, 4);
     return this;
 }
 void __thiscall LifeThunks::NoTexturePluginDtor()
 {
-    *reinterpret_cast<void**>(this) = Orig(kPluginNoTextureVtable);
+    *reinterpret_cast<void**>(this) = Tables::NoTexturePluginVtable;
     unsigned char* const p = reinterpret_cast<unsigned char*>(this);
     ReleaseCache(*reinterpret_cast<void**>(p + 0x20));
     ReleaseCache(*reinterpret_cast<void**>(p + 0x24));
@@ -680,12 +621,13 @@ void* __thiscall LifeThunks::NoTexturePluginAssign(const void* source)
 
 void* __thiscall LifeThunks::OneTexturePluginCopy(const void* source)
 {
-    PluginCopyBody(this, source, kPluginOneTextureVtable, 0x6c);
+    PluginCopyBody(this, source, Tables::OneTexturePluginVtable, 0x6c);
     return this;
 }
 void* __thiscall LifeThunks::OneTexturePluginDefault()
 {
-    PluginDefaultBase(this, kTypeOneTexture, kUidOneTexture, kPluginOneTextureVtable, kOneTextureNames, 5);
+    PluginDefaultBase(this, MultiPassOneTextureMaterial::UNDECORATED_TYPE, MultiPassOneTextureMaterial::UID,
+                      Tables::OneTexturePluginVtable, kOneTextureNames, 5);
     return this;
 }
 void* __thiscall LifeThunks::OneTexturePluginNamed(const void* name, const void* id, const char* a1,
@@ -696,12 +638,12 @@ void* __thiscall LifeThunks::OneTexturePluginNamed(const void* name, const void*
 {
     const char* const args[15] = {a1,  a2,  a3,  a4,  a5,  a6,  a7,  a8,
                                   a9,  a10, a11, a12, a13, a14, a15};
-    PluginNamedBody(this, name, id, kPluginOneTextureVtable, 5, kOneTextureNames, args);
+    PluginNamedBody(this, name, id, Tables::OneTexturePluginVtable, 5, kOneTextureNames, args);
     return this;
 }
 void __thiscall LifeThunks::OneTexturePluginDtor()
 {
-    *reinterpret_cast<void**>(this) = Orig(kPluginOneTextureVtable);
+    *reinterpret_cast<void**>(this) = Tables::OneTexturePluginVtable;
     ReleasePluginCaches(this);
     PluginDtor()(this);
 }
@@ -733,7 +675,7 @@ void* __thiscall LifeThunks::Bump2Ctor(void* manager, void* chunk, void* blend, 
 {
     Begin(this, flag, kBump2.vbtable);
     BumpBody(this, false, manager, chunk, blend, light0, light1, vertexType);
-    Finish(this, kBump2.materialVtable, kBump2.instanceVtable);
+    Finish(this, kBump2);
     return this;
 }
 void* __thiscall LifeThunks::BumpSpecCtor(void* manager, void* chunk, void* blend, void* light0, void* light1,
@@ -741,7 +683,7 @@ void* __thiscall LifeThunks::BumpSpecCtor(void* manager, void* chunk, void* blen
 {
     Begin(this, flag, kBumpSpec.vbtable);
     BumpBody(this, false, manager, chunk, blend, light0, light1, vertexType);
-    Finish(this, kBumpSpec.materialVtable, kBumpSpec.instanceVtable);
+    Finish(this, kBumpSpec);
     return this;
 }
 void* __thiscall LifeThunks::BumpSpec2Ctor(void* manager, void* chunk, void* blend, void* light0, void* light1,
@@ -749,7 +691,7 @@ void* __thiscall LifeThunks::BumpSpec2Ctor(void* manager, void* chunk, void* ble
 {
     Begin(this, flag, kBumpSpec2.vbtable);
     BumpBody(this, false, manager, chunk, blend, light0, light1, vertexType);
-    Finish(this, kBumpSpec2.materialVtable, kBumpSpec2.instanceVtable);
+    Finish(this, kBumpSpec2);
     return this;
 }
 
@@ -781,60 +723,35 @@ void __thiscall LifeThunks::BumpVbaseDtor()
 void* __thiscall LifeThunks::BumpChunkTCtor(unsigned a, unsigned b, unsigned c, unsigned d, unsigned e)
 {
     ChunkCtorPNTA()(this, a, b, c, d, e);
-    *reinterpret_cast<void**>(reinterpret_cast<unsigned char*>(this) + 0x60) =
-        Orig("??_7MultiPassBumpChunkT@Jet@@6BMultiPassBumpChunkBase@1@@");
-    *reinterpret_cast<void**>(this) =
-        Orig("??_7MultiPassBumpChunkT@Jet@@6B?$GeometryChunkTemplate@UPackedVertexPNTA@Jet@@VGeometryChunkSingleStream@2@@1@@");
-    *reinterpret_cast<void**>(reinterpret_cast<unsigned char*>(this) + 0x60) =
-        Orig("??_7MultiPassBumpChunkT@Jet@@6BMultiPassBumpChunkBase@1@@");
+    *reinterpret_cast<void**>(this) = Tables::BumpChunkTVtable;
+    *reinterpret_cast<void**>(reinterpret_cast<unsigned char*>(this) + 0x60) = Tables::BumpChunkTBaseVtable;
     return this;
 }
 void* __thiscall LifeThunks::BumpChunkT2Ctor(unsigned a, unsigned b, unsigned c, unsigned d, unsigned e)
 {
     ChunkCtorPNTTA()(this, a, b, c, d, e);
-    *reinterpret_cast<void**>(reinterpret_cast<unsigned char*>(this) + 0x60) =
-        Orig("??_7MultiPassBumpChunkT2@Jet@@6BMultiPassBumpChunkBase@1@@");
-    *reinterpret_cast<void**>(this) =
-        Orig("??_7MultiPassBumpChunkT2@Jet@@6B?$GeometryChunkTemplate@UPackedVertexPNTTA@Jet@@VGeometryChunkSingleStream@2@@1@@");
-    *reinterpret_cast<void**>(reinterpret_cast<unsigned char*>(this) + 0x60) =
-        Orig("??_7MultiPassBumpChunkT2@Jet@@6BMultiPassBumpChunkBase@1@@");
+    *reinterpret_cast<void**>(this) = Tables::BumpChunkT2Vtable;
+    *reinterpret_cast<void**>(reinterpret_cast<unsigned char*>(this) + 0x60) = Tables::BumpChunkT2BaseVtable;
     return this;
 }
 void __thiscall LifeThunks::BumpChunkTDtor()
 {
-    *reinterpret_cast<void**>(this) =
-        Orig("??_7?$GeometryChunkTemplate@UPackedVertexPNTA@Jet@@VGeometryChunkSingleStream@2@@Jet@@6B@");
-    int* const count = *reinterpret_cast<int**>(reinterpret_cast<unsigned char*>(this) + 0x5c);
-    if (count) {
-        --*count;
-        if (*count == 0) {
-            Alloc::Delete(count);
-            *reinterpret_cast<void**>(reinterpret_cast<unsigned char*>(this) + 0x5c) = nullptr;
-        }
-    }
-    ChunkStreamDtor()(this);
+    static const auto destroy = reinterpret_cast<GeometryChunkDtorFn>(LocalExport(
+        "??1?$GeometryChunkTemplate@UPackedVertexPNTA@Jet@@VGeometryChunkSingleStream@2@@Jet@@MAE@XZ"));
+    destroy(this);
 }
 void __thiscall LifeThunks::BumpChunkT2Dtor()
 {
-    *reinterpret_cast<void**>(this) =
-        Orig("??_7?$GeometryChunkTemplate@UPackedVertexPNTTA@Jet@@VGeometryChunkSingleStream@2@@Jet@@6B@");
-    int* const count = *reinterpret_cast<int**>(reinterpret_cast<unsigned char*>(this) + 0x5c);
-    if (count) {
-        --*count;
-        if (*count == 0) {
-            Alloc::Delete(count);
-            *reinterpret_cast<void**>(reinterpret_cast<unsigned char*>(this) + 0x5c) = nullptr;
-        }
-    }
-    ChunkStreamDtor()(this);
+    static const auto destroy = reinterpret_cast<GeometryChunkDtorFn>(LocalExport(
+        "??1?$GeometryChunkTemplate@UPackedVertexPNTTA@Jet@@VGeometryChunkSingleStream@2@@Jet@@MAE@XZ"));
+    destroy(this);
 }
-bool __thiscall LifeThunks::BumpChunkTInitialize(void* display, bool load)
+bool __cdecl LifeThunks::BumpChunkTInitialize(void* display, bool load)
 {
-    // Display is a virtual object at display+0x60; the original calls slot 0 there with the display pointer,
-    // then the PNTA template's InitializeBuffers (the T2 body is the same and calls the PNTA instantiation).
-    unsigned char* const sub = static_cast<unsigned char*>(display) + 0x60;
+    // Both variants build tangents through the secondary base, then call the same PNTA implementation.
+    auto* const sub = reinterpret_cast<unsigned char*>(this) + 0x60;
     void** const vtable = *reinterpret_cast<void***>(sub);
-    reinterpret_cast<void(__thiscall*)(void*, void*)>(vtable[0])(sub, display);
+    reinterpret_cast<void(__cdecl*)(void*, void*)>(vtable[0])(sub, this);
     return ChunkInitializePNTA()(this, display, load);
 }
 
@@ -881,104 +798,7 @@ bool SameMainTextures(const void* self, const void* other)
            a[0xac] == b[0xac] && a[0xad] == b[0xad] && a[0xae] == b[0xae] && a[0xaf] == b[0xaf];
 }
 
-// The original's operator== starts with __RTDynamicCast(&other, Material, <class>); comparing the vftable's
-// Complete Object Locator type descriptor is the same test for a non-derived runtime type and needs no RTTI
-// object of our own. A cast to a base class also succeeds for the derived multipass classes, so the check models
-// the hierarchy (NoTexture <- OneTexture <- Bump <- Bump2/BumpSpec <- BumpSpec2).
-const void* TypeDescriptor(const void* object)
-{
-    void** const vtable = *reinterpret_cast<void***>(const_cast<void*>(object));
-    const unsigned char* const locator = static_cast<const unsigned char*>(vtable[-1]);
-    return *reinterpret_cast<const void* const*>(locator + 0x0c);
-}
-
-const void* DescriptorOfVtable(const char* name)
-{
-    void** const vtable = static_cast<void**>(Orig(name));
-    const unsigned char* const locator = static_cast<const unsigned char*>(vtable[-1]);
-    return *reinterpret_cast<const void* const*>(locator + 0x0c);
-}
-
-enum ClassRank { kNoTexture = 0, kOneTexture = 1, kBumpRank = 2, kBump2Rank = 3, kBumpSpecRank = 4,
-                 kBumpSpec2Rank = 5 };
-
-int RankOf(const void* descriptor)
-{
-    static const void* const descriptors[6] = {
-        DescriptorOfVtable("??_7MultiPassNoTextureMaterial@Jet@@6BMaterial@1@@"),
-        DescriptorOfVtable("??_7MultiPassOneTextureMaterial@Jet@@6BMaterial@1@@"),
-        DescriptorOfVtable("??_7MultiPassBumpMaterial@Jet@@6BMaterial@1@@"),
-        DescriptorOfVtable("??_7MultiPassBump2Material@Jet@@6BMaterial@1@@"),
-        DescriptorOfVtable("??_7MultiPassBumpSpecMaterial@Jet@@6BMaterial@1@@"),
-        DescriptorOfVtable("??_7MultiPassBumpSpec2Material@Jet@@6BMaterial@1@@")};
-    for (int i = 0; i < 6; ++i)
-        if (descriptors[i] == descriptor) return i;
-    return -1;
-}
-
-bool SameClass(const void* self, const void* other, int selfRank)
-{
-    if (!other) return false;
-    const int otherRank = RankOf(TypeDescriptor(other));
-    if (otherRank < 0) return false;
-    switch (selfRank) {
-    case kNoTexture: return true;
-    case kOneTexture: return otherRank != kNoTexture;
-    case kBumpRank: return otherRank == kBumpRank || otherRank == kBump2Rank || otherRank == kBumpSpecRank ||
-                            otherRank == kBumpSpec2Rank;
-    case kBump2Rank: return otherRank == kBump2Rank;
-    case kBumpSpecRank: return otherRank == kBumpSpecRank || otherRank == kBumpSpec2Rank;
-    default: return otherRank == kBumpSpec2Rank;
-    }
-}
-
 }  // namespace
-
-bool r3d_u5b_eq_notexture(const void* self, const void* other)
-{
-    if (!SameClass(self, other, kNoTexture)) return false;
-    return SameMainTextures(self, other) && MaterialEquals()(self, other);
-}
-bool r3d_u5b_eq_onetexture(const void* self, const void* other)
-{
-    if (!SameClass(self, other, kOneTexture)) return false;
-    return SamePrimaryTexture(self, other) &&
-           *reinterpret_cast<int const*>(static_cast<const unsigned char*>(self) + 0xc8) ==
-               *reinterpret_cast<int const*>(static_cast<const unsigned char*>(other) + 0xc8) &&
-           SameMainTextures(self, other) && MaterialEquals()(self, other);
-}
-bool r3d_u5b_eq_bump(const void* self, const void* other)
-{
-    if (!SameClass(self, other, kBumpRank)) return false;
-    return SameBumpTexture(self, other) && SamePrimaryTexture(self, other) &&
-           *reinterpret_cast<int const*>(static_cast<const unsigned char*>(self) + 0xc8) ==
-               *reinterpret_cast<int const*>(static_cast<const unsigned char*>(other) + 0xc8) &&
-           SameMainTextures(self, other) && MaterialEquals()(self, other);
-}
-bool r3d_u5b_eq_bump2(const void* self, const void* other)
-{
-    if (!SameClass(self, other, kBump2Rank)) return false;
-    return SameBumpTexture(self, other) && SamePrimaryTexture(self, other) &&
-           *reinterpret_cast<int const*>(static_cast<const unsigned char*>(self) + 0xc8) ==
-               *reinterpret_cast<int const*>(static_cast<const unsigned char*>(other) + 0xc8) &&
-           SameMainTextures(self, other) && MaterialEquals()(self, other);
-}
-bool r3d_u5b_eq_bumpspec(const void* self, const void* other)
-{
-    if (!SameClass(self, other, kBumpSpecRank)) return false;
-    return SameBumpTexture(self, other) && SamePrimaryTexture(self, other) &&
-           *reinterpret_cast<int const*>(static_cast<const unsigned char*>(self) + 0xc8) ==
-               *reinterpret_cast<int const*>(static_cast<const unsigned char*>(other) + 0xc8) &&
-           SameMainTextures(self, other) && MaterialEquals()(self, other);
-}
-bool r3d_u5b_eq_bumpspec2(const void* self, const void* other)
-{
-    if (!SameClass(self, other, kBumpSpec2Rank)) return false;
-    return SameBumpTexture(self, other) && SamePrimaryTexture(self, other) &&
-           *reinterpret_cast<int const*>(static_cast<const unsigned char*>(self) + 0xc8) ==
-               *reinterpret_cast<int const*>(static_cast<const unsigned char*>(other) + 0xc8) &&
-           SameMainTextures(self, other) && MaterialEquals()(self, other);
-}
 
 bool r3d_u5b_equals_notexture(const void* self, const void* other)
 {
@@ -997,6 +817,37 @@ bool r3d_u5b_equals_bump(const void* self, const void* other)
            *reinterpret_cast<int const*>(static_cast<const unsigned char*>(self) + 0xc8) ==
                *reinterpret_cast<int const*>(static_cast<const unsigned char*>(other) + 0xc8) &&
            SameMainTextures(self, other) && MaterialEquals()(self, other);
+}
+
+bool r3d_u5b_eq_notexture(const void* self, const void* other)
+{
+    const auto* const cast = dynamic_cast<const MultiPassNoTextureMaterial*>(static_cast<const Material*>(other));
+    return cast && r3d_u5b_equals_notexture(self, cast);
+}
+bool r3d_u5b_eq_onetexture(const void* self, const void* other)
+{
+    const auto* const cast = dynamic_cast<const MultiPassOneTextureMaterial*>(static_cast<const Material*>(other));
+    return cast && r3d_u5b_equals_onetexture(self, cast);
+}
+bool r3d_u5b_eq_bump(const void* self, const void* other)
+{
+    const auto* const cast = dynamic_cast<const MultiPassBumpMaterial*>(static_cast<const Material*>(other));
+    return cast && r3d_u5b_equals_bump(self, cast);
+}
+bool r3d_u5b_eq_bump2(const void* self, const void* other)
+{
+    const auto* const cast = dynamic_cast<const MultiPassBump2Material*>(static_cast<const Material*>(other));
+    return cast && r3d_u5b_equals_bump(self, cast);
+}
+bool r3d_u5b_eq_bumpspec(const void* self, const void* other)
+{
+    const auto* const cast = dynamic_cast<const MultiPassBumpSpecMaterial*>(static_cast<const Material*>(other));
+    return cast && r3d_u5b_equals_bump(self, cast);
+}
+bool r3d_u5b_eq_bumpspec2(const void* self, const void* other)
+{
+    const auto* const cast = dynamic_cast<const MultiPassBumpSpec2Material*>(static_cast<const Material*>(other));
+    return cast && r3d_u5b_equals_bump(self, cast);
 }
 
 void r3d_u5b_init_notexture(const void* self, void* target)
@@ -1026,7 +877,7 @@ void r3d_u5b_init_bump(const void* self, void* target)
 
 void* r3d_u5b_create_notexture(const void* self)
 {
-    void* const type = OriginalExport(kTypeNoTexture);
+    const auto* const type = &MultiPassNoTextureMaterial::UNDECORATED_TYPE;
     void* const created = MaterialCreate()(type, *reinterpret_cast<void* const*>(
                                                      static_cast<const unsigned char*>(self) + 0x98));
     r3d_u5b_init_notexture(self, created);
@@ -1034,17 +885,16 @@ void* r3d_u5b_create_notexture(const void* self)
 }
 void* r3d_u5b_create_onetexture(const void* self)
 {
-    void* const type = OriginalExport(kTypeOneTexture);
+    const auto* const type = &MultiPassOneTextureMaterial::UNDECORATED_TYPE;
     void* const created = MaterialCreate()(type, *reinterpret_cast<void* const*>(
                                                      static_cast<const unsigned char*>(self) + 0x98));
     r3d_u5b_init_onetexture(self, created);
     return created;
 }
-void* r3d_u5b_create_bump(const void* self, const char* typeName)
+void* r3d_u5b_create_bump(const void* self, const PString& type)
 {
-    void* const type = OriginalExport(typeName);
-    void* const created = MaterialCreate()(type, *reinterpret_cast<void* const*>(
-                                                     static_cast<const unsigned char*>(self) + 0x98));
+    void* const created = MaterialCreate()(&type, *reinterpret_cast<void* const*>(
+                                                      static_cast<const unsigned char*>(self) + 0x98));
     r3d_u5b_init_onetexture(self, created);
     CopyRef(self, 0xd0, created);
     return created;
@@ -1052,19 +902,19 @@ void* r3d_u5b_create_bump(const void* self, const char* typeName)
 
 void* r3d_u5b_create_bumpmaterial(const void* self)
 {
-    return r3d_u5b_create_bump(self, kTypeBump);
+    return r3d_u5b_create_bump(self, MultiPassBumpMaterial::UNDECORATED_TYPE);
 }
 void* r3d_u5b_create_bump2material(const void* self)
 {
-    return r3d_u5b_create_bump(self, kTypeBump2);
+    return r3d_u5b_create_bump(self, MultiPassBump2Material::UNDECORATED_TYPE);
 }
 void* r3d_u5b_create_bumpspecmaterial(const void* self)
 {
-    return r3d_u5b_create_bump(self, kTypeBumpSpec);
+    return r3d_u5b_create_bump(self, MultiPassBumpSpecMaterial::UNDECORATED_TYPE);
 }
 void* r3d_u5b_create_bumpspec2material(const void* self)
 {
-    return r3d_u5b_create_bump(self, kTypeBumpSpec2);
+    return r3d_u5b_create_bump(self, MultiPassBumpSpec2Material::UNDECORATED_TYPE);
 }
 
 }  // namespace Leaves

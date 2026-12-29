@@ -1,44 +1,104 @@
-// Render3DCore_7c unit U5b: the multipass material family.
-//
-// The material classes derive from Jet::Material, which belongs to U5a and is not reconstructed yet, so their
-// constructors, destructors and every method that touches the base or the U4 caches keep forwarding to
-// Render3DCore_7c_orig.dll. What is reconstructed here is the part that can be expressed from the object layouts in
-// the TS12 assembly alone:
-//
-//   * MultiPassRenderState::MPLightRender: its constructor and destructor (six reference-counted arrays, 0x50 bytes);
-//   * MultiPassLightRender: the constructor, the light counters and the four appenders (pass record 0x104 bytes);
-//   * MultiPassBumpChunkBase: the two trivial constructors (vftable only);
-//   * the material leaves: the four mode flags of MultiPassNoTextureMaterial (0xac..0xaf), GetType/GetTexture for the
-//     six material types, the OneTexture alpha hint (0xc8), Activate, UpdateTextureArray (Array<Texture const*, 10> at
-//     0xb8) and the four plugin IsSupported methods.
-//
-// Because the recorded entry points are cdecl (virtual and ordinary alike: `this` is pushed on the stack, as the
-// assembly reads it at [esp+4]), the leaves are plain `extern "C"` functions exported under the original mangled
-// names by implemented.d/u5b_multipass.txt. The thiscall entry points (constructors, MPLightRender::~MPLightRender and
-// the four appenders) are member functions of MultiPass::StateThunks with the same ABI. No class that another
-// workstream owns is defined here, so merging U5a/U4/U6 later cannot collide with this header.
-//
-// Static tables stay the original's: GetType and the IsSupported fallback names return the exported
-// UNDECORATED_TYPE objects of Render3DCore_7c_orig.dll, looked up at run time, so the returned addresses, node
-// reference counts and text are bit-identical to the original's.
+// Render3DCore_7c: multipass material ABI, shared static data and light-pass layouts.
 #pragma once
 
-#include <jet/Platform.h>
+#include <jet/Render3DCoreMaterials.h>
 
 #include <windows.h>
 
 #include <cstddef>
 
 namespace Jet {
+
+// The class hierarchy supplies the dynamic_cast targets and static member names. The exports
+// use flat ABI thunks, with the original vfptrs and virtual ReferenceCount base offsets.
+class MultiPassNoTextureMaterial : public Material {
+public:
+    static const PString DECORATED_TYPE;
+    static const PString UNDECORATED_TYPE;
+    static const UId UID;
+    unsigned char tail9c[0x28];
+};
+class MultiPassOneTextureMaterial : public MultiPassNoTextureMaterial {
+public:
+    static const PString DECORATED_TYPE;
+    static const PString UNDECORATED_TYPE;
+    static const UId UID;
+    unsigned char tailc4[0x0c];
+};
+class MultiPassBumpMaterial : public MultiPassOneTextureMaterial {
+public:
+    static const PString DECORATED_TYPE;
+    static const PString UNDECORATED_TYPE;
+    static const UId UID;
+    Texture* bumpTexture;
+};
+class MultiPassBump2Material : public MultiPassBumpMaterial {
+public:
+    static const PString DECORATED_TYPE;
+    static const PString UNDECORATED_TYPE;
+    static const UId UID;
+};
+class MultiPassBumpSpecMaterial : public MultiPassBumpMaterial {
+public:
+    static const PString DECORATED_TYPE;
+    static const PString UNDECORATED_TYPE;
+    static const UId UID;
+};
+class MultiPassBumpSpec2Material : public MultiPassBumpSpecMaterial {
+public:
+    static const PString DECORATED_TYPE;
+    static const PString UNDECORATED_TYPE;
+    static const UId UID;
+};
+JET_LAYOUT32(sizeof(MultiPassNoTextureMaterial) == 0xd0);
+JET_LAYOUT32(sizeof(MultiPassOneTextureMaterial) == 0xdc);
+JET_LAYOUT32(sizeof(MultiPassBumpMaterial) == 0xe0);
+
 namespace MultiPass {
 
-// Resolve a data or function export of the renamed original module (the one every forwarder in this DLL needs).
-inline void* OriginalExport(const char* name)
+inline void* LocalExport(const char* name)
 {
-    HMODULE module = GetModuleHandleA("Render3DCore_7c_orig.dll");
-    if (!module) module = LoadLibraryA("Render3DCore_7c_orig.dll");
-    return module ? reinterpret_cast<void*>(GetProcAddress(module, name)) : nullptr;
+    static HMODULE const module = [] {
+        HMODULE h = nullptr;
+        GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           reinterpret_cast<LPCSTR>(&LocalExport), &h);
+        return h;
+    }();
+    return reinterpret_cast<void*>(GetProcAddress(module, name));
 }
+
+namespace FinalData {
+struct Tables {
+    static unsigned int NoTextureVtable[24];
+    static unsigned int OneTextureVtable[26];
+    static unsigned int BumpVtable[26];
+    static unsigned int Bump2Vtable[26];
+    static unsigned int BumpSpecVtable[26];
+    static unsigned int BumpSpec2Vtable[26];
+    static unsigned int NoTextureInstanceVtable[2];
+    static unsigned int OneTextureInstanceVtable[2];
+    static unsigned int BumpInstanceVtable[2];
+    static unsigned int Bump2InstanceVtable[2];
+    static unsigned int BumpSpecInstanceVtable[2];
+    static unsigned int BumpSpec2InstanceVtable[2];
+    static unsigned int NoTexturePluginVtable[7];
+    static unsigned int OneTexturePluginVtable[7];
+    static unsigned int BumpPluginVtable[7];
+    static unsigned int Bump2PluginVtable[7];
+    static unsigned int BumpSpecPluginVtable[7];
+    static unsigned int BumpSpec2PluginVtable[7];
+    static unsigned int BumpChunkBaseVtable[1];
+    static unsigned int BumpChunkTVtable[73];
+    static unsigned int BumpChunkTBaseVtable[1];
+    static unsigned int BumpChunkT2Vtable[73];
+    static unsigned int BumpChunkT2BaseVtable[1];
+    static unsigned int LightRenderVtable[2];
+    static unsigned int MPLightRenderVtable[2];
+    static int NoTextureVbtable[2];
+    static int OneTextureVbtable[2];
+    static int BumpVbtable[2];
+};
+}  // namespace FinalData
 
 // A Jet::Array<T, SIZ> header: SIZ only changes the growth step.
 struct ArrayHeader {

@@ -319,6 +319,13 @@ Api Load(int side)
 
 // ---- the scenarios ------------------------------------------------------------------------------------------
 
+void CheckCtor(const unsigned char* a, const unsigned char* b, unsigned size, const char* table, const char* what)
+{
+    Check(*reinterpret_cast<void* const*>(a) == Proc<void*>(0, table) &&
+          *reinterpret_cast<void* const*>(b) == Proc<void*>(1, table), table);
+    CheckBytes(a + 4, b + 4, size - 4, what);
+}
+
 void TestMPLightCtor(const Api api[2], bool awkward)
 {
     unsigned char ours[kMPLightSize], orig[kMPLightSize];
@@ -326,7 +333,7 @@ void TestMPLightCtor(const Api api[2], bool awkward)
     std::memset(orig, 0xa5, sizeof orig);
     api[0].mplCtor(ours);
     api[1].mplCtor(orig);
-    CheckBytes(ours, orig, sizeof ours, "MPLightRender ctor");
+    CheckCtor(ours, orig, sizeof ours, "??_7MPLightRender@MultiPassRenderState@Jet@@6B@", "MPLightRender ctor");
     (void)awkward;
 }
 
@@ -424,7 +431,7 @@ void TestLightRender(const Api api[2], bool awkward)
                                RandBits(awkward)};
     api[0].lightCtor(ours, args[0], args[1], args[2], args[3], args[4]);
     api[1].lightCtor(orig, args[0], args[1], args[2], args[3], args[4]);
-    CheckBytes(ours, orig, kLightSize, "MultiPassLightRender ctor");
+    CheckCtor(ours, orig, kLightSize, "??_7MultiPassLightRender@Jet@@6B@", "MultiPassLightRender ctor");
 
     for (int type = -1; type <= 6; ++type) {
         CheckValue(api[0].numLights(ours, type), api[1].numLights(orig, type), "GetNumLights");
@@ -547,7 +554,7 @@ void TestChunkBase(const Api api[2], bool awkward)
     std::memset(orig, 0xa5, sizeof orig);
     api[0].chunkCtor(ours);
     api[1].chunkCtor(orig);
-    CheckBytes(ours, orig, sizeof ours, "MultiPassBumpChunkBase ctor");
+    CheckCtor(ours, orig, sizeof ours, "??_7MultiPassBumpChunkBase@Jet@@6B@", "MultiPassBumpChunkBase ctor");
 
     std::memset(ours, 0xa5, sizeof ours);
     std::memset(orig, 0xa5, sizeof orig);
@@ -555,7 +562,7 @@ void TestChunkBase(const Api api[2], bool awkward)
     for (unsigned char& c : source) c = static_cast<unsigned char>(RandBits(awkward));
     api[0].chunkCopyCtor(ours, source);
     api[1].chunkCopyCtor(orig, source);
-    CheckBytes(ours, orig, sizeof ours, "MultiPassBumpChunkBase copy ctor");
+    CheckCtor(ours, orig, sizeof ours, "??_7MultiPassBumpChunkBase@Jet@@6B@", "MultiPassBumpChunkBase copy ctor");
 }
 
 void TestModes(const Api api[2], bool awkward)
@@ -600,11 +607,19 @@ void TestTypes(const Api api[2])
          api[1].typeBumpSpec2}};
     static const char* const names[6] = {"GetType NoTexture", "GetType OneTexture", "GetType Bump",
                                          "GetType Bump2", "GetType BumpSpec", "GetType BumpSpec2"};
+    static const char* const types[] = {"NoTexture", "OneTexture", "Bump", "Bump2", "BumpSpec", "BumpSpec2"};
     alignas(16) unsigned char object[0x10] = {};
     for (int i = 0; i < 6; ++i) {
         const void* const a = getters[0][i](object);
         const void* const b = getters[1][i](object);
-        CheckValue(reinterpret_cast<uintptr_t>(a), reinterpret_cast<uintptr_t>(b), names[i]);
+        char name[128];
+        std::snprintf(name, sizeof name, "?UNDECORATED_TYPE@MultiPass%sMaterial@Jet@@2VPString@2@B", types[i]);
+        Check(a == Proc<void*>(0, name) && b == Proc<void*>(1, name), names[i]);
+        std::snprintf(name, sizeof name, "??_7MultiPass%sMaterial@Jet@@6BMaterial@1@@", types[i]);
+        for (int side = 0; side < 2; ++side) {
+            void** const table = Proc<void**>(side, name);
+            Check(reinterpret_cast<decltype(Api::typeNoTexture)>(table[3])(object) == (side ? b : a), name);
+        }
         if (a && b) {
             CheckValue(*reinterpret_cast<const unsigned*>(a), *reinterpret_cast<const unsigned*>(b), names[i]);
             const PNode* const na = *reinterpret_cast<const PNode* const*>(a);

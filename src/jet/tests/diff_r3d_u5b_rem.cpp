@@ -1,8 +1,8 @@
 // Differential test of Render3DCore_7c U5b wave 4: the multipass material, plugin and geometry-chunk lifetimes,
 // CreateInstance/InitInstance and equality, ours against Render3DCore_7c_orig.dll in one process.
 //
-// The objects are flat buffers; the constructors install the original class vtables and call the same RenderSystem
-// base constructors, so the whole object image is compared. RenderSystem_7c's SharedTextureCollection::GetTexture
+// The objects are flat buffers. Compare module-owned pointers against their exports and
+// all other fields against the same RenderSystem base constructors. SharedTextureCollection::GetTexture
 // and Material::CreateInstance are patched at their entry points (both sides resolve them by address), so no real
 // manager or texture array is needed.
 //
@@ -61,12 +61,29 @@ void CheckBytes(const void* a, const void* b, unsigned n, const char* what)
     Check(Same(a, b, n), what);
 }
 
-void CheckPlugin(const void* a, const void* b, const char* what)
+HMODULE ours, orig, renderSystem;
+
+void CheckTable(const void* a, const void* b, const std::string& name)
+{
+    const void* const local = reinterpret_cast<void*>(GetProcAddress(ours, name.c_str()));
+    const void* const retail = reinterpret_cast<void*>(GetProcAddress(orig, name.c_str()));
+    Check(local && retail && local != retail && *static_cast<void* const*>(a) == local &&
+          *static_cast<void* const*>(b) == retail, name.c_str());
+}
+
+void Normalize(unsigned char* a, const unsigned char* b, const std::string& name)
+{
+    CheckTable(a, b, name);
+    std::memcpy(a, b, 4);
+}
+
+void CheckPlugin(const void* a, const void* b, const char* what, const char* cls = nullptr)
 {
     unsigned char x[0x90] = {};
     unsigned char y[0x90] = {};
     std::memcpy(x, a, 0x70);
     std::memcpy(y, b, 0x70);
+    if (cls) Normalize(x, y, std::string("??_7") + cls + "@Jet@@6B@");
     std::memset(x + 0x34, 0, 0x3c);
     std::memset(y + 0x34, 0, 0x3c);
     CheckBytes(x, y, 0x70, what);
@@ -78,12 +95,18 @@ void CheckPlugin(const void* a, const void* b, const char* what)
     }
     Check(names, "plugin name table text");
 }
-void CheckObject(const void* a, const void* b, unsigned n, const char* what)
+void CheckObject(const void* a, const void* b, unsigned n, const char* what,
+                 const char* cls = nullptr, unsigned vbase = 0, bool destroyed = false)
 {
     unsigned char x[0x120] = {};
     unsigned char y[0x120] = {};
     std::memcpy(x, a, n);
     std::memcpy(y, b, n);
+    if (cls && !destroyed) Normalize(x, y, std::string("??_7") + cls + "@Jet@@6BMaterial@1@@");
+    if (vbase) {
+        Normalize(x + 4, y + 4, std::string("??_8") + cls + "@Jet@@7B@");
+        if (!destroyed) Normalize(x + vbase, y + vbase, std::string("??_7") + cls + "@Jet@@6BPluginInstance@1@@");
+    }
     if (n >= 0xc4) {
         std::memset(x + 0xc0, 0, 4);
         std::memset(y + 0xc0, 0, 4);
@@ -99,29 +122,33 @@ void CheckObject(const void* a, const void* b, unsigned n, const char* what)
 // The geometry-chunk template constructor allocates several per-instance objects (addresses differ). The unit's own
 // contribution is the two vtable slots and the refcounted buffer pointer; compare those, and for the destructor
 // also that the buffer reference was dropped.
-void CheckChunkCtor(const void* a, const void* b)
+void CheckChunkCtor(const void* a, const void* b, int c)
 {
     const auto* x = static_cast<const unsigned char*>(a);
     const auto* y = static_cast<const unsigned char*>(b);
-    Check(*reinterpret_cast<const void* const*>(x) == *reinterpret_cast<const void* const*>(y), "chunk ctor +0");
-    Check(*reinterpret_cast<const void* const*>(x + 0x60) == *reinterpret_cast<const void* const*>(y + 0x60),
-          "chunk ctor +0x60");
+    CheckTable(x, y, c ? "??_7MultiPassBumpChunkT2@Jet@@6B?$GeometryChunkTemplate@UPackedVertexPNTTA@Jet@@VGeometryChunkSingleStream@2@@1@@"
+                       : "??_7MultiPassBumpChunkT@Jet@@6B?$GeometryChunkTemplate@UPackedVertexPNTA@Jet@@VGeometryChunkSingleStream@2@@1@@");
+    CheckTable(x + 0x60, y + 0x60, c ? "??_7MultiPassBumpChunkT2@Jet@@6BMultiPassBumpChunkBase@1@@"
+                                    : "??_7MultiPassBumpChunkT@Jet@@6BMultiPassBumpChunkBase@1@@");
+    using Query = int(__cdecl*)(const void*, int);
+    for (unsigned i : {42u, 43u})
+        Check((*reinterpret_cast<const Query* const*>(a))[i](a, 0) ==
+              (*reinterpret_cast<const Query* const*>(b))[i](b, 0), "chunk vertex type/size");
     Check((*reinterpret_cast<void* const*>(x + 0x5c) == nullptr) ==
               (*reinterpret_cast<void* const*>(y + 0x5c) == nullptr),
           "chunk ctor +0x5c");
 }
-void CheckChunkDtor(const void* a, const void* b)
+void CheckChunkDtor(const void* a, const void* b, int c)
 {
     const auto* x = static_cast<const unsigned char*>(a);
     const auto* y = static_cast<const unsigned char*>(b);
     Check(*reinterpret_cast<const void* const*>(x) == *reinterpret_cast<const void* const*>(y), "chunk dtor +0");
-    Check(*reinterpret_cast<const void* const*>(x + 0x60) == *reinterpret_cast<const void* const*>(y + 0x60),
-          "chunk dtor +0x60");
+    CheckTable(x + 0x60, y + 0x60, c ? "??_7MultiPassBumpChunkT2@Jet@@6BMultiPassBumpChunkBase@1@@"
+                                    : "??_7MultiPassBumpChunkT@Jet@@6BMultiPassBumpChunkBase@1@@");
     Check(*reinterpret_cast<void* const*>(x + 0x5c) == *reinterpret_cast<void* const*>(y + 0x5c),
           "chunk dtor +0x5c");
 }
 
-HMODULE ours, orig, renderSystem;
 const char* kOrig = "Render3DCore_7c_orig.dll";
 
 template <class F>
@@ -174,6 +201,44 @@ void* OrigData(const char* name) { return reinterpret_cast<void*>(GetProcAddress
 
 // ---------------------------------------------------------------------------------------------------------------
 // stand-ins
+
+void* adjustedThis;
+void __cdecl RecordDeleteThis(void* self) { adjustedThis = self; }
+
+using DeletingDtor = void*(__thiscall*)(void*, unsigned);
+void CheckDelete(void* self, unsigned slot, unsigned flags, void* allocation)
+{
+    const auto table = *static_cast<DeletingDtor**>(self);
+    Check(table[slot](self, flags) == allocation, "deleting destructor return");
+}
+
+int chunkCalls;
+void __cdecl Tangents(void* self, void* chunk)
+{
+    Check(self == static_cast<unsigned char*>(chunk) + 0x60, "tangent base adjustment");
+    ++chunkCalls;
+}
+void* __cdecl VertexBuffer(void*, int, int) { return nullptr; }
+void* __cdecl AssignType(void*, void* display)
+{
+    Check(chunkCalls == 1 && display == &chunkCalls, "tangents before vertex type");
+    ++chunkCalls;
+    return nullptr;
+}
+void CheckInitialize(void* chunk)
+{
+    using Init = bool(__cdecl*)(void*, void*, bool);
+    const auto init = (*static_cast<Init**>(chunk))[4];
+    void* slots[40] = {};
+    slots[35] = reinterpret_cast<void*>(&VertexBuffer);
+    slots[39] = reinterpret_cast<void*>(&AssignType);
+    void* base[] = {reinterpret_cast<void*>(&Tangents)};
+    unsigned char image[0x64] = {};
+    *reinterpret_cast<void***>(image) = slots;
+    *reinterpret_cast<void***>(image + 0x60) = base;
+    chunkCalls = 0;
+    Check(!init(image, &chunkCalls, true) && chunkCalls == 2, "chunk InitializeBuffers failure");
+}
 
 unsigned textureFetches;
 int lastTextureId;
@@ -340,14 +405,14 @@ struct Image {
     unsigned char b[0x100];
 };
 
-void MakeImage(Image& image, MaterialKind k)
+void MakeImage(Image& image, MaterialKind k, HMODULE module)
 {
     std::memset(image.b, 0xcd, sizeof image.b);
     std::memset(image.b + 0x24, 0, 0x10);
     std::memset(image.b + 0x34, 0, 0x44);
     std::memset(image.b + 0x88, 0, 12);
-    *reinterpret_cast<void**>(image.b) = OrigData(
-        (std::string("??_7") + MaterialName(k) + "@Jet@@6BMaterial@1@@").c_str());
+    *reinterpret_cast<void**>(image.b) = Proc<void*>(module,
+        (std::string("??_7") + MaterialName(k) + "@Jet@@6BMaterial@1@@").c_str(), "material");
     *reinterpret_cast<void**>(image.b + 0x98) = managerBytes;
     *reinterpret_cast<int*>(image.b + 0x78) = 4;
     *reinterpret_cast<int*>(image.b + 0x7c) = 5;
@@ -474,8 +539,8 @@ int main(int argc, char** argv)
 
     Image images[2][6];
     for (int k = 0; k < 6; ++k) {
-        MakeImage(images[0][k], materialKinds[k]);
-        MakeImage(images[1][k], materialKinds[k]);
+        MakeImage(images[0][k], materialKinds[k], ours);
+        MakeImage(images[1][k], materialKinds[k], orig);
     }
 
     for (int round = 0; round < rounds; ++round) {
@@ -499,7 +564,7 @@ int main(int argc, char** argv)
             };
             construct(0, a);
             construct(1, b);
-            CheckObject(a, b, materialSize[k], "material ctor");
+            CheckObject(a, b, materialSize[k], "material ctor", MaterialName(materialKinds[k]), materialVbase[k]);
             Check(*reinterpret_cast<int*>(cacheA[0].bytes + 0x10) == 1001, "chunk cache after ctor");
             Check(light0[0].refcount == 1001 && light1[0].refcount == 1001, "light after ctor");
 
@@ -512,7 +577,7 @@ int main(int argc, char** argv)
             dtor[1][k](b + materialVbase[k]);
             Check(*reinterpret_cast<int*>(cacheA[0].bytes + 0x10) == 999, "chunk cache after dtor orig");
             Check(light0[0].refcount == 999 && light1[0].refcount == 999, "light after dtor orig");
-            CheckObject(a, b, materialSize[k], "material dtor");
+            CheckObject(a, b, materialSize[k], "material dtor", MaterialName(materialKinds[k]), materialVbase[k], true);
 
             // and the vbase destructor entry, which takes the object start
             construct(0, a);
@@ -521,7 +586,34 @@ int main(int argc, char** argv)
             vbase[0][k](a);
             ResetRefs(1000, 1000);
             vbase[1][k](b);
-            CheckObject(a, b, materialSize[k], "material vbase dtor");
+            CheckObject(a, b, materialSize[k], "material vbase dtor", MaterialName(materialKinds[k]), materialVbase[k], true);
+
+            if (round == 0) {
+                construct(0, a);
+                construct(1, b);
+                Patch patch;
+                PatchEnter(patch, Proc<void*>(GetModuleHandleA("Kernel_7c.dll"),
+                           "?DeleteThis@PluginInstance@Jet@@MBAXXZ", "kernel"), reinterpret_cast<void*>(&RecordDeleteThis));
+                for (auto* object : {a, b}) {
+                    auto* const ref = object + materialVbase[k];
+                    using DeleteThis = void(__cdecl*)(void*);
+                    const auto fn = (*reinterpret_cast<DeleteThis**>(ref))[0];
+                    for (int disp : {0, 8}) {
+                        *reinterpret_cast<int*>(ref - 4) = disp;
+                        adjustedThis = nullptr;
+                        fn(ref);
+                        Check(adjustedThis == object + 0x10 - disp, "DeleteThis vtordisp");
+                    }
+                    *reinterpret_cast<int*>(ref - 4) = 0;
+                }
+                PatchRestore(patch);
+                for (auto* object : {a, b}) {
+                    ResetRefs(1000, 1000);
+                    CheckDelete(object + materialVbase[k], 1, 0, object);
+                    Check(light0[0].refcount == 999 && light1[0].refcount == 999, "virtual dtor light release");
+                }
+                CheckObject(a, b, materialSize[k], "virtual dtor", MaterialName(materialKinds[k]), materialVbase[k], true);
+            }
         }
 
         // ---- CreateInstance and InitInstance ----
@@ -540,8 +632,9 @@ int main(int argc, char** argv)
             factoryResult = scratch[1];
             void* const got1 = create[1][k](images[1][k].b);
             Check(got1 == scratch[1], "CreateInstance orig returns the factory object");
-            Check(calls0 == factoryCalls && type0 == factoryType && manager0 == factoryManager,
-                  "CreateInstance call");
+            const char* const type = MaterialType(materialKinds[k]);
+            Check(calls0 == 1 && factoryCalls == 1 && type0 == Proc<void*>(ours, type, "ours") &&
+                  factoryType == Proc<void*>(orig, type, "orig") && manager0 == factoryManager, "CreateInstance call");
             CheckObject(scratch[0], scratch[1], 0xd4, "CreateInstance instance");
         }
         for (int k = 0; k < 6; ++k) {
@@ -557,7 +650,7 @@ int main(int argc, char** argv)
             *reinterpret_cast<void**>(target1 + 0xa8) = nullptr;
             init[0][k](images[0][k].b, target0);
             init[1][k](images[1][k].b, target1);
-            CheckObject(target0, target1, 0xd4, "InitInstance");
+            CheckObject(target0, target1, 0xd4, "InitInstance", MaterialName(materialKinds[k]));
         }
 
         // ---- equality ----
@@ -618,7 +711,7 @@ int main(int argc, char** argv)
                 std::memset(b, 0, sizeof b);
                 defFn[0](a);
                 defFn[1](b);
-                CheckPlugin(a, b, "plugin default ctor");
+                CheckPlugin(a, b, "plugin default ctor", plugin.name);
                 if (plugin.named) {
                     std::memset(a, 0, sizeof a);
                     std::memset(b, 0, sizeof b);
@@ -628,7 +721,7 @@ int main(int argc, char** argv)
                                nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
                     namedFn[1](b, type, uid, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
                                nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
-                    CheckPlugin(a, b, "plugin named ctor");
+                    CheckPlugin(a, b, "plugin named ctor", plugin.name);
                 }
                 std::memset(source[0], 0, sizeof source[0]);
                 std::memset(source[1], 0, sizeof source[1]);
@@ -638,14 +731,14 @@ int main(int argc, char** argv)
                 std::memset(b, 0, sizeof b);
                 copyFn[0](a, source[0]);
                 copyFn[1](b, source[1]);
-                CheckPlugin(a, b, "plugin copy ctor");
+                CheckPlugin(a, b, "plugin copy ctor", plugin.name);
                 std::memset(a, 0, sizeof a);
                 std::memset(b, 0, sizeof b);
                 defFn[0](a);
                 defFn[1](b);
                 assignFn[0](a, source[0]);
                 assignFn[1](b, source[1]);
-                CheckPlugin(a, b, "plugin assignment");
+                CheckPlugin(a, b, "plugin assignment", plugin.name);
                 // destroy the default objects (no cache references in them)
                 std::memset(a, 0, sizeof a);
                 std::memset(b, 0, sizeof b);
@@ -654,6 +747,9 @@ int main(int argc, char** argv)
                 dtorFn[0](a);
                 dtorFn[1](b);
                 CheckPlugin(a, b, "plugin dtor");
+                CheckDelete(source[0], 2, 0, source[0]);
+                CheckDelete(source[1], 2, 0, source[1]);
+                CheckPlugin(source[0], source[1], "plugin deleting destructor");
             }
         }
 
@@ -678,10 +774,17 @@ int main(int argc, char** argv)
                 std::memset(b, 0, sizeof b);
                 ctor[0](a, 1, 1, 1, 1, 1);
                 ctor[1](b, 1, 1, 1, 1, 1);
-                CheckChunkCtor(a, b);
+                CheckChunkCtor(a, b, c);
+                CheckInitialize(a);
+                CheckInitialize(b);
                 dtorFn[0](a);
                 dtorFn[1](b);
-                CheckChunkDtor(a, b);
+                CheckChunkDtor(a, b, c);
+                ctor[0](a, 1, 1, 1, 1, 1);
+                ctor[1](b, 1, 1, 1, 1, 1);
+                CheckDelete(a, 1, 0, a);
+                CheckDelete(b, 1, 0, b);
+                CheckChunkDtor(a, b, c);
             }
         }
     }

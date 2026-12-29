@@ -4,8 +4,7 @@
 // Three capability codes (0x15, 0x11, 0x1b) are asked of the Display's virtual slot 0x1c, short-circuiting on the
 // first false. On failure the caller's PString is set to the plugin family's fallback material type; the original
 // writes the interned node by hand (destroy the old node, then lock, ++node refs, ++cache live refs, unlock), which
-// this unit repeats through the same PStringCache so the cache accounting stays identical. The fallback strings are
-// the module's exported UNDECORATED_TYPE objects, resolved from the renamed original at run time.
+// this unit repeats through the same PStringCache so the cache accounting stays identical.
 #include <jet/Render3DCoreMultiPass.h>
 
 #include <jet/PString.h>
@@ -14,10 +13,6 @@ namespace Jet {
 namespace MultiPass {
 
 namespace {
-
-constexpr const char* kFallbackNoTexture = "?UNDECORATED_TYPE@NoTextureMaterial@Jet@@2VPString@2@B";
-constexpr const char* kFallbackOneTexture = "?UNDECORATED_TYPE@OneTextureMaterial@Jet@@2VPString@2@B";
-constexpr const char* kFallbackBump = "?UNDECORATED_TYPE@MultiPassBumpMaterial@Jet@@2VPString@2@B";
 
 bool DisplaySupports(void* display, int capability)
 {
@@ -39,12 +34,11 @@ void AssignType(PString& out, const PString& type)
     out.node = node;
 }
 
-bool IsSupported(const char* fallback, void* display, PString& out)
+bool IsSupported(const PString& fallback, void* display, PString& out)
 {
     if (DisplaySupports(display, 0x15) && DisplaySupports(display, 0x11) && DisplaySupports(display, 0x1b))
         return true;
-    const PString* const type = static_cast<const PString*>(OriginalExport(fallback));
-    if (type) AssignType(out, *type);
+    AssignType(out, fallback);
     return false;
 }
 
@@ -60,7 +54,7 @@ namespace Leaves {
 bool r3d_u5b_supported_notexture(void* self, void* display, Jet::PString& out)
 {
     (void)self;
-    return Jet::MultiPass::IsSupported(Jet::MultiPass::kFallbackNoTexture, display, out);
+    return IsSupported(NoTextureMaterial::UNDECORATED_TYPE, display, out);
 }
 
 // 0x39910 is both MultiPassBumpMaterialPlugin::IsSupported and MultiPassOneTextureMaterialPlugin::IsSupported, and
@@ -68,13 +62,13 @@ bool r3d_u5b_supported_notexture(void* self, void* display, Jet::PString& out)
 bool r3d_u5b_supported_onetexture(void* self, void* display, Jet::PString& out)
 {
     (void)self;
-    return Jet::MultiPass::IsSupported(Jet::MultiPass::kFallbackOneTexture, display, out);
+    return IsSupported(OneTextureMaterial::UNDECORATED_TYPE, display, out);
 }
 
 bool r3d_u5b_supported_bumpspec(void* self, void* display, Jet::PString& out)
 {
     (void)self;
-    return Jet::MultiPass::IsSupported(Jet::MultiPass::kFallbackBump, display, out);
+    return IsSupported(MultiPassBumpMaterial::UNDECORATED_TYPE, display, out);
 }
 }  // namespace Leaves
 }  // namespace MultiPass

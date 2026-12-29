@@ -69,5 +69,5 @@
 ??0MultiPassBumpChunkT2@Jet@@QAE@IIIII@Z=?BumpChunkT2Ctor@LifeThunks@MultiPass@Jet@@QAEPAXIIIII@Z
 ??1MultiPassBumpChunkT@Jet@@UAE@XZ=?BumpChunkTDtor@LifeThunks@MultiPass@Jet@@QAEXXZ
 ??1MultiPassBumpChunkT2@Jet@@UAE@XZ=?BumpChunkT2Dtor@LifeThunks@MultiPass@Jet@@QAEXXZ
-?InitializeBuffers@MultiPassBumpChunkT@Jet@@UAA_NPAVDisplay@2@_N@Z=?BumpChunkTInitialize@LifeThunks@MultiPass@Jet@@QAE_NPAX_N@Z
-?InitializeBuffers@MultiPassBumpChunkT2@Jet@@UAA_NPAVDisplay@2@_N@Z=?BumpChunkTInitialize@LifeThunks@MultiPass@Jet@@QAE_NPAX_N@Z
+?InitializeBuffers@MultiPassBumpChunkT@Jet@@UAA_NPAVDisplay@2@_N@Z=?BumpChunkTInitialize@LifeThunks@MultiPass@Jet@@QAA_NPAX_N@Z
+?InitializeBuffers@MultiPassBumpChunkT2@Jet@@UAA_NPAVDisplay@2@_N@Z=?BumpChunkTInitialize@LifeThunks@MultiPass@Jet@@QAA_NPAX_N@Z

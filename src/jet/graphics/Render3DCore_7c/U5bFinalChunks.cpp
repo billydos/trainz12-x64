@@ -16,24 +16,6 @@ namespace Jet {
 namespace MultiPass {
 namespace Final {
 
-HMODULE SelfModule()
-{
-    static HMODULE module = [] {
-        HMODULE m = nullptr;
-        GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                           reinterpret_cast<LPCSTR>(&SelfModule), &m);
-        return m;
-    }();
-    return module;
-}
-
-void* Original(const char* name) { return OriginalExport(name); }
-
-void* Local(const char* name)
-{
-    return static_cast<void*>(GetProcAddress(SelfModule(), name));
-}
-
 namespace {
 
 constexpr unsigned int kPassStride = 0x104;
@@ -122,7 +104,7 @@ void __thiscall Thunks::LightRenderDtor()
 {
     unsigned char* const base = Bytes(this);
     // The original writes the class vftable first.
-    *reinterpret_cast<void**>(base) = Original("??_7MultiPassLightRender@Jet@@6B@");
+    *reinterpret_cast<void**>(base) = LocalExport("??_7MultiPassLightRender@Jet@@6B@");
 
     const unsigned int count = *reinterpret_cast<unsigned int*>(base + 0x08);
     unsigned char* const data = static_cast<unsigned char*>(*reinterpret_cast<void**>(base + 0x10));

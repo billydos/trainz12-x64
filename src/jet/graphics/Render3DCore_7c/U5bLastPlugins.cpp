@@ -1,552 +1,369 @@
-// Render3DCore_7c U5b last wave: the six multipass material plugins' factory, cache, light-render and built-in
-// program entries. The bodies follow 0x2f4c0..0x39620 of the original; the RenderSystem managers are reached
-// through their exported entry points.
+// Render3DCore_7c multipass plugin factories, vertex layouts and light passes (0x2f4c0..0x39620).
 #include "U5bLast.h"
 
 #include <jet/DynamicArray.h>
 #include <jet/GfxLanguage.h>
-#include <jet/PString.h>
+#include <jet/Render3DCoreCaches.h>
+#include <jet/VCall.h>
 
-#include <cstring>
-
-#include <windows.h>
-
-namespace Jet {
-namespace MultiPass {
-namespace Last {
-
-using Final::AddVBaseRef;
-using Final::Bytes;
-using Final::Local;
-using Final::Original;
-using Final::ReleaseVBaseRef;
-using Final::Thunks;
-
+namespace Jet::MultiPass::Last::Leaves {
 namespace {
 
-constexpr unsigned int kPluginBlendCache = 0x20;
-constexpr unsigned int kPluginChunkCache = 0x24;
-constexpr unsigned int kPluginLightRender0 = 0x28;
-constexpr unsigned int kPluginLightRender1 = 0x2c;
-constexpr unsigned int kPluginVertexType = 0x30;
-constexpr unsigned int kMlrAmbient = 0x08;
-constexpr unsigned int kMlrParallel = 0x14;
-constexpr unsigned int kMlrPoint = 0x20;
-constexpr unsigned int kMlrSpot = 0x2c;
-constexpr unsigned int kMlrCube = 0x38;
-constexpr unsigned int kMlrCubeSpot = 0x44;
+using Final::Bytes;
+using Final::Field;
 
-void* RenderSystemProc(const char* name)
+enum class Family { NoTexture, OneTexture, Bump, BumpSpec };
+enum Light : unsigned { Ambient, Parallel, Point, Spot, Cube, CubeSpot };
+
+// Four static registrations; both two-coordinate plugins use the same registry key.
+const PString bumpName("PNTA_FF"), bump2Name("PNTTA_FF"), bumpSpec2Name("PNTTA_FF"), oneTextureName("PNT_FF");
+
+void FixedVertexType(void* self, void* kernel, const PString& name, unsigned items)
 {
-    static HMODULE module = [] {
-        HMODULE m = GetModuleHandleA("RenderSystem_7c.dll");
-        if (!m) m = LoadLibraryA("RenderSystem_7c.dll");
-        return m;
-    }();
-    return module ? reinterpret_cast<void*>(GetProcAddress(module, name)) : nullptr;
+    auto& type = Field<VertexType*>(self, 0x30);
+    if (type) return;
+    type = VertexType::GetVertexType(name);
+    if (type) return;
+
+    type = new VertexType(static_cast<VertexTypeID>(99));
+    type->CreateStreams(1);
+    type->CreateItems(0, items);
+    const auto add = [&](int item, int count = -1, int dataType = 0) {
+        type->AddItem(0, static_cast<VertexItemType>(item), count, static_cast<DVertexItemDataType>(dataType),
+                      static_cast<VertexItemSemanticType>(1), PString(), -1, static_cast<VertexType::BoolEnum>(-1));
+    };
+    add(1);
+    add(4);
+    add(0xf);
+    if (items == 5) add(0x10);
+    if (items >= 4) add(0, 3, 7);
+    type->RegisterName(name);
+    VCall<void>(Field<Display*>(kernel, 0x7c), 0x38, type, nullptr, nullptr);
 }
-void* KernelStandardProc(const char* name)
+
+// 0x30fe0 / 0x362f0 / 0x393d0. The untextured plugin selects the by-ID overload (PN).
+bool LoadLightPrograms(Family family, void* render, void* kernel, const char* vp, const char* tc)
 {
-    static HMODULE module = [] {
-        HMODULE m = GetModuleHandleA("KernelStandard_7c.dll");
-        if (!m) m = LoadLibraryA("KernelStandard_7c.dll");
-        return m;
-    }();
-    return module ? reinterpret_cast<void*>(GetProcAddress(module, name)) : nullptr;
-}
-
-struct LightInitSpec {
-    unsigned int arrayOffset;
-    unsigned int ctorCounts[5];
-    int vpIndex;
-    int tc0Index;
-    int tc1Index;
-    const char* vpLiteral0;
-    const char* tcLiteral0;
-    const char* vpLiteral1;
-    const char* tcLiteral1;
-    unsigned int properties[4][3];
-    unsigned int propertyCount;
-};
-
-const LightInitSpec kAmbientSpec = {kMlrAmbient, {1, 0, 0, 0, 0}, 0, 5, 6, nullptr, nullptr, nullptr, nullptr,
-                                    {{3, 4, 0}}, 1};
-const LightInitSpec kParallelSpec = {kMlrParallel, {0, 1, 0, 0, 0}, 1, 7, 8, nullptr, nullptr, nullptr, nullptr,
-                                     {{0x12, 7, 0}}, 1};
-const LightInitSpec kPointSpec = {kMlrPoint, {0, 0, 1, 0, 0}, 2, 9, 10, nullptr, nullptr, nullptr, nullptr,
-                                  {{0x13, 5, 0}, {0x15, 6, 0}}, 2};
-const LightInitSpec kSpotSpec = {kMlrSpot, {0, 0, 0, 1, 0}, 3, 11, 12, nullptr, nullptr, nullptr, nullptr,
-                                 {{0x13, 5, 0}, {0x15, 6, 0}, {0x16, 9, 0}}, 3};
-const LightInitSpec kCubeSpec = {kMlrCube, {0, 0, 0, 0, 1}, 4, 13, 14, nullptr, nullptr, nullptr, nullptr,
-                                 {{0x13, 5, 1}, {0x15, 6, 1}, {0x17, 9, 1}}, 3};
-const LightInitSpec kCubeSpotSpec = {kMlrCubeSpot, {0, 0, 0, 0, 1}, 3, 11, 12, nullptr, nullptr, nullptr, nullptr,
-                                     {{0x13, 5, 1}, {0x15, 6, 1}, {0x17, 9, 1}}, 3};
-
-const LightInitSpec kNoTexAmbient = {kMlrAmbient, {1, 0, 0, 0, 0}, -1, -1, -1,
-                                     "MPNoTexMat_AmbientLight", "noTex_AmbientLight",
-                                     "MPNoTexMat_AmbientLight", "noTex_AmbientLightx2", {{3, 4, 0}}, 1};
-const LightInitSpec kNoTexParallel = {kMlrParallel, {0, 1, 0, 0, 0}, -1, -1, -1,
-                                      "MPNoTexMat_AmbientLight", "noTex_ParallelLight",
-                                      "MPNoTexMat_AmbientLight", "noTex_ParallelLightx2",
-                                      {{0xe, 4, 1}, {0x12, 7, 0}, {0xd, 8, 0}}, 3};
-const LightInitSpec kNoTexPoint = {kMlrPoint, {0, 0, 1, 0, 0}, -1, -1, -1,
-                                   "MPNoTexMat_PointLight", "noTex_PointLight", "MPNoTexMat_PointLightx2",
-                                   "noTex_PointLight", {{0x13, 5, 0}, {0x15, 6, 0}}, 2};
-const LightInitSpec kNoTexSpot = {kMlrSpot, {0, 0, 0, 1, 0}, -1, -1, -1,
-                                  "MPNoTexMat_SpotLight", "noTex_SpotLight", "MPNoTexMat_SpotLightx2",
-                                  "noTex_SpotLight", {{0x13, 5, 0}, {0x15, 6, 0}, {0x16, 9, 0}}, 3};
-const LightInitSpec kNoTexCube = {kMlrCube, {0, 0, 0, 0, 1}, -1, -1, -1,
-                                  "MPNoTexMat_CubeMapLight", "noTex_CubeMapLight", "MPNoTexMat_CubeMapLightx2",
-                                  "noTex_CubeMapLight", {{0x13, 5, 1}, {0x15, 6, 1}, {0x17, 9, 1}}, 3};
-const LightInitSpec kNoTexCubeSpot = {kMlrCubeSpot, {0, 0, 0, 0, 1}, -1, -1, -1,
-                                      "MPNoTexMat_SpotLight", "noTex_SpotLight", "MPNoTexMat_SpotLightx2",
-                                      "noTex_SpotLight", {{0x13, 5, 1}, {0x15, 6, 1}, {0x17, 9, 1}}, 3};
-
-const LightInitSpec kOneTexParallel = {kMlrParallel, {0, 1, 0, 0, 0}, 1, 7, 8, nullptr, nullptr, nullptr, nullptr,
-                                       {{0xe, 4, 1}, {0x12, 7, 0}, {0xd, 8, 0}}, 3};
-const LightInitSpec kBumpSpecParallel = {kMlrParallel, {0, 1, 0, 0, 0}, 1, 7, 8, nullptr, nullptr, nullptr, nullptr,
-                                         {{0x12, 7, 0}, {0x14, 0xd, 0}}, 2};
-const LightInitSpec kBumpSpecPoint = {kMlrPoint, {0, 0, 1, 0, 0}, 2, 9, 10, nullptr, nullptr, nullptr, nullptr,
-                                      {{0x13, 5, 0}, {0x15, 6, 0}, {0x14, 0xd, 0}}, 3};
-
-void AppendMPLightRender(void* arrayAddress, void* render)
-{
-    unsigned char* const a = static_cast<unsigned char*>(arrayAddress);
-    unsigned int& count = *reinterpret_cast<unsigned int*>(a);
-    unsigned int& capacity = *reinterpret_cast<unsigned int*>(a + 4);
-    void** const dataSlot = reinterpret_cast<void**>(a + 8);
-    if (count + 1 > capacity) {
-        const unsigned int next = (count + 1 + 2) / 3 * 3;
-        void* const block = Alloc::New(next * 4);
-        if (*dataSlot && count) std::memcpy(block, *dataSlot, count * 4);
-        if (*dataSlot) Alloc::Delete(*dataSlot);
-        *dataSlot = block;
-        capacity = next;
+    VertexProgram* program = nullptr;
+    TextureCombiner* combiner = nullptr;
+    if (vp || tc) {
+        if (!kernel) return false;
+        auto* display = Field<Display*>(kernel, 0x7c);
+        if (!display) return false;
+        auto* rk = static_cast<RenderKernel*>(kernel);
+        if (vp) {
+            auto* manager = VCall<VertexProgramManager*>(display, 0x140);
+            if (!manager) return false;
+            const PString file(family == Family::NoTexture ? kNotexturePrograms[0].name :
+                               family == Family::OneTexture ? kOnetexturePrograms[0].name : kBumpPrograms[0].name);
+            const PString name(vp);
+            const auto result = family == Family::NoTexture
+                ? manager->Create(rk, program, static_cast<VertexTypeID>(2), false, name, file, nullptr, nullptr)
+                : manager->Create(rk, program, nullptr, false, name, file, nullptr, nullptr);
+            if (result.code) return false;
+        }
+        if (tc) {
+            auto* manager = VCall<TextureCombinerManager*>(display, 0x138);
+            // Failure returns immediately, even when the vertex manager already handed out a program.
+            if (!manager || manager->Create(rk, combiner, PString(tc), nullptr).code) return false;
+        }
     }
-    static_cast<void**>(*dataSlot)[count] = render;
-    ++count;
-}
-
-bool CallLoadLightPrograms(void* plugin, void* render, void* kernel, const char* vp, const char* tc, bool swap)
-{
-    using Fn = bool(__cdecl*)(void*, void*, void*, const char*, const char*);
-    void** const vtable = *reinterpret_cast<void***>(plugin);
-    // NoTexture's body passes the two names in the opposite slots (its leaf puts the combiner fourth).
-    return swap ? reinterpret_cast<Fn>(vtable[0x40 / 4])(plugin, render, kernel, tc, vp)
-                : reinterpret_cast<Fn>(vtable[0x40 / 4])(plugin, render, kernel, vp, tc);
-}
-
-const char* NameFor(void* plugin, int index, const char* literal)
-{
-    if (index < 0) return literal;
-    return *reinterpret_cast<const char* const*>(Bytes(plugin) + 0x34 + index * 4);
-}
-
-bool InitializeLightType(void* plugin, void* kernel, const LightInitSpec& spec)
-{
-    void* const firstArray = *reinterpret_cast<void* const*>(Bytes(plugin) + kPluginLightRender0);
-    void* const secondArray = *reinterpret_cast<void* const*>(Bytes(plugin) + kPluginLightRender1);
-    if (!firstArray || !secondArray) return false;
-
-    void* const first = NewMultiPassLightRender(spec.ctorCounts[0], spec.ctorCounts[1], spec.ctorCounts[2],
-                                                spec.ctorCounts[3], spec.ctorCounts[4]);
-    if (!first) return false;
-    AppendMPLightRender(Bytes(firstArray) + spec.arrayOffset, first);
-    if (!CallLoadLightPrograms(plugin, first, kernel, NameFor(plugin, spec.vpIndex, spec.vpLiteral0),
-                               NameFor(plugin, spec.tc0Index, spec.tcLiteral0), spec.vpIndex < 0))
-        return false;
-    for (unsigned int i = 0; i < spec.propertyCount; ++i)
-        AddVPProperty(first, spec.properties[i][0], spec.properties[i][1], spec.properties[i][2]);
-
-    void* const second = NewMultiPassLightRender(spec.ctorCounts[0], spec.ctorCounts[1], spec.ctorCounts[2],
-                                                 spec.ctorCounts[3], spec.ctorCounts[4]);
-    if (!second) return false;
-    AppendMPLightRender(Bytes(secondArray) + spec.arrayOffset, second);
-    if (!CallLoadLightPrograms(plugin, second, kernel, NameFor(plugin, spec.vpIndex, spec.vpLiteral1),
-                               NameFor(plugin, spec.tc1Index, spec.tcLiteral1), spec.vpIndex < 0))
-        return false;
-    for (unsigned int i = 0; i < spec.propertyCount; ++i)
-        AddVPProperty(second, spec.properties[i][0], spec.properties[i][1], spec.properties[i][2]);
+    static_cast<Final::Thunks*>(render)->CreateNewLightPass(program, combiner);
+    Final::ReleaseVBaseRef(program, 4);
+    Final::ReleaseVBaseRef(combiner, 4);
     return true;
 }
 
-void* EnsureCache(void* manager, const char* idName, unsigned int size, const char* ctorName, void** slot)
+void RegisterPrograms(void* self, const BuiltInProgram* programs, unsigned count)
 {
-    using FindFn = void*(__cdecl*)(void*, const void*);
-    using AddFn = void(__cdecl*)(void*, void*);
-    using CtorFn = void*(__thiscall*)(void*);
-    static FindFn find = reinterpret_cast<FindFn>(
-        RenderSystemProc("?FindCache@RenderingCacheManager@Jet@@QAAPAVRenderingCache@2@ABVPString@2@@Z"));
-    static AddFn add =
-        reinterpret_cast<AddFn>(RenderSystemProc("?AddCache@RenderingCacheManager@Jet@@QAAXPAVRenderingCache@2@@Z"));
-    if (!find || !add) return *slot;
-    void* const id = Local(idName);
-    if (!id) return *slot;
-    void* cache = find(manager, id);
-    if (cache) {
-        AddVBaseRef(cache, 0xc);
-    } else {
-        void* const memory = Alloc::New(size);
-        CtorFn ctor = reinterpret_cast<CtorFn>(Local(ctorName));
-        if (!ctor) ctor = reinterpret_cast<CtorFn>(Original(ctorName));
-        cache = (memory && ctor) ? ctor(memory) : nullptr;
-        if (!cache) return nullptr;
-        add(manager, cache);
-    }
-    *slot = cache;
-    return cache;
-}
-
-void* CreateMaterial(PluginFamilyId familyId, void* manager, void* plugin)
-{
-    const PluginFamily& family = Family(familyId);
-    void* const memory = Alloc::New(family.materialSize);
-    if (!memory) return nullptr;
-    void* const chunk = *reinterpret_cast<void* const*>(Bytes(manager) + 0x24);
-    void* const blend = *reinterpret_cast<void* const*>(Bytes(manager) + 0x20);
-    void* const light0 = *reinterpret_cast<void* const*>(Bytes(manager) + 0x28);
-    void* const light1 = *reinterpret_cast<void* const*>(Bytes(manager) + 0x2c);
-    void* const vertexType = *reinterpret_cast<void* const*>(Bytes(manager) + 0x30);
-
-    using Ctor5 = void*(__thiscall*)(void*, void*, void*, void*, void*, void*, int);
-    using Ctor6 = void*(__thiscall*)(void*, void*, void*, void*, void*, void*, void*, int);
-    void* material = nullptr;
-    if (family.materialHasVertexType) {
-        Ctor6 ctor = reinterpret_cast<Ctor6>(Local(family.materialCtor));
-        if (!ctor) ctor = reinterpret_cast<Ctor6>(Original(family.materialCtor));
-        if (ctor) material = ctor(memory, manager, chunk, blend, light0, light1, vertexType, 1);
-    } else {
-        Ctor5 ctor = reinterpret_cast<Ctor5>(Local(family.materialCtor));
-        if (!ctor) ctor = reinterpret_cast<Ctor5>(Original(family.materialCtor));
-        if (ctor) material = ctor(memory, manager, chunk, blend, light0, light1, 1);
-    }
-    if (!material) return nullptr;
-
-    using AssignFn = void(__cdecl*)(void*, const void*);
-    static AssignFn assign = reinterpret_cast<AssignFn>(
-        KernelStandardProc("?Assign@PluginInstance@Jet@@AAEXPBVPluginFactory@2@@Z"));
-    if (!assign) {
-        HMODULE kernel = GetModuleHandleA("Kernel_7c.dll");
-        if (!kernel) kernel = LoadLibraryA("Kernel_7c.dll");
-        if (kernel)
-            assign = reinterpret_cast<AssignFn>(
-                GetProcAddress(kernel, "?Assign@PluginInstance@Jet@@AAEXPBVPluginFactory@2@@Z"));
-    }
-    if (assign) assign(Bytes(material) + 4, plugin);
-    return material;
-}
-
-void* CreateInstance(PluginFamilyId familyId, void* self, void* manager, void* kernel)
-{
-    using InitBoolFn = bool(__cdecl*)(void*, void*);
-    using InitVoidFn = void(__cdecl*)(void*, void*);
-    void** const vtable = *reinterpret_cast<void***>(self);
-    if (!reinterpret_cast<InitBoolFn>(vtable[0x18 / 4])(self, kernel)) return nullptr;
-    reinterpret_cast<InitVoidFn>(vtable[0x20 / 4])(self, kernel);
-    if (!reinterpret_cast<InitBoolFn>(vtable[0x1c / 4])(self, kernel)) return nullptr;
-    return CreateMaterial(familyId, manager, self);
-}
-
-void DelegateFixedVertexType(void* self, void* kernel, const char* name)
-{
-    using Fn = void(__cdecl*)(void*, void*);
-    Fn fn = reinterpret_cast<Fn>(Original(name));
-    if (fn) fn(self, kernel);
-}
-
-void ReplayPrograms(void* self, const BuiltInProgram* programs, unsigned int count, bool nameTable)
-{
-    using RegisterFn = void(__cdecl*)(const PString*, const char*);
-    static RegisterFn registerVertex = reinterpret_cast<RegisterFn>(
-        RenderSystemProc("?RegisterBuiltInPrograms@VertexProgramManager@Jet@@SAXABVPString@2@PBD@Z"));
-    static RegisterFn registerCombiner = reinterpret_cast<RegisterFn>(
-        RenderSystemProc("?RegisterBuiltInPrograms@TextureCombinerManager@Jet@@SAXABVPString@2@PBD@Z"));
-    unsigned int tcIndex = 0;
-    for (unsigned int i = 0; i < count; ++i) {
-        const BuiltInProgram& program = programs[i];
-        const char* name = program.name;
+    unsigned slot = 0x48;
+    for (unsigned i = 0; i < count; ++i) {
+        const auto& program = programs[i];
         if (program.vertex) {
-            if (registerVertex) {
-                PString text(name);
-                registerVertex(&text, program.text);
-            }
+            VertexProgramManager::RegisterBuiltInPrograms(PString(program.name), program.text);
         } else {
-            if (!name && nameTable) name = *reinterpret_cast<const char* const*>(Bytes(self) + 0x48 + tcIndex * 4);
-            ++tcIndex;
-            if (registerCombiner && name) {
-                PString text(name);
-                registerCombiner(&text, program.text);
-            }
+            const char* name = program.name ? program.name : Field<const char*>(self, slot);
+            TextureCombinerManager::RegisterBuiltInPrograms(PString(name), program.text);
+            slot += 4;
         }
     }
 }
 
-}  // namespace
-
-const PluginFamily& Family(PluginFamilyId id)
+bool LoadPass(void* self, void* render, void* kernel, Family family, Light light, unsigned intensity)
 {
-    static const PluginFamily families[kFamilyCount] = {
-        {0xd0,
-         "??0MultiPassNoTextureMaterial@Jet@@QAE@PAVMaterialManager@1@PAVMaterialChunkCache@1@"
-         "PAVAlphaBlendCache@1@PAUMPLightRender@MultiPassRenderState@1@3@Z",
-         false},
-        {0xdc,
-         "??0MultiPassOneTextureMaterial@Jet@@QAE@PAVMaterialManager@1@PAVMaterialChunkCache@1@"
-         "PAVAlphaBlendCache@1@PAUMPLightRender@MultiPassRenderState@1@3PAVVertexType@1@@Z",
-         true},
-        {0xe0,
-         "??0MultiPassBumpMaterial@Jet@@QAE@PAVMaterialManager@1@PAVMaterialChunkCache@1@"
-         "PAVAlphaBlendCache@1@PAUMPLightRender@MultiPassRenderState@1@3PAVVertexType@1@@Z",
-         true},
-        {0xe0,
-         "??0MultiPassBumpSpecMaterial@Jet@@QAE@PAVMaterialManager@1@PAVMaterialChunkCache@1@"
-         "PAVAlphaBlendCache@1@PAUMPLightRender@MultiPassRenderState@1@3PAVVertexType@1@@Z",
-         true},
-        {0xe0,
-         "??0MultiPassBump2Material@Jet@@QAE@PAVMaterialManager@1@PAVMaterialChunkCache@1@"
-         "PAVAlphaBlendCache@1@PAUMPLightRender@MultiPassRenderState@1@3PAVVertexType@1@@Z",
-         true},
-        {0xe0,
-         "??0MultiPassBumpSpec2Material@Jet@@QAE@PAVMaterialManager@1@PAVMaterialChunkCache@1@"
-         "PAVAlphaBlendCache@1@PAUMPLightRender@MultiPassRenderState@1@3PAVVertexType@1@@Z",
-         true},
-    };
-    return families[id];
+    const unsigned index = light == CubeSpot ? Spot : light;
+    if (family == Family::NoTexture) {
+        static const char* const vertex[][2] = {
+            {"noTex_AmbientLight", "noTex_AmbientLightx2"}, {"noTex_ParallelLight", "noTex_ParallelLightx2"},
+            {"noTex_PointLight", "noTex_PointLight"}, {"noTex_SpotLight", "noTex_SpotLight"},
+            {"noTex_CubeMapLight", "noTex_CubeMapLight"}};
+        static const char* const combiner[][2] = {
+            {"MPNoTexMat_AmbientLight", "MPNoTexMat_AmbientLight"}, {"MPNoTexMat_AmbientLight", "MPNoTexMat_AmbientLight"},
+            {"MPNoTexMat_PointLight", "MPNoTexMat_PointLightx2"}, {"MPNoTexMat_SpotLight", "MPNoTexMat_SpotLightx2"},
+            {"MPNoTexMat_CubeMapLight", "MPNoTexMat_CubeMapLightx2"}};
+        return LoadLightPrograms(family, render, kernel, vertex[index][intensity], combiner[index][intensity]);
+    }
+    const auto vp = Field<const char*>(self, 0x34 + index * 4);
+    const auto tc = Field<const char*>(self, 0x48 + (index * 2 + intensity) * 4);
+    if (family == Family::OneTexture) return LoadLightPrograms(family, render, kernel, vp, tc);
+    return VCall<bool>(self, 0x40, render, kernel, vp, tc);
 }
 
-void* NewMPLightRender()
+// The two intensity variants share the geometry and texture bindings but not the light colour registers.
+void ConfigurePass(void* render, Family family, Light light, unsigned intensity)
 {
-    unsigned char* const self = static_cast<unsigned char*>(Alloc::New(0x50));
-    if (!self) return nullptr;
-    *reinterpret_cast<void**>(self) = Original("??_7MPLightRender@MultiPassRenderState@Jet@@6B@");
-    *reinterpret_cast<int*>(self + 4) = 1;
-    std::memset(self + 8, 0, 0x48);
-    return self;
+    using Property = void(__thiscall*)(void*, unsigned, unsigned, unsigned);
+    using Texture = void(__thiscall*)(void*, int, unsigned);
+    using Scissor = void(__thiscall*)(void*, unsigned);
+    static const auto vp = reinterpret_cast<Property>(
+        LocalExport("?AddVPProperty@MultiPassLightRender@Jet@@QAEXW4MP_RenderProperties@2@II@Z"));
+    static const auto tc = reinterpret_cast<Property>(
+        LocalExport("?AddTCProperty@MultiPassLightRender@Jet@@QAEXW4MP_RenderProperties@2@II@Z"));
+    static const auto texture = reinterpret_cast<Texture>(LocalExport("?AddTexture@MultiPassLightRender@Jet@@QAEXHI@Z"));
+    static const auto scissor = reinterpret_cast<Scissor>(LocalExport("?AddScissorLight@MultiPassLightRender@Jet@@QAEXI@Z"));
+    const bool plain = family == Family::NoTexture;
+    const bool bump = family == Family::Bump || family == Family::BumpSpec;
+    const unsigned diffuse = intensity ? 14 : 10;
+    const unsigned ambient = intensity ? 13 : 9;
+    if (light == Ambient) {
+        vp(render, intensity ? 3 : 1, 4, 0);
+    } else if (light == Parallel) {
+        if (!bump) vp(render, diffuse, 4, 0);
+        vp(render, 18, 7, 0);
+        if (!bump) vp(render, ambient, 8, 0);
+    } else {
+        scissor(render, 0);
+        vp(render, 19, 5, 0);
+        vp(render, 21, 6, 0);
+        if (light == Spot) vp(render, 22, 9, 0);
+        if (light == Cube || light == CubeSpot) vp(render, 23, 9, 0);
+    }
+    if (family == Family::BumpSpec) vp(render, 20, 13, 0);
+    if (light >= Point || (bump && light == Parallel)) {
+        tc(render, diffuse, 0, 0);
+        tc(render, ambient, 1, 0);
+        if (family == Family::BumpSpec) tc(render, 16, 2, 0);
+        if (light == Cube) tc(render, 24, plain ? 1 : 2, 0);
+        if (light == CubeSpot) tc(render, 24, 3, 0);
+    }
+
+    if (!plain) texture(render, 0, 0);
+    if (bump && light != Ambient && light != Cube) texture(render, 1, 1);
+    if (family == Family::BumpSpec) {
+        texture(render, 2, 2);
+        texture(render, 2, 3);
+    } else if (light == Point || light == Spot || light == CubeSpot) {
+        if (plain) {
+            texture(render, 0, 1);
+            texture(render, 0, 2);
+            if (light == Spot) texture(render, 1, 3);
+        } else {
+            if (!bump) texture(render, 1, 2);
+            if (light != CubeSpot) texture(render, (bump ? 2 : 1) + (light == Spot), 3);
+        }
+    }
 }
 
-void* NewMultiPassLightRender(unsigned int a, unsigned int b, unsigned int c, unsigned int d, unsigned int e)
+bool InitializeLight(void* self, void* kernel, Family family, Light light)
 {
-    unsigned char* const self = static_cast<unsigned char*>(Alloc::New(0x38));
-    if (!self) return nullptr;
-    *reinterpret_cast<void**>(self) = Original("??_7MultiPassLightRender@Jet@@6B@");
-    *reinterpret_cast<int*>(self + 4) = 1;
-    std::memset(self + 8, 0, 0x18);
-    *reinterpret_cast<unsigned int*>(self + 0x20) = a;
-    *reinterpret_cast<unsigned int*>(self + 0x24) = c;
-    *reinterpret_cast<unsigned int*>(self + 0x28) = d;
-    *reinterpret_cast<unsigned int*>(self + 0x2c) = b;
-    *reinterpret_cast<unsigned int*>(self + 0x30) = e;
-    *reinterpret_cast<unsigned int*>(self + 0x34) = a + b + c + d + e;
-    return self;
-}
-
-void AddVPProperty(void* lightRender, unsigned int property, unsigned int value, unsigned int which)
-{
-    unsigned char* const self = static_cast<unsigned char*>(lightRender);
-    const unsigned int passes = *reinterpret_cast<unsigned int*>(self + 8);
-    unsigned char* const pass =
-        static_cast<unsigned char*>(*reinterpret_cast<void**>(self + 0x10)) + (passes - 1) * 0x104;
-    Array<PropertyPair, 5>* const array =
-        reinterpret_cast<Array<PropertyPair, 5>*>(pass + 0x0c + which * 0x0c);
-    array->Reserve(array->count + 1);
-    array->data[array->count].property = property;
-    array->data[array->count].value = value;
-    ++array->count;
-}
-
-void AddTCProperty(void* lightRender, unsigned int property, unsigned int value, unsigned int which)
-{
-    unsigned char* const self = static_cast<unsigned char*>(lightRender);
-    const unsigned int passes = *reinterpret_cast<unsigned int*>(self + 8);
-    unsigned char* const pass =
-        static_cast<unsigned char*>(*reinterpret_cast<void**>(self + 0x10)) + (passes - 1) * 0x104;
-    Array<PropertyPair, 5>* const array =
-        reinterpret_cast<Array<PropertyPair, 5>*>(pass + 0x84 + which * 0x0c);
-    array->Reserve(array->count + 1);
-    array->data[array->count].property = property;
-    array->data[array->count].value = value;
-    ++array->count;
-}
-
-void AppendLightRenderItem(void* arrayAddress, void* render) { AppendMPLightRender(arrayAddress, render); }
-
-void* VtableCall(void* object, unsigned int slot)
-{
-    using Fn = void* (__cdecl*)(void*);
-    return reinterpret_cast<Fn>((*reinterpret_cast<void***>(object))[slot / 4])(object);
-}
-
-// ---------------------------------------------------------------------------------------------------------------
-// The exported entries.
-
-void* __cdecl PluginCreateNoTexture(void* self, void* manager, void* kernel)
-{
-    return CreateInstance(kNoTextureFamily, self, manager, kernel);
-}
-void* __cdecl PluginCreateOneTexture(void* self, void* manager, void* kernel)
-{
-    return CreateInstance(kOneTextureFamily, self, manager, kernel);
-}
-void* __cdecl PluginCreateBump(void* self, void* manager, void* kernel)
-{
-    return CreateInstance(kBumpFamily, self, manager, kernel);
-}
-void* __cdecl PluginCreateBump2(void* self, void* manager, void* kernel)
-{
-    return CreateInstance(kBump2Family, self, manager, kernel);
-}
-void* __cdecl PluginCreateBumpSpec(void* self, void* manager, void* kernel)
-{
-    return CreateInstance(kBumpSpecFamily, self, manager, kernel);
-}
-void* __cdecl PluginCreateBumpSpec2(void* self, void* manager, void* kernel)
-{
-    return CreateInstance(kBumpSpec2Family, self, manager, kernel);
-}
-
-bool __cdecl PluginInitializeCaches(void* self, void* kernel)
-{
-    if (!kernel) return false;
-    void* const manager = *reinterpret_cast<void* const*>(Bytes(kernel) + 0x6c);
-    unsigned char* const plugin = Bytes(self);
-    if (!EnsureCache(manager, "?AlphaBlendCacheID@AlphaBlendCache@Jet@@2VPString@2@A", 0x80,
-                     "??0AlphaBlendCache@Jet@@QAE@XZ", reinterpret_cast<void**>(plugin + kPluginBlendCache)))
-        return false;
-    if (!EnsureCache(manager, "?MaterialChunkCacheID@MaterialChunkCache@Jet@@2VPString@2@A", 0xd2c,
-                     "??0MaterialChunkCache@Jet@@QAE@XZ", reinterpret_cast<void**>(plugin + kPluginChunkCache)))
-        return false;
+    using Ctor = void*(__thiscall*)(void*, unsigned, unsigned, unsigned, unsigned, unsigned);
+    static const auto ctor = reinterpret_cast<Ctor>(LocalExport("??0MultiPassLightRender@Jet@@QAE@IIIII@Z"));
+    auto* const first = Field<MPLightRenderLayout*>(self, 0x28);
+    auto* const second = Field<MPLightRenderLayout*>(self, 0x2c);
+    for (unsigned i = 0; i < 2; ++i) {
+        void* const memory = Alloc::New(sizeof(LightRenderLayout));
+        void* const render = memory ? ctor(memory, light == Ambient, light == Parallel, light == Point,
+                                           light == Spot, light == Cube || light == CubeSpot) : nullptr;
+        auto& array = (i ? second : first)->arrays[light];
+        reinterpret_cast<Array<void*, 3>&>(array).Add(render);
+        if (!LoadPass(self, render, kernel, family, light, i)) return false;
+        ConfigurePass(render, family, light, i);
+    }
     return true;
 }
 
-bool __cdecl PluginInitializeLightRenders(void* self, void* kernel)
+MPLightRenderLayout* NewMPLightRender()
 {
-    unsigned char* const plugin = Bytes(self);
-    if (*reinterpret_cast<void**>(plugin + kPluginLightRender0) &&
-        *reinterpret_cast<void**>(plugin + kPluginLightRender1))
-        return true;
-
-    using InitBoolFn = bool(__cdecl*)(void*, void*);
-    using InitVoidFn = void(__cdecl*)(void*, void*);
-    void** const vtable = *reinterpret_cast<void***>(self);
-    reinterpret_cast<InitVoidFn>(vtable[0x24 / 4])(self, kernel);
-
-    *reinterpret_cast<void**>(plugin + kPluginLightRender0) = NewMPLightRender();
-    *reinterpret_cast<void**>(plugin + kPluginLightRender1) = NewMPLightRender();
-
-    static const unsigned int kSlots[6] = {0x28, 0x2c, 0x30, 0x34, 0x38, 0x3c};
-    bool ok = true;
-    for (unsigned int i = 0; i < 6 && ok; ++i)
-        ok = reinterpret_cast<InitBoolFn>(vtable[kSlots[i] / 4])(self, kernel);
-    if (ok) return true;
-
-    ReleaseVBaseRef(*reinterpret_cast<void**>(plugin + kPluginLightRender0), 4);
-    ReleaseVBaseRef(*reinterpret_cast<void**>(plugin + kPluginLightRender1), 4);
-    *reinterpret_cast<void**>(plugin + kPluginLightRender0) = nullptr;
-    *reinterpret_cast<void**>(plugin + kPluginLightRender1) = nullptr;
-    return false;
+    using Ctor = MPLightRenderLayout*(__thiscall*)(void*);
+    static const auto ctor = reinterpret_cast<Ctor>(LocalExport("??0MPLightRender@MultiPassRenderState@Jet@@QAE@XZ"));
+    void* memory = Alloc::New(sizeof(MPLightRenderLayout));
+    return memory ? ctor(memory) : nullptr;
 }
 
-void __cdecl PluginInitializeFixedVertexType(void* self, void* kernel)
+bool InitializeLightRenders(void* self, void* kernel, Family family)
 {
-    DelegateFixedVertexType(self, kernel,
-                            "?InitializeFixedVertexType@MultiPassBumpMaterialPlugin@Jet@@MBAXPAVRenderKernel@2@@Z");
-}
-
-bool __cdecl PluginInitAmbientNoTexture(void* self, void* kernel)
-{
-    return InitializeLightType(self, kernel, kNoTexAmbient);
-}
-bool __cdecl PluginInitAmbient(void* self, void* kernel) { return InitializeLightType(self, kernel, kAmbientSpec); }
-bool __cdecl PluginInitParallelNoTexture(void* self, void* kernel)
-{
-    return InitializeLightType(self, kernel, kNoTexParallel);
-}
-bool __cdecl PluginInitParallelOneTexture(void* self, void* kernel)
-{
-    return InitializeLightType(self, kernel, kOneTexParallel);
-}
-bool __cdecl PluginInitParallelBump(void* self, void* kernel)
-{
-    return InitializeLightType(self, kernel, kParallelSpec);
-}
-bool __cdecl PluginInitParallelBumpSpec(void* self, void* kernel)
-{
-    return InitializeLightType(self, kernel, kBumpSpecParallel);
-}
-bool __cdecl PluginInitPointNoTexture(void* self, void* kernel)
-{
-    return InitializeLightType(self, kernel, kNoTexPoint);
-}
-bool __cdecl PluginInitPointOneTexture(void* self, void* kernel)
-{
-    return InitializeLightType(self, kernel, kPointSpec);
-}
-bool __cdecl PluginInitPointBump(void* self, void* kernel)
-{
-    return InitializeLightType(self, kernel, kPointSpec);
-}
-bool __cdecl PluginInitPointBumpSpec(void* self, void* kernel)
-{
-    return InitializeLightType(self, kernel, kBumpSpecPoint);
-}
-bool __cdecl PluginInitSpotNoTexture(void* self, void* kernel)
-{
-    return InitializeLightType(self, kernel, kNoTexSpot);
-}
-bool __cdecl PluginInitSpot(void* self, void* kernel) { return InitializeLightType(self, kernel, kSpotSpec); }
-bool __cdecl PluginInitCubeNoTexture(void* self, void* kernel)
-{
-    return InitializeLightType(self, kernel, kNoTexCube);
-}
-bool __cdecl PluginInitCube(void* self, void* kernel) { return InitializeLightType(self, kernel, kCubeSpec); }
-bool __cdecl PluginInitCubeSpotNoTexture(void* self, void* kernel)
-{
-    return InitializeLightType(self, kernel, kNoTexCubeSpot);
-}
-bool __cdecl PluginInitCubeSpot(void* self, void* kernel)
-{
-    return InitializeLightType(self, kernel, kCubeSpotSpec);
-}
-
-bool __cdecl PluginLoadLightPrograms(void* self, void* lightRender, void* kernel, const char* name,
-                                     const char* combinerName)
-{
-    if (!name && !combinerName) {
-        reinterpret_cast<Thunks*>(lightRender)->CreateNewLightPass(nullptr, nullptr);
-        return true;
+    auto& first = Field<MPLightRenderLayout*>(self, 0x28);
+    auto& second = Field<MPLightRenderLayout*>(self, 0x2c);
+    if (first && second) return true;
+    VCall<void>(self, family == Family::Bump ? 0x24 : family == Family::OneTexture ? 0x20 : 0x18);
+    first = NewMPLightRender();
+    second = NewMPLightRender();
+    for (unsigned i = 0; i < 6; ++i) {
+        const bool ok = family == Family::Bump ? VCall<bool>(self, 0x28 + i * 4, kernel)
+                                               : InitializeLight(self, kernel, family, static_cast<Light>(i));
+        if (!ok) {
+            reinterpret_cast<ReferenceCount*>(first)->ReleaseReference();
+            reinterpret_cast<ReferenceCount*>(second)->ReleaseReference();
+            first = second = nullptr;
+            return false;
+        }
     }
-    using Fn = bool(__cdecl*)(void*, void*, void*, const char*, const char*);
-    Fn fn = reinterpret_cast<Fn>(
-        Original("?LoadLightPrograms@MultiPassBumpMaterialPlugin@Jet@@MBA_NPAVMultiPassLightRender@2@"
-                 "PAVRenderKernel@2@PBD2@Z"));
-    if (fn) return fn(self, lightRender, kernel, name, combinerName);
-    fn = reinterpret_cast<Fn>(
-        Original("?LoadLightPrograms@MultiPassNoTextureMaterialPlugin@Jet@@IBA_NPAVMultiPassLightRender@2@"
-                 "PAVRenderKernel@2@PBD2@Z"));
-    if (fn) return fn(self, lightRender, kernel, name, combinerName);
-    fn = reinterpret_cast<Fn>(
-        Original("?LoadLightPrograms@MultiPassOneTextureMaterialPlugin@Jet@@IBA_NPAVMultiPassLightRender@2@"
-                 "PAVRenderKernel@2@PBD2@Z"));
-    return fn ? fn(self, lightRender, kernel, name, combinerName) : false;
+    return true;
 }
 
-void __cdecl PluginRegisterProgramsNoTexture(void* self)
+template <class Cache>
+void EnsureCache(RenderingCache*& slot, RenderingCacheManager* manager, const PString& id)
 {
-    ReplayPrograms(self, kNotexturePrograms, kNotextureProgramCount, false);
-}
-void __cdecl PluginRegisterProgramsOneTexture(void* self)
-{
-    ReplayPrograms(self, kOnetexturePrograms, kOnetextureProgramCount, false);
-}
-void __cdecl PluginRegisterProgramsBump(void* self)
-{
-    ReplayPrograms(self, kBumpPrograms, kBumpProgramCount, true);
-}
-void __cdecl PluginRegisterProgramsBumpSpec(void* self)
-{
-    ReplayPrograms(self, kBumpspecPrograms, kBumpspecProgramCount, true);
+    if (slot) return;
+    slot = manager->FindCache(id);
+    if (slot) {
+        slot->AddReference();
+    } else {
+        slot = new Cache();
+        manager->AddCache(slot);
+    }
 }
 
-}  // namespace Last
-}  // namespace MultiPass
-}  // namespace Jet
+bool InitializeCaches(void* self, void* kernel)
+{
+    if (!kernel) return false;
+    auto* manager = Final::FieldPtr<RenderingCacheManager>(kernel, 0x6c);
+    EnsureCache<AlphaBlendCache>(Field<RenderingCache*>(self, 0x20), manager, AlphaBlendCache::AlphaBlendCacheID);
+    EnsureCache<MaterialChunkCache>(Field<RenderingCache*>(self, 0x24), manager, MaterialChunkCache::MaterialChunkCacheID);
+    return true;
+}
+
+void* CreateInstance(void* self, void* manager, void* kernel, Family family, const char* ctorName)
+{
+    if (family == Family::NoTexture || family == Family::OneTexture) {
+        InitializeCaches(self, kernel);
+        if (family == Family::NoTexture) {
+            if (!InitializeLightRenders(self, kernel, family)) return nullptr;
+        } else {
+            VCall<void>(self, 0x1c, kernel);
+            if (!VCall<bool>(self, 0x18, kernel)) return nullptr;
+        }
+    } else {
+        if (!VCall<bool>(self, 0x18, kernel)) return nullptr;
+        VCall<void>(self, 0x20, kernel);
+        if (!VCall<bool>(self, 0x1c, kernel)) return nullptr;
+    }
+
+    void* material = Alloc::New(family == Family::NoTexture ? 0xd0 : family == Family::OneTexture ? 0xdc : 0xe0);
+    if (material) {
+        void* const chunk = Field<void*>(self, 0x24);
+        void* const blend = Field<void*>(self, 0x20);
+        void* const first = Field<void*>(self, 0x28);
+        void* const second = Field<void*>(self, 0x2c);
+        if (family == Family::NoTexture) {
+            using Ctor = void*(__thiscall*)(void*, void*, void*, void*, void*, void*, bool);
+            material = reinterpret_cast<Ctor>(LocalExport(ctorName))(material, manager, chunk, blend, first, second, true);
+        } else {
+            using Ctor = void*(__thiscall*)(void*, void*, void*, void*, void*, void*, void*, bool);
+            material = reinterpret_cast<Ctor>(LocalExport(ctorName))(material, manager, chunk, blend, first, second,
+                                                               Field<void*>(self, 0x30), true);
+        }
+    }
+    using Assign = void(__cdecl*)(void*, const void*);
+    static const auto assign = reinterpret_cast<Assign>(GetProcAddress(GetModuleHandleA("Kernel_7c.dll"),
+                                                                      "?Assign@PluginInstance@Jet@@AAAXPBVPluginFactory@2@@Z"));
+    assign(material ? Bytes(material) + 4 : nullptr, self);
+    return material;
+}
+
+}  // namespace
+
+void* r3d_u5b_last_create_notexture(void* self, void* manager, void* kernel)
+{
+    return CreateInstance(self, manager, kernel, Family::NoTexture,
+        "??0MultiPassNoTextureMaterial@Jet@@QAE@PAVMaterialManager@1@PAVMaterialChunkCache@1@"
+        "PAVAlphaBlendCache@1@PAUMPLightRender@MultiPassRenderState@1@3@Z");
+}
+void* r3d_u5b_last_create_onetexture(void* self, void* manager, void* kernel)
+{
+    return CreateInstance(self, manager, kernel, Family::OneTexture,
+        "??0MultiPassOneTextureMaterial@Jet@@QAE@PAVMaterialManager@1@PAVMaterialChunkCache@1@"
+        "PAVAlphaBlendCache@1@PAUMPLightRender@MultiPassRenderState@1@3PAVVertexType@1@@Z");
+}
+void* r3d_u5b_last_create_bump(void* self, void* manager, void* kernel)
+{
+    return CreateInstance(self, manager, kernel, Family::Bump,
+        "??0MultiPassBumpMaterial@Jet@@QAE@PAVMaterialManager@1@PAVMaterialChunkCache@1@"
+        "PAVAlphaBlendCache@1@PAUMPLightRender@MultiPassRenderState@1@3PAVVertexType@1@@Z");
+}
+void* r3d_u5b_last_create_bump2(void* self, void* manager, void* kernel)
+{
+    return CreateInstance(self, manager, kernel, Family::Bump,
+        "??0MultiPassBump2Material@Jet@@QAE@PAVMaterialManager@1@PAVMaterialChunkCache@1@"
+        "PAVAlphaBlendCache@1@PAUMPLightRender@MultiPassRenderState@1@3PAVVertexType@1@@Z");
+}
+void* r3d_u5b_last_create_bumpspec(void* self, void* manager, void* kernel)
+{
+    return CreateInstance(self, manager, kernel, Family::BumpSpec,
+        "??0MultiPassBumpSpecMaterial@Jet@@QAE@PAVMaterialManager@1@PAVMaterialChunkCache@1@"
+        "PAVAlphaBlendCache@1@PAUMPLightRender@MultiPassRenderState@1@3PAVVertexType@1@@Z");
+}
+void* r3d_u5b_last_create_bumpspec2(void* self, void* manager, void* kernel)
+{
+    return CreateInstance(self, manager, kernel, Family::BumpSpec,
+        "??0MultiPassBumpSpec2Material@Jet@@QAE@PAVMaterialManager@1@PAVMaterialChunkCache@1@"
+        "PAVAlphaBlendCache@1@PAUMPLightRender@MultiPassRenderState@1@3PAVVertexType@1@@Z");
+}
+
+bool r3d_u5b_last_caches(void* self, void* kernel) { return InitializeCaches(self, kernel); }
+bool r3d_u5b_last_light_renders(void* self, void* kernel) { return InitializeLightRenders(self, kernel, Family::Bump); }
+bool r3d_u5b_last_light_renders_notexture(void* self, void* kernel)
+{
+    return InitializeLightRenders(self, kernel, Family::NoTexture);
+}
+bool r3d_u5b_last_light_renders_onetexture(void* self, void* kernel)
+{
+    return InitializeLightRenders(self, kernel, Family::OneTexture);
+}
+void r3d_u5b_last_fixed_bump(void* self, void* kernel) { FixedVertexType(self, kernel, bumpName, 4); }
+void r3d_u5b_last_fixed_bump2(void* self, void* kernel) { FixedVertexType(self, kernel, bump2Name, 5); }
+void r3d_u5b_last_fixed_bumpspec2(void* self, void* kernel) { FixedVertexType(self, kernel, bumpSpec2Name, 5); }
+void r3d_u5b_last_fixed_onetexture(void* self, void* kernel) { FixedVertexType(self, kernel, oneTextureName, 3); }
+
+bool r3d_u5b_last_ambient_notexture(void* self, void* kernel) { return InitializeLight(self, kernel, Family::NoTexture, Ambient); }
+bool r3d_u5b_last_parallel_notexture(void* self, void* kernel) { return InitializeLight(self, kernel, Family::NoTexture, Parallel); }
+bool r3d_u5b_last_point_notexture(void* self, void* kernel) { return InitializeLight(self, kernel, Family::NoTexture, Point); }
+bool r3d_u5b_last_spot_notexture(void* self, void* kernel) { return InitializeLight(self, kernel, Family::NoTexture, Spot); }
+bool r3d_u5b_last_cube_notexture(void* self, void* kernel) { return InitializeLight(self, kernel, Family::NoTexture, Cube); }
+bool r3d_u5b_last_cubespot_notexture(void* self, void* kernel) { return InitializeLight(self, kernel, Family::NoTexture, CubeSpot); }
+
+bool r3d_u5b_last_ambient_onetexture(void* self, void* kernel) { return InitializeLight(self, kernel, Family::OneTexture, Ambient); }
+bool r3d_u5b_last_parallel_onetexture(void* self, void* kernel) { return InitializeLight(self, kernel, Family::OneTexture, Parallel); }
+bool r3d_u5b_last_point_onetexture(void* self, void* kernel) { return InitializeLight(self, kernel, Family::OneTexture, Point); }
+bool r3d_u5b_last_spot_onetexture(void* self, void* kernel) { return InitializeLight(self, kernel, Family::OneTexture, Spot); }
+bool r3d_u5b_last_cube_onetexture(void* self, void* kernel) { return InitializeLight(self, kernel, Family::OneTexture, Cube); }
+bool r3d_u5b_last_cubespot_onetexture(void* self, void* kernel) { return InitializeLight(self, kernel, Family::OneTexture, CubeSpot); }
+
+bool r3d_u5b_last_ambient(void* self, void* kernel) { return InitializeLight(self, kernel, Family::Bump, Ambient); }
+bool r3d_u5b_last_parallel_bump(void* self, void* kernel) { return InitializeLight(self, kernel, Family::Bump, Parallel); }
+bool r3d_u5b_last_point_bump(void* self, void* kernel) { return InitializeLight(self, kernel, Family::Bump, Point); }
+bool r3d_u5b_last_spot(void* self, void* kernel) { return InitializeLight(self, kernel, Family::Bump, Spot); }
+bool r3d_u5b_last_cube(void* self, void* kernel) { return InitializeLight(self, kernel, Family::Bump, Cube); }
+bool r3d_u5b_last_cubespot(void* self, void* kernel) { return InitializeLight(self, kernel, Family::Bump, CubeSpot); }
+bool r3d_u5b_last_parallel_bumpspec(void* self, void* kernel) { return InitializeLight(self, kernel, Family::BumpSpec, Parallel); }
+bool r3d_u5b_last_point_bumpspec(void* self, void* kernel) { return InitializeLight(self, kernel, Family::BumpSpec, Point); }
+
+bool r3d_u5b_last_load_bump(void*, void* render, void* kernel, const char* vp, const char* tc)
+{
+    return LoadLightPrograms(Family::Bump, render, kernel, vp, tc);
+}
+bool r3d_u5b_last_load_notexture(void*, void* render, void* kernel, const char* vp, const char* tc)
+{
+    return LoadLightPrograms(Family::NoTexture, render, kernel, vp, tc);
+}
+bool r3d_u5b_last_load_onetexture(void*, void* render, void* kernel, const char* vp, const char* tc)
+{
+    return LoadLightPrograms(Family::OneTexture, render, kernel, vp, tc);
+}
+
+void r3d_u5b_last_register_notexture(void* self) { RegisterPrograms(self, kNotexturePrograms, kNotextureProgramCount); }
+void r3d_u5b_last_register_onetexture(void* self) { RegisterPrograms(self, kOnetexturePrograms, kOnetextureProgramCount); }
+void r3d_u5b_last_register_bump(void* self) { RegisterPrograms(self, kBumpPrograms, kBumpProgramCount); }
+void r3d_u5b_last_register_bumpspec(void* self) { RegisterPrograms(self, kBumpspecPrograms, kBumpspecProgramCount); }
+
+}  // namespace Jet::MultiPass::Last::Leaves

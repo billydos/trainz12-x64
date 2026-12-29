@@ -17,8 +17,6 @@ namespace MultiPass {
 namespace Last {
 
 using Final::Bytes;
-using Final::Local;
-using Final::Original;
 using Final::StateGetAmbientLights;
 using Final::Thunks;
 
@@ -72,15 +70,13 @@ void* KernelStandardProc(const char* name)
 FnUpdateCachedView UpdateCachedView()
 {
     static FnUpdateCachedView fn = reinterpret_cast<FnUpdateCachedView>(
-        Local("?UpdateCachedViewTransform@Camera@Jet@@IBAXXZ"));
-    if (!fn) fn = reinterpret_cast<FnUpdateCachedView>(Original("?UpdateCachedViewTransform@Camera@Jet@@IBAXXZ"));
+        LocalExport("?UpdateCachedViewTransform@Camera@Jet@@IBAXXZ"));
     return fn;
 }
 FnClip3D Clip3D()
 {
     static FnClip3D fn =
-        reinterpret_cast<FnClip3D>(Local("?Clip3D@Camera@Jet@@QBA?AW4ClipResult@2@ABVVector3@2@M@Z"));
-    if (!fn) fn = reinterpret_cast<FnClip3D>(Original("?Clip3D@Camera@Jet@@QBA?AW4ClipResult@2@ABVVector3@2@M@Z"));
+        reinterpret_cast<FnClip3D>(LocalExport("?Clip3D@Camera@Jet@@QBA?AW4ClipResult@2@ABVVector3@2@M@Z"));
     return fn;
 }
 FnInvert Invert()
@@ -620,7 +616,7 @@ bool __cdecl StateSetup(void* self, const void* lights, const void* modelView)
     if (any) {
         void* const view = *reinterpret_cast<void* const*>(p + kView);
         void* const camera = *reinterpret_cast<void* const*>(Bytes(view) + 0x20);
-        if (Bytes(camera)[0x25c] && UpdateCachedView()) UpdateCachedView()(camera);
+        if (Bytes(camera)[0x25c]) UpdateCachedView()(camera);
 
         Matrix4 inverted = *static_cast<const Matrix4*>(modelView);
         Invert()(&inverted);
@@ -694,13 +690,9 @@ void __cdecl StateSetScissor(void* self, const void* lights, const void* indices
             const float radius = *reinterpret_cast<const float*>(lb + 0x4c);
             Rect sphere{};
             using Fn = void(__cdecl*)(void*, Rect*, const Vector3*, float, const Matrix4*);
-            static Fn fn = reinterpret_cast<Fn>(Local(
+            static Fn fn = reinterpret_cast<Fn>(LocalExport(
                 "?CalculateSphereSize@ViewPort@Jet@@QBA?AURect@2@ABVVector3@2@MABVMatrix4@2@@Z"));
-            if (!fn)
-                fn = reinterpret_cast<Fn>(Original(
-                    "?CalculateSphereSize@ViewPort@Jet@@QBA?AURect@2@ABVVector3@2@MABVMatrix4@2@@Z"));
-            if (fn) fn(view, &sphere, pos, radius, reinterpret_cast<const Matrix4*>(p + kViewMatrix));
-            else std::memset(&sphere, 0, sizeof sphere);
+            fn(view, &sphere, pos, radius, reinterpret_cast<const Matrix4*>(p + kViewMatrix));
             if (i == 0) {
                 std::memcpy(&rect, &sphere, sizeof rect);
             } else {
@@ -825,7 +817,7 @@ void __cdecl OneTextureRenderChunkPerVertex(void* self, void* display, void* vie
     const float chunkOpacity = *reinterpret_cast<const float*>(Bytes(chunk) + 0x3c);
     void* const camera = *reinterpret_cast<void* const*>(Bytes(view) + 0x20);
     const float materialOpacity = *reinterpret_cast<const float*>(mat + 0x80);
-    if (Bytes(camera)[0x25c] && UpdateCachedView()) UpdateCachedView()(camera);
+    if (Bytes(camera)[0x25c]) UpdateCachedView()(camera);
 
     using SetLightingFn = void(__cdecl*)(void*, void*, const Matrix4*, const void*, const void*, const void*,
                                          const Matrix4*, float, int);

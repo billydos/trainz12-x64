@@ -3,7 +3,7 @@
 //
 // The exported entries are plain cdecl functions whose first stack argument is `this`, exactly like the original
 // (the mangled names are __cdecl members). Object layouts are read at the offsets established by wave 5 and by the
-// original's assembly; only the RenderSystem_7c entry points are called by name.
+// original's assembly.
 #pragma once
 
 #include "U5bFinal.h"
@@ -41,49 +41,6 @@ void __cdecl OneTextureRenderChunkPerVertex(void* self, void* display, void* vie
                                             const unsigned short* indices, unsigned int numPrimitives,
                                             int primitive);
 
-// ---- plugin entries (U5bLastPlugins.cpp). All are __cdecl with self first.
-void* __cdecl PluginCreateNoTexture(void* self, void* manager, void* kernel);
-void* __cdecl PluginCreateOneTexture(void* self, void* manager, void* kernel);
-void* __cdecl PluginCreateBump(void* self, void* manager, void* kernel);
-void* __cdecl PluginCreateBump2(void* self, void* manager, void* kernel);
-void* __cdecl PluginCreateBumpSpec(void* self, void* manager, void* kernel);
-void* __cdecl PluginCreateBumpSpec2(void* self, void* manager, void* kernel);
-
-bool __cdecl PluginInitializeCaches(void* self, void* kernel);
-bool __cdecl PluginInitializeLightRenders(void* self, void* kernel);
-void __cdecl PluginInitializeFixedVertexType(void* self, void* kernel);
-
-bool __cdecl PluginInitAmbientNoTexture(void* self, void* kernel);
-bool __cdecl PluginInitAmbient(void* self, void* kernel);
-bool __cdecl PluginInitParallelNoTexture(void* self, void* kernel);
-bool __cdecl PluginInitParallelOneTexture(void* self, void* kernel);
-bool __cdecl PluginInitParallelBump(void* self, void* kernel);
-bool __cdecl PluginInitParallelBumpSpec(void* self, void* kernel);
-bool __cdecl PluginInitPointNoTexture(void* self, void* kernel);
-bool __cdecl PluginInitPointOneTexture(void* self, void* kernel);
-bool __cdecl PluginInitPointBump(void* self, void* kernel);
-bool __cdecl PluginInitPointBumpSpec(void* self, void* kernel);
-bool __cdecl PluginInitSpotNoTexture(void* self, void* kernel);
-bool __cdecl PluginInitSpot(void* self, void* kernel);
-bool __cdecl PluginInitCubeNoTexture(void* self, void* kernel);
-bool __cdecl PluginInitCube(void* self, void* kernel);
-bool __cdecl PluginInitCubeSpotNoTexture(void* self, void* kernel);
-bool __cdecl PluginInitCubeSpot(void* self, void* kernel);
-
-bool __cdecl PluginLoadLightPrograms(void* self, void* lightRender, void* kernel, const char* name,
-                                     const char* combinerName);
-void __cdecl PluginRegisterProgramsNoTexture(void* self);
-void __cdecl PluginRegisterProgramsOneTexture(void* self);
-void __cdecl PluginRegisterProgramsBump(void* self);
-void __cdecl PluginRegisterProgramsBumpSpec(void* self);
-
-// Per-family descriptions of the plugin bodies. The original has one body per family (plus shared leaves).
-struct PluginFamily {
-    unsigned int materialSize;       // 0xd0 / 0xdc / 0xe0
-    const char* materialCtor;        // exported constructor of the material class
-    bool materialHasVertexType;
-};
-
 // Built-in program registrations replayed by RegisterBuiltInPrograms.
 struct BuiltInProgram {
     bool vertex;
@@ -98,26 +55,6 @@ extern const BuiltInProgram kNotexturePrograms[];
 extern const unsigned int kNotextureProgramCount;
 extern const BuiltInProgram kOnetexturePrograms[];
 extern const unsigned int kOnetextureProgramCount;
-
-enum PluginFamilyId {
-    kNoTextureFamily = 0,
-    kOneTextureFamily,
-    kBumpFamily,
-    kBumpSpecFamily,
-    kBump2Family,
-    kBumpSpec2Family,
-    kFamilyCount
-};
-
-const PluginFamily& Family(PluginFamilyId id);
-
-// The MPLightRender / MultiPassLightRender helpers shared with the plugin bodies.
-void* NewMPLightRender();
-void* NewMultiPassLightRender(unsigned int a, unsigned int b, unsigned int c, unsigned int d, unsigned int e);
-void AddVPProperty(void* lightRender, unsigned int property, unsigned int value, unsigned int which);
-void AddTCProperty(void* lightRender, unsigned int property, unsigned int value, unsigned int which);
-void AppendLightRenderItem(void* arrayAddress, void* render);
-void* VtableCall(void* object, unsigned int slot);
 
 }  // namespace Last
 }  // namespace MultiPass

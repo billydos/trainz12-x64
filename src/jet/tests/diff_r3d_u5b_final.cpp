@@ -95,7 +95,6 @@ void PatchRestore(Patch& patch)
     FlushInstructionCache(GetCurrentProcess(), patch.target, 5);
     patch.active = false;
 }
-void* OrigData(const char* name) { return reinterpret_cast<void*>(GetProcAddress(orig, name)); }
 
 // ---- display / render-state call log ---------------------------------------------------------------------------
 enum Event : int {
@@ -221,6 +220,82 @@ void MakeMaterial(MaterialImage& m, bool oneTexture)
 }
 
 // ---- tests ------------------------------------------------------------------------------------------------------
+bool OwnedBy(const void* ptr, HMODULE module)
+{
+    HMODULE owner = nullptr;
+    return GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                              static_cast<LPCSTR>(ptr), &owner) && owner == module;
+}
+
+// Several retail exports fold to one RVA. Accept the corresponding local
+// implementation of any alias, not a pointer into the reference DLL.
+bool SameExport(const void* local, const void* retail)
+{
+    const auto* base = reinterpret_cast<const unsigned char*>(orig);
+    const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+    const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + dos->e_lfanew);
+    const auto* dir = reinterpret_cast<const IMAGE_EXPORT_DIRECTORY*>(
+        base + nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXPORT].VirtualAddress);
+    const auto* addresses = reinterpret_cast<const DWORD*>(base + dir->AddressOfFunctions);
+    const auto* names = reinterpret_cast<const DWORD*>(base + dir->AddressOfNames);
+    const auto* ordinals = reinterpret_cast<const WORD*>(base + dir->AddressOfNameOrdinals);
+    for (unsigned i = 0; i < dir->NumberOfNames; ++i) {
+        if (base + addresses[ordinals[i]] != retail) continue;
+        if (reinterpret_cast<void*>(GetProcAddress(ours, reinterpret_cast<const char*>(base + names[i]))) == local) return true;
+    }
+    return false;
+}
+
+struct TypeInfo { void* vptr; void* spare; char name[1]; };
+struct Base { const TypeInfo* type; int descendants, member, vbptr, displacement, attributes; };
+struct Hierarchy { unsigned signature, attributes, count; const Base* const* bases; };
+struct Locator { unsigned signature, offset, cd; const TypeInfo* type; const Hierarchy* hierarchy; };
+
+void CheckVtable(const char* name, const void* a, const void* b, unsigned count)
+{
+    auto* const local = static_cast<const void* const*>(a);
+    auto* const retail = static_cast<const void* const*>(b);
+    auto* const x = static_cast<const Locator*>(local[-1]);
+    auto* const y = static_cast<const Locator*>(retail[-1]);
+    Check(OwnedBy(x, ours) && OwnedBy(y, orig), name);
+    Check(x->signature == y->signature && x->offset == y->offset && x->cd == y->cd &&
+          std::strcmp(x->type->name, y->type->name) == 0, name);
+    auto* const hx = x->hierarchy;
+    auto* const hy = y->hierarchy;
+    Check(hx->signature == hy->signature && hx->attributes == hy->attributes && hx->count == hy->count, name);
+    for (unsigned i = 0; i < hy->count && i < hx->count; ++i) {
+        const auto* u = hx->bases[i];
+        const auto* v = hy->bases[i];
+        Check(std::strcmp(u->type->name, v->type->name) == 0 && u->descendants == v->descendants &&
+              u->member == v->member && u->vbptr == v->vbptr && u->displacement == v->displacement &&
+              u->attributes == v->attributes, name);
+    }
+
+    const char* const geometry = count == 73 ? (std::strstr(name, "PNTTA")
+        ? "??_7?$GeometryChunkTemplate@UPackedVertexPNTTA@Jet@@VGeometryChunkSingleStream@2@@Jet@@6B@"
+        : "??_7?$GeometryChunkTemplate@UPackedVertexPNTA@Jet@@VGeometryChunkSingleStream@2@@Jet@@6B@") : nullptr;
+    auto* const baseA = geometry ? Proc<void**>(ours, geometry, "ours") : nullptr;
+    auto* const baseB = geometry ? Proc<void**>(orig, geometry, "orig") : nullptr;
+    for (unsigned i = 0; i < count; ++i) {
+        const auto* code = static_cast<const unsigned char*>(retail[i]);
+        bool ok;
+        if (geometry && i != 1 && i != 4) {
+            ok = local[i] && local[i] == baseA[i] && retail[i] == baseB[i] && !OwnedBy(local[i], orig);
+        } else if (code[0] == 0xff && code[1] == 0x25) {
+            // Retail IAT jump vs. directly bound Kernel/RenderSystem export.
+            ok = local[i] && local[i] == **reinterpret_cast<const void* const* const*>(code + 2);
+        } else if ((count == 2 && (i == 1 || std::strstr(name, "PluginInstance"))) ||
+                   (geometry && i == 1) || (count == 7 && i == 2)) {
+            // Internal deleting destructors and vtordisp thunks are called by the lifetime tests.
+            ok = OwnedBy(local[i], ours) && OwnedBy(retail[i], orig);
+        } else {
+            ok = OwnedBy(local[i], ours) && SameExport(local[i], retail[i]);
+        }
+        if (!ok) std::printf("slot %u: ours %p orig %p\n", i, local[i], retail[i]);
+        Check(ok, name);
+    }
+}
+
 void TestData()
 {
     struct { const char* name; unsigned bytes; } items[] = {
@@ -245,6 +320,9 @@ void TestData()
         {"??_8MultiPassNoTextureMaterial@Jet@@7B@", 8},
         {"??_8MultiPassOneTextureMaterial@Jet@@7B@", 8},
         {"??_8MultiPassBumpMaterial@Jet@@7B@", 8},
+        {"??_8MultiPassBump2Material@Jet@@7B@", 8},
+        {"??_8MultiPassBumpSpecMaterial@Jet@@7B@", 8},
+        {"??_8MultiPassBumpSpec2Material@Jet@@7B@", 8},
         {"??_7MultiPassBumpChunkBase@Jet@@6B@", 4},
         {"??_7MultiPassBumpChunkT@Jet@@6B?$GeometryChunkTemplate@UPackedVertexPNTA@Jet@@VGeometryChunkSingleStream@2@@1@@", 73 * 4},
         {"??_7MultiPassBumpChunkT@Jet@@6BMultiPassBumpChunkBase@1@@", 4},
@@ -266,7 +344,9 @@ void TestData()
             Check(false, i.name);
             continue;
         }
-        CheckBytes(a, b, i.bytes, i.name);
+        Check(OwnedBy(a, ours) && OwnedBy(b, orig), i.name);
+        if (std::strncmp(i.name, "??_7", 4) == 0) CheckVtable(i.name, a, b, i.bytes / 4);
+        else CheckBytes(a, b, i.bytes, i.name);
     }
     const char* types[] = {"MultiPassNoTextureMaterial", "MultiPassOneTextureMaterial", "MultiPassBumpMaterial",
                            "MultiPassBump2Material", "MultiPassBumpSpecMaterial", "MultiPassBumpSpec2Material"};
@@ -398,6 +478,31 @@ void TestDisplayPaths()
     }
 }
 
+void TestLightDeletingDtors()
+{
+    using Delete = void*(__thiscall*)(void*, unsigned);
+    using Ctor = void*(__thiscall*)(void*);
+    using LightCtor = void*(__thiscall*)(void*, unsigned, unsigned, unsigned, unsigned, unsigned);
+    for (unsigned size : {0x38u, 0x50u}) {
+        alignas(16) unsigned char storage[2][4 + 2 * 0x50] = {};
+        for (int side = 0; side < 2; ++side) {
+            HMODULE module = side ? orig : ours;
+            auto* const first = storage[side] + 4;
+            *reinterpret_cast<unsigned*>(storage[side]) = 2;
+            for (unsigned i = 0; i < 2; ++i) {
+                auto* const object = first + i * size;
+                if (size == 0x38)
+                    Proc<LightCtor>(module, "??0MultiPassLightRender@Jet@@QAE@IIIII@Z", "light")(object, i, 2, 3, 4, 5);
+                else
+                    Proc<Ctor>(module, "??0MPLightRender@MultiPassRenderState@Jet@@QAE@XZ", "light")(object);
+            }
+            const auto destroy = (*reinterpret_cast<Delete**>(first))[1];
+            Check(destroy(first, 2) == storage[side], "light array cookie return");
+        }
+        CheckBytes(storage[0], storage[1], 4 + 2 * size, "light array destruction");
+    }
+}
+
 void TestLightRender()
 {
     using CtorFn = void*(__thiscall*)(void*, unsigned, unsigned, unsigned, unsigned, unsigned);
@@ -423,7 +528,10 @@ void TestLightRender()
     std::memset(b, 0, sizeof b);
     ctor[0](a, 1, 2, 3, 4, 5);
     ctor[1](b, 1, 2, 3, 4, 5);
-    CheckBytes(a, b, 0x38, "light render ctor");
+    const char* const table = "??_7MultiPassLightRender@Jet@@6B@";
+    Check(*reinterpret_cast<void**>(a) == Proc<void*>(ours, table, "ours") &&
+          *reinterpret_cast<void**>(b) == Proc<void*>(orig, table, "orig"), table);
+    CheckBytes(a + 4, b + 4, 0x34, "light render ctor");
 
     *reinterpret_cast<int*>(program + 8) = 1000;
     *reinterpret_cast<int*>(combiner + 8) = 1000;
@@ -435,7 +543,9 @@ void TestLightRender()
     pass[1](b, program, combiner);
     const int refsP1 = *reinterpret_cast<int*>(program + 8);
     const int refsC1 = *reinterpret_cast<int*>(combiner + 8);
-    Check(std::memcmp(a, b, 0x0c) == 0, "light pass count");
+    Check(*reinterpret_cast<void**>(a) == Proc<void*>(ours, table, "ours") &&
+          *reinterpret_cast<void**>(b) == Proc<void*>(orig, table, "orig"), table);
+    CheckBytes(a + 4, b + 4, 8, "light pass count");
     Check(*reinterpret_cast<unsigned*>(a + 8) == 1 && *reinterpret_cast<unsigned*>(b + 8) == 1, "one pass");
     const unsigned char* pa = *reinterpret_cast<unsigned char* const*>(a + 0x10);
     const unsigned char* pb = *reinterpret_cast<unsigned char* const*>(b + 0x10);
@@ -565,6 +675,22 @@ void TestState()
     CheckBytes(a, b, 0x120, "state dtor image");
 }
 
+void CheckBumpChunk(void* a, void* b)
+{
+    const char* const main = "??_7MultiPassBumpChunkT@Jet@@6B?$GeometryChunkTemplate@UPackedVertexPNTA@Jet@@VGeometryChunkSingleStream@2@@1@@";
+    const char* const base = "??_7MultiPassBumpChunkT@Jet@@6BMultiPassBumpChunkBase@1@@";
+    Check(*static_cast<void**>(a) == Proc<void*>(ours, main, "ours") && *static_cast<void**>(b) == Proc<void*>(orig, main, "orig"), main);
+    Check(*reinterpret_cast<void**>(static_cast<unsigned char*>(a) + 0x60) == Proc<void*>(ours, base, "ours") &&
+          *reinterpret_cast<void**>(static_cast<unsigned char*>(b) + 0x60) == Proc<void*>(orig, base, "orig"), base);
+}
+
+void DestroyChunk(void* chunk)
+{
+    using Delete = void*(__thiscall*)(void*, unsigned);
+    const auto destroy = (*static_cast<Delete**>(chunk))[1];
+    Check(destroy(chunk, 1) == chunk, "chunk scalar delete return");
+}
+
 void TestChunks()
 {
     using CreateFn = void*(__cdecl*)(void*, unsigned, unsigned, unsigned, unsigned, int, void*);
@@ -584,11 +710,11 @@ void TestChunks()
         MakeMaterial(m[1], true);
         *reinterpret_cast<void**>(m[0].bytes + 0xcc) = nullptr;
         *reinterpret_cast<void**>(m[1].bytes + 0xcc) = nullptr;
-        static void* materialVtable[0x100];
-        for (unsigned i = 0; i < 0x100; ++i) materialVtable[i] = reinterpret_cast<void*>(&RecVtAc);
-        materialVtable[0x60 / 4] = e.alloc ? OrigData(e.alloc) : nullptr;
-        *reinterpret_cast<void**>(m[0].bytes) = materialVtable;
-        *reinterpret_cast<void**>(m[1].bytes) = materialVtable;
+        const char* const table = e.bump ? "??_7MultiPassBumpMaterial@Jet@@6BMaterial@1@@"
+            : e.alloc ? "??_7MultiPassOneTextureMaterial@Jet@@6BMaterial@1@@"
+                      : "??_7MultiPassNoTextureMaterial@Jet@@6BMaterial@1@@";
+        *reinterpret_cast<void**>(m[0].bytes) = Proc<void*>(ours, table, "ours");
+        *reinterpret_cast<void**>(m[1].bytes) = Proc<void*>(orig, table, "orig");
         for (unsigned variant = 0; variant < 3; ++variant) {
             unsigned char hint[0x20];
             std::memset(hint, 0, sizeof hint);
@@ -612,10 +738,9 @@ void TestChunks()
             }
             CheckBytes(hintA, hintB, sizeof hintA, "chunk hint");
             if (e.bump) {
-                Check(*reinterpret_cast<void**>(a) == *reinterpret_cast<void**>(b), "chunk vtable");
-                Check(*reinterpret_cast<void**>(static_cast<unsigned char*>(a) + 0x60) ==
-                          *reinterpret_cast<void**>(static_cast<unsigned char*>(b) + 0x60),
-                      "chunk base vtable");
+                CheckBumpChunk(a, b);
+                DestroyChunk(a);
+                DestroyChunk(b);
             }
         }
         if (e.alloc) {
@@ -630,7 +755,11 @@ void TestChunks()
                               *reinterpret_cast<unsigned*>(static_cast<unsigned char*>(b) + offset),
                           "alloc field");
                 }
-                if (e.bump) Check(*reinterpret_cast<void**>(a) == *reinterpret_cast<void**>(b), "alloc vtable");
+                if (e.bump) {
+                    CheckBumpChunk(a, b);
+                    DestroyChunk(a);
+                    DestroyChunk(b);
+                }
             }
         }
     }
@@ -742,6 +871,7 @@ int main(int argc, char** argv)
 
     const int rounds = argc > 2 ? std::atoi(argv[2]) : 1;
     TestData();
+    TestLightDeletingDtors();
     TestAddProperty();
     TestChunks();
     for (int round = 0; round < rounds; ++round) {

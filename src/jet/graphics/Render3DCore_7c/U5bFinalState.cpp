@@ -1,10 +1,5 @@
 // Render3DCore_7c U5b wave 5 (U5bFinal): MultiPassRenderState layout, lifetime and the state leaves that only touch
 // the state block, the display and the chunk's virtual geometry interface.
-//
-// The four property/scissor/pass bodies (StateSetup, LoadRenderProperties x2, SetScissor, RenderSingleLightPasses)
-// still call the original's entry points: they read per-light properties that only the original's material plugins
-// produce, and the differential test compares their effects through the object image. The exported state methods in
-// this file are nevertheless local code.
 #include "U5bFinal.h"
 #include "U5bLast.h"
 
@@ -39,24 +34,6 @@ constexpr unsigned int kScissor = 0xe8;
 constexpr unsigned int kProgram = 0xf8;
 constexpr unsigned int kIndicesArray = 0xfc;
 constexpr unsigned int kTextures = 0x108;
-
-using FnCreateNewLightPass = void(__thiscall*)(void*, void*, void*);
-using FnStateSetup = bool(__cdecl*)(void*, const void*, const void*);
-using FnStateRenderSingle = void(__cdecl*)(void*, void*);
-using FnStateSetScissor = void(__cdecl*)(void*, const void*, const void*);
-using FnStateLoadTextures = void(__cdecl*)(void*, const void*);
-using FnStateLoadPropsVP = void(__cdecl*)(void*, void*, const void*, void*);
-using FnStateLoadPropsTC = void(__cdecl*)(void*, void*, const void*, void*);
-using FnStateRenderGeometry = bool(__cdecl*)(void*, void*);
-using FnStateStateCleanUp = void(__cdecl*)(void*);
-using FnStateSetBlendState = void(__thiscall*)(void*);
-
-FnStateSetup OrigStateSetup() { static FnStateSetup f = reinterpret_cast<FnStateSetup>(Original("?StateSetup@MultiPassRenderState@Jet@@IAA_NPBV?$FastDynamicArray@PAVDisplayLight@Jet@@$0N@U?$Less@PAVDisplayLight@Jet@@PAV12@@2@@2@PBVMatrix4@2@@Z")); return f; }
-FnStateRenderSingle OrigRenderSingle() { static FnStateRenderSingle f = reinterpret_cast<FnStateRenderSingle>(Original("?RenderSingleLightPasses@MultiPassRenderState@Jet@@QAAXPAUMPLightRender@12@@Z")); return f; }
-FnStateSetScissor OrigSetScissor() { static FnStateSetScissor f = reinterpret_cast<FnStateSetScissor>(Original("?SetScissor@MultiPassRenderState@Jet@@QBAXPBV?$FastDynamicArray@PAVDisplayLight@Jet@@$0N@U?$Less@PAVDisplayLight@Jet@@PAV12@@2@@2@ABV?$Array@I$00@2@@Z")); return f; }
-FnStateLoadTextures OrigLoadTextures() { static FnStateLoadTextures f = reinterpret_cast<FnStateLoadTextures>(Original("?LoadTextures@MultiPassRenderState@Jet@@QAAXABV?$Array@UMPTexture@MultiPassRenderState@Jet@@$03@2@@Z")); return f; }
-FnStateLoadPropsVP OrigLoadPropsVP() { static FnStateLoadPropsVP f = reinterpret_cast<FnStateLoadPropsVP>(Original("?LoadRenderProperties@MultiPassRenderState@Jet@@QAAXAAVDisplayLight@2@ABV?$Array@ULightProperty@MultiPassRenderState@Jet@@$04@2@PAVVertexProgram@2@@Z")); return f; }
-FnStateLoadPropsTC OrigLoadPropsTC() { static FnStateLoadPropsTC f = reinterpret_cast<FnStateLoadPropsTC>(Original("?LoadRenderProperties@MultiPassRenderState@Jet@@QAAXAAVDisplayLight@2@ABV?$Array@ULightProperty@MultiPassRenderState@Jet@@$04@2@PAVTextureCombiner@2@@Z")); return f; }
 
 // The FastDynamicArray<Light*> heads: {Chunk* head}, chunk {next, prev, count, data[13]}.
 struct ListHead {
