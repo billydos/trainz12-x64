@@ -24,10 +24,10 @@ position/colour views and `InitializeBuffers(display, true)`.
 
 | export | body |
 |---|---|
-| `Mirror::CreateCamera` | full local transcription: model view, reflection matrix (`nx=-m4`, `ny=-m5`, `nz=-m6`, `d=m12*nx+m13*ny+m14*nz`), then the original `Camera` constructor by name |
+| `Mirror::CreateCamera` | local reflection matrix and four-point warp camera |
 | `Cell::Cull`, `Cell::AddAllToVisible` | local since batch 12; update the 19-word `Cell::stats` block directly |
-| `PhysicalPortal::Traverse/Enter/Leave` | local definitions; call 0x53f30 / 0x542d0 / 0x54690 and copy `Portal::traversed`, `Portal::total`, `Portal::enableStencilMode` home |
-| `VirtualPortal::CreateCamera` | local definition; call 0x75c10 (two-model-view composition not decoded yet) |
+| `PhysicalPortal::Traverse/Enter/Leave` | local quad clipping, destination traversal and stencil/depth draws |
+| `VirtualPortal::CreateCamera` | local inverse source times reference, including the matrix-only path |
 
 `Cull` walks partially visible nodes on the cell's ring. `AddAllToVisible` drains a fully visible subtree
 on its own queue before the outer walk resumes. It skips particle visibility tests only when `portalState`
@@ -76,7 +76,7 @@ missing/wrong 0, extra 0.
 - `src/jet/graphics/Render3DCore_7c/U10LiveIndices.cpp` - box-solid and tube index builders.
 - `src/jet/graphics/Render3DCore_7c/U10LiveCollision.cpp` - cone/cylinder/tube ray tests and 2D/3D collision entry.
 - `src/jet/graphics/Render3DCore_7c/U10LiveLines.cpp` - `RenderLines` Add/AddPolygon/Cull.
-- `src/jet/graphics/Render3DCore_7c/U9bBridge.cpp` - four portal bridges, portal state sync and `Mirror::CreateCamera`.
+- `src/jet/graphics/Render3DCore_7c/U9bBridge.cpp` - portal traversal, display state and warp cameras.
 - `src/jet/graphics/Render3DCore_7c/U9bRem.cpp` - both `Cell` visibility methods.
 - `src/jet/graphics/Render3DCore_7c/RenderPrimitive.cpp`, `RenderShapes.cpp`, `RenderLines.cpp`,
   `RenderPolyline.cpp`, `RenderPolygon.cpp` - removed the forwarders now defined in the U10Live files.

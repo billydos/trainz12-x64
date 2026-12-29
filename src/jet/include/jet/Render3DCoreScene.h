@@ -6,8 +6,7 @@
 // original's slot numbering: Portal's Traverse/Enter/Leave/CreateCamera start at slot 48, and Cell's ObjectMoved is
 // its only new slot.
 //
-// Cell owns its node tree, statistics and both traversal paths. PhysicalPortal display operations and
-// VirtualPortal::CreateCamera still use the original bodies in U9bBridge.cpp.
+// Cell owns its node tree, statistics and both traversal paths. Portal cameras are scoped to a traversal.
 #pragma once
 
 #include <jet/KernelStandard.h>
@@ -217,18 +216,9 @@ private:
     static unsigned int total;
     static unsigned int traversed;
     static bool enableStencilMode;
-    friend struct PortalStateAccess;
+    friend class PhysicalPortal;
 };
 JET_LAYOUT32(sizeof(Portal) == 0x134);
-
-// The counters are private because their decorated names must keep spelling them that way; U9b's bridges that
-// still run the original body read them through here.
-struct PortalStateAccess
-{
-    static unsigned int& Traversed() { return Portal::traversed; }
-    static unsigned int& Total() { return Portal::total; }
-    static bool& EnableStencilMode() { return Portal::enableStencilMode; }
-};
 
 class PhysicalPortal : public Portal {
 public:

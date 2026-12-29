@@ -1,72 +1,83 @@
-﻿// The portal display operations still use the original bodies and synchronise their counters.
-// Mirror's warp camera is local; VirtualPortal's camera still delegates the model-view composition.
+﻿// Portal traversal, stencil passes and warp cameras (build 61388).
+#include "SimpleRemain.h"
 #include <jet/Render3DCoreScene.h>
 
 #include <jet/Render3DCoreCamera.h>
 #include <jet/Render3DCoreParticle.h>
 #include <jet/RenderSystem.h>
 
-#include <windows.h>
+#include <jet/SmallTypes.h>
 
-#include <cstring>
+#include <new>
 
 namespace Jet {
 
-#ifdef LIVEPATCH_BUILD
-// the patch DLL carries only this file; the final module gets these from U9bRem.cpp / Portals.cpp
-unsigned int Portal::total = 0;
-unsigned int Portal::traversed = 0;
-bool Portal::enableStencilMode = true;
-#endif
-
-class ViewPoint;
-
 namespace {
 
-HMODULE OrigModule()
-{
-    static HMODULE module = [] {
-        HMODULE m = GetModuleHandleA("Render3DCore_7c_orig.dll");
-        return m ? m : LoadLibraryA("Render3DCore_7c_orig.dll");
-    }();
-    return module;
-}
+struct PortalVertex {
+    Vector3 position;
+    unsigned long color;
+};
 
-template <class F>
-F OrigRva(unsigned int rva)
+// 0x542d0 / 0x54690. The depth fill on entry covers the far plane, but on exit it covers
+// the portal itself. The order of state changes is observable by the display backend.
+void StencilPass(Display& d, Camera* camera, const Vector2& size, Matrix4& matrix,
+                 unsigned depth, unsigned flags)
 {
-    static void* base = static_cast<void*>(OrigModule());
-    return reinterpret_cast<F>(static_cast<char*>(base) + rva);
-}
+    const bool enter = camera != nullptr;
+    const Color color = enter ? Color{depth & 1 ? 0.6f : 0.f, depth & 2 ? 0.6f : 0.f,
+                                      depth & 4 ? 0.6f : 0.f, 0.5f}
+                              : Color{1.f, 1.f, 1.f, 0.4f};
+    unsigned long packed = Display::ConvertColor(color);
+    if (!(packed >> 24)) packed |= 0xff000000;
+    const float x = size.x, z = size.y;
+    PortalVertex quad[] = {{{-x, 0, -z}, packed}, {{-x, 0, z}, packed},
+                           {{x, 0, z}, packed}, {{x, 0, -z}, packed}};
+    VCall<void>(&d, 0x54, &matrix);
+    const DCull cull = d.GetCullMode();
+    const bool write = d.GetDepthWriteMode();
+    const bool lighting = d.GetLightingMode();
+    d.SetDepthWriteMode(false);
+    d.SetDepthFunction(DFUNCTION_LESS_EQUAL);
+    VCall<void>(&d, 0xac, false);
+    d.SetLightingMode(false);
+    const unsigned long mask = d.GetColorWriteMask();
+    d.SetColorWriteMask(0);
 
-template <class F>
-F OrigProc(const char* name)
-{
-    HMODULE m = OrigModule();
-    F fn{};
-    FARPROC raw = m ? GetProcAddress(m, name) : nullptr;
-    std::memcpy(&fn, &raw, sizeof fn);
-    return fn;
-}
-
-// The original's portal counters are its own statics; copy them onto this module's after every call into it.
-// The three statics are private, so the copy goes through the class body (a local-only friend).
-void SyncPortalState(HMODULE orig)
-{
-    if (!orig) return;
-    if (auto* p = reinterpret_cast<unsigned int*>(GetProcAddress(orig, "?traversed@Portal@Jet@@0IA")))
-        PortalStateAccess::Traversed() = *p;
-    if (auto* p = reinterpret_cast<unsigned int*>(GetProcAddress(orig, "?total@Portal@Jet@@0IA")))
-        PortalStateAccess::Total() = *p;
-    if (auto* p = reinterpret_cast<unsigned char*>(GetProcAddress(orig, "?enableStencilMode@Portal@Jet@@0_NA")))
-        PortalStateAccess::EnableStencilMode() = *p != 0;
-}
-
-Camera* BuildWarpedCamera(void* memory, Camera* source, const Vector3* position, const Matrix4& warp)
-{
-    using Fn = Camera*(__thiscall*)(void*, const Camera*, const Vector3*, const Matrix4*);
-    static Fn fn = OrigProc<Fn>("??0Camera@Jet@@QAE@ABV01@PBVVector3@1@ABVMatrix4@1@@Z");
-    return fn ? fn(memory, source, position, &warp) : nullptr;
+    constexpr DOperation keep = DOperation(0), increment = DOperation(3), decrement = DOperation(4);
+    constexpr DFace front = DFace(0);
+    if (enter) {
+        if (depth == 1) d.SetStencilTestMode(true, false);
+        d.SetStencilSetup(DFUNCTION_EQUAL, depth - 1, ~0ul, keep, keep, increment, front);
+    }
+    const bool wire = d.GetWireFrameMode();
+    d.SetWireFrameMode(false);
+    if (!enter) d.SetStencilSetup(DFUNCTION_EQUAL, depth, ~0ul, keep, keep, decrement, front);
+    d.SetCullMode(DCULL_NONE);
+    d.DrawUser(3, 5, 2, quad, 4);
+    d.SetStencilSetup(DFUNCTION_EQUAL, enter ? depth : depth - 1, ~0ul, keep, keep, keep, front);
+    if (enter) {
+        VCall<void>(&d, 0x50);
+        const float farZ = -camera->GetFarClipDistance() - 0.0001f;
+        const Vector2 extent = camera->PortalFarExtents();
+        quad[0].position = {-extent.x, -extent.y, farZ};
+        quad[1].position = {-extent.x,  extent.y, farZ};
+        quad[2].position = { extent.x,  extent.y, farZ};
+        quad[3].position = { extent.x, -extent.y, farZ};
+    }
+    d.SetDepthFunction(enter ? DFUNCTION_ALWAYS : DFUNCTION_LESS_EQUAL);
+    d.SetDepthWriteMode(true);
+    d.DrawUser(3, 5, 2, quad, 4);
+    if (enter) d.SetWireFrameMode(wire);
+    d.SetColorWriteMask(mask);
+    if (!enter) d.SetWireFrameMode(wire);
+    d.SetDepthFunction(DFUNCTION_LESS_EQUAL);
+    d.SetCullMode(cull);
+    d.SetDepthWriteMode(write);
+    VCall<void>(&d, 0xac, true);
+    d.SetLightingMode(lighting);
+    if (!enter && depth == 1) d.SetStencilTestMode(false, false);
+    if (flags & 1) d.SetReflectionCull(!d.GetReflectionCull());
 }
 
 void Identity(Matrix4& m)
@@ -76,32 +87,48 @@ void Identity(Matrix4& m)
 
 }  // namespace
 
-void __cdecl PhysicalPortal::Traverse(ViewPoint& view, const Matrix4& m, Camera* camera)
+// 0x53f30: the source quad is in the portal's XZ plane, not in the caller's model-view space.
+void __cdecl PhysicalPortal::Traverse(ViewPoint& view, const Matrix4&, Camera* camera)
 {
-    OrigRva<void(__cdecl*)(PhysicalPortal*, ViewPoint*, const Matrix4*, Camera*)>(0x53f30)(
-        this, &view, &m, camera);
-    SyncPortalState(OrigModule());
+    ++traversed;
+    Matrix4 model, identity;
+    Identity(identity);
+    GetModelView(model, identity);
+    Vector3 points[] = {{-size.x, 0, -size.y}, {-size.x, 0, size.y},
+                        { size.x, 0,  size.y}, { size.x, 0, -size.y}};
+    for (Vector3& p : points) p = CameraDetail::TransformPoint(model, p);
+    if (camera->Clip3D(points, 4) == BACK) return;
+
+    alignas(Camera) unsigned char storage[sizeof(Camera)];
+    Matrix4 warp;
+    Camera* child = CreateCamera(camera, points, storage, warp);
+    child->SetScene(destination);
+    view.Update(child);
+    child->~Camera();
 }
 
-void __cdecl PhysicalPortal::Enter(Display* display, ViewPort& port, Matrix4& m, unsigned int a, unsigned int b)
+void __cdecl PhysicalPortal::Enter(Display* display, ViewPort& port, Matrix4& m, unsigned depth, unsigned flags)
 {
-    OrigRva<void(__cdecl*)(PhysicalPortal*, Display*, ViewPort*, Matrix4*, unsigned int, unsigned int)>(0x542d0)(
-        this, display, &port, &m, a, b);
-    SyncPortalState(OrigModule());
+    Portal::Enter(display, port, m, depth, flags);
+    if (GetStencil()) StencilPass(*display, port.GetCamera(), size, m, depth, flags);
 }
 
-void __cdecl PhysicalPortal::Leave(Display* display, ViewPort& port, Matrix4& m, unsigned int a, unsigned int b)
+void __cdecl PhysicalPortal::Leave(Display* display, ViewPort& port, Matrix4& m, unsigned depth, unsigned flags)
 {
-    OrigRva<void(__cdecl*)(PhysicalPortal*, Display*, ViewPort*, Matrix4*, unsigned int, unsigned int)>(0x54690)(
-        this, display, &port, &m, a, b);
-    SyncPortalState(OrigModule());
+    Portal::Leave(display, port, m, depth, flags);
+    if (GetStencil()) StencilPass(*display, nullptr, size, m, depth, flags);
 }
 
 Camera* __cdecl VirtualPortal::CreateCamera(Camera* camera, const Vector3* position, void* data,
                                             Matrix4& result) const
 {
-    return OrigRva<Camera*(__cdecl*)(const VirtualPortal*, Camera*, const Vector3*, void*, Matrix4*)>(0x75c10)(
-        this, camera, position, data, &result);
+    Matrix4 identity, source, target;
+    Identity(identity);
+    GetModelView(source, identity);
+    reference->GetModelView(target, identity);
+    result = CameraDetail::MultiplyMatrix(source.Invert(), target);
+    if (!data) return nullptr;
+    return ::new (data) Camera(*camera, position, result, GetPosition(), camera->IsReflectionCull());
 }
 
 // 0x2bcc0: the reflection matrix of the camera's model view, then the warped camera.
@@ -136,7 +163,7 @@ Camera* __cdecl Mirror::CreateCamera(Camera* camera, const Vector3* position, vo
     result.m[14] = nz * d * 2.0f;
     result.m[15] = 1.0f;
     if (!data) return nullptr;
-    return BuildWarpedCamera(data, camera, position, result);
+    return ::new (data) Camera(*camera, position, result, GetPosition(), !camera->IsReflectionCull());
 }
 
 }  // namespace Jet

@@ -30,6 +30,27 @@ FIXTURE = os.path.join(ROOT, 'testdir-u9')
 # file, old text, new text, label, tests that must fail
 CATALOG = [
     (
+        'U9bBridge.cpp',
+        'if (camera->Clip3D(points, 4) == BACK) return;',
+        'if (camera->Clip3D(points, 4) != BACK) return;',
+        'portal-clip',
+        ['diff_r3d_u9b_rem'],
+    ),
+    (
+        'U9bBridge.cpp',
+        'depth - 1, ~0ul, keep, keep, increment',
+        'depth, ~0ul, keep, keep, increment',
+        'portal-stencil',
+        ['diff_r3d_u9b_rem'],
+    ),
+    (
+        'U9bBridge.cpp',
+        'MultiplyMatrix(source.Invert(), target)',
+        'MultiplyMatrix(target, source.Invert())',
+        'portal-warp',
+        ['diff_r3d_u9b_rem'],
+    ),
+    (
         'U9bRem.cpp',
         'parent->splitValue > Coordinate(eye, parent->axis) ? 1 : 0',
         'parent->splitValue > Coordinate(eye, parent->axis) ? 0 : 1',

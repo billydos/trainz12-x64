@@ -1,7 +1,7 @@
 ﻿// Unit U9b (wave 4): the remaining scene exports. ReferencePoint members, the Cell statistics block and the
 // CellNode particle-tree operations, Portal Enter/Leave, the PhysicalPortal/Mirror cull and camera state.
 //
-// The Cell traversal and split helpers are local. Only the portal display bridges live in U9bBridge.cpp.
+// Portal rendering and traversal live in U9bBridge.cpp.
 #include "SimpleRemain.h"
 
 #include <jet/FastDynamicArray.h>
@@ -11,8 +11,7 @@
 #include <jet/Render3DCoreCamera.h>
 #include <jet/RenderSystem.h>
 
-#include <windows.h>
-
+#include <new>
 #include <cstring>
 
 // The exported `stats` pointer is the first word of a 19-word block the original walks as an array; the static
@@ -52,25 +51,6 @@ public:
 JET_LAYOUT32(sizeof(CellNode) == 0x4c);
 
 namespace {
-
-HMODULE OrigModule()
-{
-    static HMODULE module = [] {
-        HMODULE m = GetModuleHandleA("Render3DCore_7c_orig.dll");
-        return m ? m : LoadLibraryA("Render3DCore_7c_orig.dll");
-    }();
-    return module;
-}
-
-template <class F>
-F OrigProc(const char* name)
-{
-    HMODULE m = OrigModule();
-    F fn{};
-    FARPROC raw = m ? GetProcAddress(m, name) : nullptr;
-    std::memcpy(&fn, &raw, sizeof fn);
-    return fn;
-}
 
 float X87Copy(float f)
 {
@@ -509,15 +489,6 @@ void __cdecl Portal::Leave(Display* display, ViewPort& port, Matrix4&, unsigned 
 
 // ---- PhysicalPortal camera/cull state --------------------------------------------------------------------
 
-// 0x182a0: Camera(const Camera& source, const Vector3* position, const Matrix4& warp), an exported constructor
-// that U8 has not moved yet. Call it through the original so the import table stays free of names we export.
-Camera* BuildWarpedCamera(void* memory, Camera* source, const Vector3* position, const Matrix4& warp)
-{
-    using Fn = Camera*(__thiscall*)(void*, const Camera*, const Vector3*, const Matrix4*);
-    static Fn fn = OrigProc<Fn>("??0Camera@Jet@@QAE@ABV01@PBVVector3@1@ABVMatrix4@1@@Z");
-    return fn(memory, source, position, &warp);
-}
-
 bool __cdecl PhysicalPortal::IsBackfacing(const Camera* camera) const
 {
     Matrix4 view;
@@ -583,7 +554,7 @@ Camera* __cdecl PhysicalPortal::CreateCamera(Camera* camera, const Vector3* posi
     warp.m[13] = BoundsDetail::AddSS(BoundsDetail::AddSS(BoundsDetail::AddSS(ny, nx0), nz0), warp.m[13]);
     warp.m[14] = BoundsDetail::AddSS(BoundsDetail::AddSS(BoundsDetail::AddSS(nz, nx0), ny0), warp.m[14]);
     if (!data) return nullptr;
-    return BuildWarpedCamera(data, camera, position, warp);
+    return ::new (data) Camera(*camera, position, warp);
 }
 
 // ---- VirtualPortal / Mirror state ------------------------------------------------------------------------

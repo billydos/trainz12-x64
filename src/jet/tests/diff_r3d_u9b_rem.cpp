@@ -778,7 +778,171 @@ static void CheckCull()
     *portal = saved;
 }
 
-static void RunPortalCamera(int s, Record& r)
+// Check each relocated pointer against its own module, then compare every non-pointer byte.
+static void RecordCamera(int s, Record& r, unsigned char* camera)
+{
+    auto ptr = [camera](unsigned offset) { return *reinterpret_cast<void**>(camera + offset); };
+    Check(ptr(0) == Proc<void*>(s, "??_7Camera@Jet@@6B@") &&
+          ptr(0x4c) == camera + 0x50 && ptr(0x50) == Proc<void*>(s, "??_7ParticleAxisAlignedBoundingBox@Jet@@6B@") &&
+          ptr(0x58) == Proc<void*>(s, "??_7Sphere@Jet@@6B@") && ptr(0xe8) == camera, "warped camera pointers");
+    r.Byte(camera + 4, 0x4c - 4);
+    r.Byte(camera + 0x54, 4);
+    r.Byte(camera + 0x5c, 0xe8 - 0x5c);
+    r.Byte(camera + 0xec, 0x264 - 0xec);
+}
+
+static Record* drawTrace;
+
+template<unsigned Slot, class... Args>
+static bool __cdecl DisplayState(void*, Args... args)
+{
+    drawTrace->Word(Slot);
+    (drawTrace->Word(args), ...);
+    return true;
+}
+
+static void __cdecl ModelView(void*, const Mat4* matrix)
+{
+    drawTrace->Word(0x54);
+    drawTrace->Byte(matrix, sizeof(*matrix));
+}
+
+static void __cdecl DrawQuad(void*, int format, int primitive, int kind, const void* vertices, unsigned count)
+{
+    drawTrace->Word(0xe0);
+    drawTrace->Word(format);
+    drawTrace->Word(primitive);
+    drawTrace->Word(kind);
+    drawTrace->Word(count);
+    if (format == 3 && count == 4) drawTrace->Byte(vertices, 4 * 16);
+}
+
+static void RunPortalPasses(int s, Record& r)
+{
+    const Api& api = a[s];
+    using Pass = void(__cdecl*)(void*, void*, void*, Mat4*, unsigned, unsigned);
+    auto enter = Proc<Pass>(s, "?Enter@PhysicalPortal@Jet@@UAAXPAVDisplay@2@AAVViewPort@2@AAVMatrix4@2@II@Z");
+    auto leave = Proc<Pass>(s, "?Leave@PhysicalPortal@Jet@@UAAXPAVDisplay@2@AAVViewPort@2@AAVMatrix4@2@II@Z");
+    auto traverse = Proc<void(__cdecl*)(void*, void*, const Mat4*, void*)>(
+        s, "?Traverse@PhysicalPortal@Jet@@UAAXAAVViewPoint@2@ABVMatrix4@2@PAVCamera@2@@Z");
+    auto traversed = Proc<unsigned(__cdecl*)()>(s, "?GetTraversed@Portal@Jet@@SAIXZ");
+    auto setGlobal = Proc<void(__cdecl*)(bool)>(s, "?SetEnableGlobalStencil@Portal@Jet@@SAX_N@Z");
+    auto setStencil = Proc<void(__cdecl*)(void*, bool)>(s, "?SetStencil@Portal@Jet@@IAAX_N@Z");
+    const bool saved = Proc<bool(__cdecl*)()>(s, "?GetEnableGlobalStencil@Portal@Jet@@SA_NXZ")();
+    alignas(16) unsigned char camera[0x264]{}, dest[0x158]{}, portal[0x18c]{}, port[0xf4]{}, view[0x70]{};
+    alignas(16) unsigned char kernel[0x90]{}, display[0x280]{}, state[0x200]{};
+    void* slots[160]{};
+    slots[0x50 / 4] = reinterpret_cast<void*>(&DisplayState<0x50>);
+    slots[0x54 / 4] = reinterpret_cast<void*>(&ModelView);
+    slots[0xac / 4] = reinterpret_cast<void*>(&DisplayState<0xac, bool>);
+    slots[0xe0 / 4] = reinterpret_cast<void*>(&DrawQuad);
+    slots[0x18c / 4] = reinterpret_cast<void*>(&DisplayState<0x18c, bool>);
+    slots[0x1ac / 4] = reinterpret_cast<void*>(&DisplayState<0x1ac, int, unsigned>);
+    slots[0x1b0 / 4] = reinterpret_cast<void*>(&DisplayState<0x1b0, int>);
+    slots[0x1bc / 4] = reinterpret_cast<void*>(&DisplayState<0x1bc, bool, bool>);
+    slots[0x1cc / 4] = reinterpret_cast<void*>(&DisplayState<0x1cc, int, int, int, unsigned, int, int, int>);
+    slots[0x1d8 / 4] = reinterpret_cast<void*>(&DisplayState<0x1d8, int>);
+    slots[0x1f0 / 4] = reinterpret_cast<void*>(&DisplayState<0x1f0, bool>);
+    drawTrace = &r;
+    *reinterpret_cast<void***>(display) = slots;
+    *reinterpret_cast<void**>(display + 0x54) = state;
+    *reinterpret_cast<unsigned*>(display + 0x3c) = 123;
+    state[0x28] = 1;
+    state[0x9c] = 15;
+    state[0xa0] = 3;
+    state[0xa1] = 4;
+    *reinterpret_cast<void**>(port + 0x18) = kernel;
+    *reinterpret_cast<void**>(port + 0x20) = camera;
+    *reinterpret_cast<unsigned*>(port + 0x2c) = 640;
+    *reinterpret_cast<void**>(kernel + 0x7c) = display;
+    // Empty RenderingCacheManager ring at kernel+0x6c.
+    *reinterpret_cast<void**>(kernel + 0x6c) = *reinterpret_cast<void**>(kernel + 0x70) = kernel + 0x6c;
+    api.cellCtor0(dest);
+    api.cameraCtorPos(camera, {1, -6, 3}, {0, 0, 0, 1});
+    const Vec2 size{2.25f, 1.5f};
+    api.ppCtor(portal, dest, size);
+    Mat4 matrix{{0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 3, 5, 7, 1}};
+    for (unsigned i = 0; i < 5; ++i) {
+        setGlobal(i != 0);
+        setStencil(portal, i != 1);
+        *reinterpret_cast<int*>(camera + 0x1b4) = i % 3;
+        *reinterpret_cast<float*>(camera + 0x12c) = 0.375f;
+        *reinterpret_cast<float*>(camera + 0x140) = 0.3f;
+        *reinterpret_cast<float*>(camera + 0x144) = 137.75f;
+        const unsigned depth = i == 2 ? 1 : 6;
+        const auto before = r.bytes.size();
+        enter(portal, display, port, &matrix, depth, i & 1);
+        Check(r.bytes.size() == before + (i >= 2 ? 192 : 0), "portal stencil draw count");
+        r.Word(display[0x7c]);
+        r.Byte(portal + 0x12c, 4);
+        r.Byte(state, sizeof state);
+        leave(portal, display, port, &matrix, depth, i & 1);
+        r.Word(display[0x7c]);
+        r.Byte(portal + 0x12c, 4);
+        r.Byte(state, sizeof state);
+    }
+    drawTrace = nullptr;
+    setGlobal(saved);
+    struct Visible { Mat4 matrix; void* element; unsigned key; } items[4]{};
+    struct { unsigned count, capacity; Visible* data; } list{0, 4, items};
+    api.viewCtor(view, &list, kernel, port);
+    api.pSetPosition(portal, {0, 1, -5});
+    Vec4* planes = api.frustum(camera);
+    for (int i = 0; i < 6; ++i) planes[i] = {0, 1, 0, -10};
+    for (bool reject : {true, false}) {
+        planes[0].w = reject ? 3.f : -3.f;
+        const unsigned before = traversed();
+        traverse(portal, view, &matrix, camera);
+        Check(traversed() == before + 1, "portal counter includes clipped quads");
+        Check(list.count == (reject ? 0u : 1u) && (reject || list.data[0].element == dest),
+              "portal destination traversal");
+        if (list.count) r.Byte(&list.data[0].matrix, sizeof(Mat4));
+        r.Byte(view + 0x60, 16);
+    }
+    api.viewDtor(view);
+    api.ppDtor(portal);
+
+    // Non-commuting portal/reference transforms, both placement and matrix-only paths.
+    const Vec3 points[] = {{-2, 1, -4}, {-2, 1, -2}, {2, 1, -2}, {2, 1, -4}};
+    using PortalCtor = decltype(api.ppCtor);
+    using PortalDtor = decltype(api.ppDtor);
+    using Create = decltype(api.ppCreateCamera);
+    Proc<PortalCtor>(s, "??0VirtualPortal@Jet@@QAE@PAVCell@1@ABVVector2@1@@Z")(portal, dest, size);
+    Proc<void(__cdecl*)(void*, void*)>(s, "?SetReference@VirtualPortal@Jet@@QAAXPAVParticle@2@@Z")(portal, dest);
+    api.pSetPosition(dest, {7, 4, -1});
+    api.pSetPosition(portal, {1, 2, 3});
+    *reinterpret_cast<Vec4*>(portal + 0x38) = {0, 0, 1, 0};
+    auto create = Proc<Create>(s, "?CreateCamera@VirtualPortal@Jet@@MBAPAVCamera@2@PAV32@PBVVector3@2@PAXAAVMatrix4@2@@Z");
+    alignas(16) unsigned char out[0x264];
+    for (bool reflect : {false, true}) {
+        camera[0x1b0] = reflect;
+        Seed(out, sizeof out);
+        Mat4 warp{};
+        Check(create(portal, camera, points, nullptr, &warp) == nullptr, "virtual portal matrix only");
+        r.Byte(&warp, sizeof warp);
+        Check(create(portal, camera, points, out, &warp) == out, "virtual portal camera");
+        r.Byte(&warp, sizeof warp);
+        RecordCamera(s, r, out);
+        api.cameraDtor(out);
+    }
+    Proc<PortalDtor>(s, "??1VirtualPortal@Jet@@UAE@XZ")(portal);
+    Proc<PortalCtor>(s, "??0Mirror@Jet@@QAE@PAVCell@1@ABVVector2@1@@Z")(portal, dest, size);
+    create = Proc<Create>(s, "?CreateCamera@Mirror@Jet@@MBAPAVCamera@2@PAV32@PBVVector3@2@PAXAAVMatrix4@2@@Z");
+    for (bool reflect : {false, true}) {
+        camera[0x1b0] = reflect;
+        Seed(out, sizeof out);
+        Check(create(portal, camera, points, out, &matrix) == out, "mirror camera");
+        Check(out[0x1b0] == !reflect, "mirror flips reflection culling");
+        r.Byte(&matrix, sizeof matrix);
+        RecordCamera(s, r, out);
+        api.cameraDtor(out);
+    }
+    Proc<PortalDtor>(s, "??1Mirror@Jet@@UAE@XZ")(portal);
+    api.cameraDtor(camera);
+    api.cellDtor(dest);
+}
+
+static void RunPortalCamera(int s, Record& r, bool special)
 {
     alignas(16) unsigned char cell[0x158];
     alignas(16) unsigned char camera[0x264];
@@ -792,8 +956,8 @@ static void RunPortalCamera(int s, Record& r)
     a[s].cellCtor0(dest);
     a[s].cameraCtor0(camera);
 
-    const Vec3 srcPos = RandomVec(checks % 7 == 0);
-    const Vec3 dstPos = RandomVec(checks % 7 == 0);
+    const Vec3 srcPos = RandomVec(special);
+    const Vec3 dstPos = RandomVec(special);
     a[s].pSetPosition(cell, srcPos);
     a[s].pSetPosition(dest, dstPos);
 
@@ -805,23 +969,26 @@ static void RunPortalCamera(int s, Record& r)
     const bool back = a[s].ppBack(portal, camera);
     r.Bool(back);
 
-    Vec3 pos = RandomVec(checks % 7 == 0);
+    Vec3 points[4];
+    for (Vec3& p : points) p = RandomVec(special);
     Mat4 warp;
     std::memset(&warp, 0xee, sizeof warp);
     alignas(16) unsigned char out[0x264];
     Seed(out, sizeof out);
-    void* const made = a[s].ppCreateCamera(portal, camera, &pos, out, &warp);
+    void* const made = a[s].ppCreateCamera(portal, camera, points, out, &warp);
     r.Bool(made == out);
     r.Byte(&warp, sizeof warp);
-    r.Byte(out, 0x264);
+    RecordCamera(s, r, out);
+    a[s].cameraDtor(out);
 
     // null destination memory returns null and still writes the warp matrix
     Mat4 warp2;
     std::memset(&warp2, 0xee, sizeof warp2);
-    r.Bool(a[s].ppCreateCamera(portal, camera, &pos, nullptr, &warp2) == nullptr);
+    r.Bool(a[s].ppCreateCamera(portal, camera, points, nullptr, &warp2) == nullptr);
     r.Byte(&warp2, sizeof warp2);
 
     a[s].ppDtor(portal);
+    a[s].cameraDtor(camera);
     a[s].cellDtor(dest);
     a[s].cellDtor(cell);
 }
@@ -829,10 +996,11 @@ static void RunPortalCamera(int s, Record& r)
 int main(int argc, char** argv)
 {
     if (argc < 2) {
-        std::printf("usage: diff_r3d_u9b_rem <bin dir> [rounds]\n");
+        std::printf("usage: diff_r3d_u9b_rem <bin dir> [rounds|--standalone]\n");
         return 2;
     }
     const std::string dir = argv[1];
+    const bool standalone = argc > 2 && std::strcmp(argv[2], "--standalone") == 0;
     const int rounds = argc > 2 ? std::atoi(argv[2]) : 200;
 
     SetCurrentDirectoryA(dir.c_str());
@@ -842,10 +1010,10 @@ int main(int argc, char** argv)
     LoadLibraryA("KernelResources_7c.dll");
     LoadLibraryA("Render2DCore_7c.dll");
     LoadLibraryA("RenderSystem_7c.dll");
-    mod[1] = LoadLibraryA((dir + "\\Render3DCore_7c_orig.dll").c_str());
+    if (!standalone) mod[1] = LoadLibraryA((dir + "\\Render3DCore_7c_orig.dll").c_str());
     mod[0] = LoadLibraryA((dir + "\\Render3DCore_7c.dll").c_str());
     HMODULE ks = GetModuleHandleA("KernelStandard_7c.dll");
-    if (!mod[0] || !mod[1] || !ks) {
+    if (!mod[0] || (!standalone && !mod[1]) || !ks) {
         std::printf("cannot load the modules from %s (%lu)\n", argv[1], GetLastError());
         return 2;
     }
@@ -856,7 +1024,20 @@ int main(int argc, char** argv)
         std::printf("no PString cache\n");
         return 2;
     }
-    for (int s = 0; s < 2; ++s) LoadApi(s);
+    Record passes[2];
+    for (int s = 0; s < (standalone ? 1 : 2); ++s) {
+        LoadApi(s);
+        RunPortalPasses(s, passes[s]);
+    }
+    if (standalone) {
+        Check(!GetModuleHandleA("Render3DCore_7c_orig.dll"), "standalone portal traversal loaded original");
+        std::printf("standalone: %u checks, %u mismatches\n", unsigned(checks), unsigned(bad));
+        return bad ? 1 : 0;
+    }
+    Check(passes[0].words == passes[1].words, "portal display and stencil calls");
+    Check(passes[0].bytes.size() == passes[1].bytes.size(), "portal state size");
+    if (passes[0].bytes.size() == passes[1].bytes.size())
+        CheckBytes(passes[0].bytes.data(), passes[1].bytes.data(), passes[0].bytes.size(), "portal pass state");
     Record transfers[2];
     for (int s = 0; s < 2; ++s) RunCellTransfers(s, transfers[s]);
     Check(transfers[0].words == transfers[1].words, "SetCell node, cell and live counts");
@@ -918,9 +1099,9 @@ int main(int argc, char** argv)
         rec[0] = Record();
         rec[1] = Record();
         rng.seed(0x4000u + round);
-        RunPortalCamera(0, rec[0]);
+        RunPortalCamera(0, rec[0], round % 7 == 0);
         rng.seed(0x4000u + round);
-        RunPortalCamera(1, rec[1]);
+        RunPortalCamera(1, rec[1], round % 7 == 0);
         if (rec[0].bytes != rec[1].bytes) {
             size_t n = rec[0].bytes.size() < rec[1].bytes.size() ? rec[0].bytes.size() : rec[1].bytes.size();
             for (size_t i = 0; i < n; ++i) if (rec[0].bytes[i] != rec[1].bytes[i]) {

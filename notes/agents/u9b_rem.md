@@ -33,21 +33,20 @@ local; the remaining nine were `SkeletonModifier`/`BoneBlender` methods of U9b2.
 
 No file outside U9b was edited.
 
-## Current bodies (batch 12, 2026-12-29)
+## Current bodies (2026-12-29)
 
 | class | names |
 |---|---|
 | `ReferencePoint` | default/full/copy ctors, assign, dtor, `Get/SetName`, `Get/SetPosition`, `Get/SetOrientation`, `GetSubNames` (12/12) |
 | `Cell` | `Add`, `Remove`, `ObjectMoved`, `InsertParticle`, `RemoveParticle`, `GetStat`, `GetStats`, `Reset`, `ResetAll`, `stats`, `Cull`, `AddAllToVisible` (12/12) |
 | `Portal` | `Enter`, `Leave` (20/20) |
-| `PhysicalPortal` | `Cull`, `IsBackfacing`, `CreateCamera`; `Traverse`/`Enter`/`Leave` are RVA bridges (18/18) |
-| `VirtualPortal` | `CreateCamera` (RVA bridge; the rest was already local) (12/12) |
+| `PhysicalPortal` | `Cull`, `IsBackfacing`, `CreateCamera`, `Traverse`, `Enter`, `Leave` (18/18) |
+| `VirtualPortal` | `CreateCamera` composes the inverse source model-view and the reference model-view (12/12) |
 | `Mirror` | `Cull`, `CreateCamera` (12/12) |
 | `Corona` | `cache` data (6/6) |
 
-Four local exports in `U9bBridge.cpp` still call `Render3DCore_7c_orig.dll + RVA`:
-`PhysicalPortal::Traverse` 0x53f30, `Enter` 0x542d0, `Leave` 0x54690 and `VirtualPortal::CreateCamera` 0x75c10.
-The physical portal bridges copy portal state back. `Cell` no longer mirrors statistics from the original.
+`U9bBridge.cpp` now implements `PhysicalPortal::Traverse` (0x53f30), `Enter` (0x542d0), `Leave` (0x54690)
+and `VirtualPortal::CreateCamera` (0x75c10) directly. Neither Cell nor Portal mirrors counters.
 
 ## Facts established
 
@@ -99,7 +98,7 @@ AABB +0x30..+0x44, flags +0x48.
 
 `Cell::Cull` (0x1c040) adds the cell to the view, skips empty leaves and rejects outside nodes. Partial
 nodes use the cell's FIFO ring and the checked particle walk. A partial leaf with more than 20 particles
-can split when `subCount < 18` and the split counter is below 30. Newly split children wait until the
+can split when `depth < 18` and the split counter is below 30. Newly split children wait until the
 next pass. `Cell::AddAllToVisible` (0x1c8e0) drains a fully inside subtree on a separate FIFO without
 reclassifying descendants. Both queues push child 1 first when the near-plane center lies below the split
 coordinate, child 0 first otherwise.
@@ -112,8 +111,9 @@ in that order. On checked split nodes, distribution follows each entry, even vis
 
 `enterCount` (`+0x12c`) is incremented/decremented. The cache manager is `*(RenderKernel**)(ViewPort+0x18) + 0x6c`
 (ViewPort's kernel is at Layer +0x18; the manager sits at kernel +0x6c). `RenderingCacheManager::Enter/Leave` gets
-the caller's `Display*`, the `ViewPort*` and `stencil && enableStencilMode`. `Matrix4&` and the two counters are
-unused.
+the caller's `Display*`, the `ViewPort*` and `stencil && enableStencilMode`. The physical overrides also
+use the matrix, depth and reflection bit. On entry the second quad fills the far plane; on exit it
+redraws the portal. Only the outermost pair toggles the stencil test.
 
 ### PhysicalPortal camera state
 
@@ -124,8 +124,7 @@ unused.
   `m12=x+z*0+y*0`, `m13=y+x*0+z*0`, `m14=z+x*0+y*0`, then the negated destination position as
   `m12 = -dx + (-dz*0) + (-dy*0) + m12`, `m13 = -dy + (-dx*0) + (-dz*0) + m13`,
   `m14 = -dz + (-dx*0) + (-dy*0) + m14`. The `void* data` parameter is the output Camera memory; null returns null.
-  The constructor is the still-forwarded export `??0Camera@Jet@@QAE@ABV01@PBVVector3@1@ABVMatrix4@1@@Z` (RVA
-  0x182a0), resolved from the original with `GetProcAddress` so the import table stays free of names we export.
+  The local constructor at RVA 0x182a0 takes **four** contiguous positions, not a single point.
 - `Cull`: the non-reenterant stamp uses `ViewPort::GetTraversalNumber()`; then `ViewPoint::AddPortal(this, m, 0)` and
   `Particle::Cull`. `Mirror::Cull` is the same with flag 1 and its own backface check.
 
@@ -158,9 +157,5 @@ copy build32\Release\diff_r3d_u9b_rem.exe testdir-u9\
 testdir-u9\diff_r3d_u9b_rem.exe testdir-u9 1000
 ```
 
-The main `src/jet/CMakeLists.txt` foreach list needs `u9b_rem` added at integration so the target exists in the
-normal build; this unit did not edit it.
-
-## Remaining
-
-The four portal RVA bridges above and the original camera constructors used by the portal and mirror paths.
+In a second fixture without the renamed original, run `diff_r3d_u9b_rem.exe . --standalone` from that
+directory. It exercises clipped and accepted portal traversal, stencil passes, virtual and mirror cameras.
