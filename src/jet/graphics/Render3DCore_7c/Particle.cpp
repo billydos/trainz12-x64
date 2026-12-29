@@ -2,11 +2,11 @@
 //
 // The object is 0x12c bytes; see Render3DCoreParticle.h for the offsets. Most members are __cdecl (this on the stack),
 // constructors/assignment are __thiscall and the virtuals are __cdecl as their U** names and the call sites show.
-// The embedded ParticleAxisAlignedBoundingBox is U3's class: its constructors, dirty-flag recalculation and virtual
-// slots are still the original's, called through Render3DCore_7c_orig.dll. Float expressions keep the assembly's
-// operand order (SSE for the vector maths, x87 for the member-wise copies that quiet a signalling NaN).
+// The embedded bounding volume uses U3's constructors and the original's vtables. Float expressions keep
+// the assembly's operand order (SSE for vector maths, x87 for copies that quiet a signalling NaN).
 #include <jet/Render3DCoreBounds.h>
-#include <jet/Render3DCoreParticle.h>
+#include <jet/Render3DCoreLines.h>
+#include <jet/Render3DCoreScene.h>
 
 #include <windows.h>
 
@@ -90,13 +90,6 @@ HMODULE OrigModule()
         return m ? m : LoadLibraryA("Render3DCore_7c_orig.dll");
     }();
     return module;
-}
-
-template <class F>
-F OrigProc(const char* name)
-{
-    HMODULE m = OrigModule();
-    return m ? reinterpret_cast<F>(GetProcAddress(m, name)) : nullptr;
 }
 
 // ---- the embedded ParticleBoundingVolume (U3) ---------------------------------------------------------------
@@ -1512,11 +1505,10 @@ const Facility* Particle::GetFacility(const PString&) const
     return nullptr;
 }
 
-bool Particle::TestCollisionGeometry(const Ray& ray, float& t, ConstFaceDescriptor& face) const
+// 0x4f940: only derived particles have geometry; a miss leaves both outputs untouched.
+bool Particle::TestCollisionGeometry(const Ray&, float&, ConstFaceDescriptor&) const
 {
-    using Fn = bool(__cdecl*)(const Particle*, const Ray&, float&, ConstFaceDescriptor&);
-    static Fn fn = OrigProc<Fn>("?TestCollisionGeometry@Particle@Jet@@UBA_NABVRay@2@AAMAAVConstFaceDescriptor@2@@Z");
-    return fn ? fn(this, ray, t, face) : false;
+    return false;
 }
 
 // 0x4f950 Particle::GetAllWithin(const PlaneList&, ParticlePtrList&)
@@ -1603,12 +1595,38 @@ bool Particle::GetAllWithin(const Sphere& sphere, ConstParticlePtrList& found) c
     return true;
 }
 
-// 0x4f710 Particle::TestCollision (Ray/CollisionResult internals belong to other units: forward)
+// 0x4f710: bounds gate the whole subtree, but an empty local shape only skips this particle's geometry.
 bool Particle::TestCollision(const Ray& ray, CollisionResult& result, const Particle* ignoreThis)
 {
-    using Fn = bool(__cdecl*)(Particle*, const Ray&, CollisionResult&, const Particle*);
-    static Fn fn = OrigProc<Fn>("?TestCollision@Particle@Jet@@UAA_NABVRay@2@AAVCollisionResult@2@PBV12@@Z");
-    return fn ? fn(this, ray, result, ignoreThis) : false;
+    if (this == ignoreThis) return false;
+    bool hasGeometry = false;
+    if (!boundingVolume->TestCollision(ray, hasGeometry)) return false;
+
+    bool hit = false;
+    if (hasGeometry) {
+        Ray local;
+        local.point = ray.point;
+        GlobalToLocal(local.point);
+
+        // The direction uses w,z,y,x summation, unlike GlobalToLocal(point). Do not normalise the ray.
+        const Quaternion& q = GetGlobalOrientation();
+        const float norm2 = fadd(fadd(fadd(fmul(q.w, q.w), fmul(q.z, q.z)), fmul(q.y, q.y)), fmul(q.x, q.x));
+        const float inv = fdiv(1.0f, norm2);
+        const Quaternion inverse{fmul(inv, fsub(-0.0f, q.x)), fmul(inv, fsub(-0.0f, q.y)),
+                                 fmul(inv, fsub(-0.0f, q.z)), fmul(inv, q.w)};
+        RotateByQuaternion(&local.direction.x, &ray.direction.x, &inverse.x);
+
+        float distance = result.distance;
+        ConstFaceDescriptor face{};
+        if (TestCollisionGeometry(local, distance, face)) {
+            result = {this, face, distance};
+            hit = true;
+        }
+    }
+    for (Particle* child = _head; child; child = child->_next) {
+        if (child->TestCollision(ray, result, ignoreThis)) hit = true;
+    }
+    return hit;
 }
 
 // 0x4fc30 Particle::InitInstance(Particle&) const
@@ -1646,9 +1664,9 @@ void Particle::RenderDebug(Display* display, DebugViewPort& port, Matrix4& m, un
 // 0x4fd40 Particle::SetCell
 void Particle::SetCell(Cell* cell)
 {
-    using Fn = void(__cdecl*)(Particle*, Cell*);
-    static Fn fn = OrigProc<Fn>("?SetCell@Particle@Jet@@QAAXPAVCell@2@@Z");
-    if (fn) fn(this, cell);
+    // Bypass derived Add/Remove overrides, just like the direct InsertParticle/RemoveParticle calls.
+    if (cell) cell->Cell::Add(this);
+    else if (Cell* old = GetCell()) old->Cell::Remove(this);
 }
 
 // 0x4fd90 Particle::GetCell

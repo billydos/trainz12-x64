@@ -35,8 +35,6 @@ class ViewPortParticle;
 class AttachmentPoint;
 class Cell;
 class CellNode;
-class CollisionResult;
-class ConstFaceDescriptor;
 class Ray;
 class ViewPoint;
 
@@ -46,14 +44,18 @@ using PlaneList = DynamicArray<Plane, 16>;
 using FacilityPtrList = FastDynamicArray<Facility*, 13>;
 using ConstFacilityPtrList = FastDynamicArray<const Facility*, 13>;
 
-// The record of Particle::TestCollision: the hit element at +0x00, the hit position at +0x04 and the closest
-// distance so far at +0x10 (a running bound the caller starts at 100000.0f; see ViewPort::GetElementAt at
-// 0x10073b40). 0x14 bytes, written as one block at the end of the hit (0x1004f710).
+// Slot 35 writes three opaque words. Particle::TestCollision copies them verbatim on a hit (0x1004f8d6).
+class ConstFaceDescriptor {
+public:
+    unsigned int words[3];
+};
+JET_LAYOUT32(sizeof(ConstFaceDescriptor) == 0xc);
+
 class CollisionResult {
 public:
-    Element* element;  // +0x00
-    Vector3 hit;       // +0x04
-    float distance;    // +0x10
+    Element* element;          // +0x00
+    ConstFaceDescriptor face;  // +0x04
+    float distance;            // +0x10, running upper bound
 };
 JET_LAYOUT32(sizeof(CollisionResult) == 0x14);
 

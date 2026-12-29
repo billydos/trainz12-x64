@@ -189,6 +189,8 @@ struct Api {
     void(__thiscall* pCtorCopy)(void*, const void*);
     void(__thiscall* pDtor)(void*);
     void(__cdecl* pSetPosition)(void*, const Vec3&);
+    void(__cdecl* pSetCell)(void*, void*);
+    void*(__cdecl* pGetCell)(void*);
 
     void(__thiscall* cameraCtor0)(void*);
     void(__thiscall* cameraCtorPos)(void*, const Vec3&, const Vec4&);
@@ -238,6 +240,8 @@ static void LoadApi(int s)
     q.pCtorCopy = Proc<void(__thiscall*)(void*, const void*)>(s, "??0Particle@Jet@@QAE@ABV01@@Z");
     q.pDtor = Proc<void(__thiscall*)(void*)>(s, "??1Particle@Jet@@UAE@XZ");
     q.pSetPosition = Proc<void(__cdecl*)(void*, const Vec3&)>(s, "?SetPosition@Particle@Jet@@UAAXABVVector3@2@@Z");
+    q.pSetCell = Proc<decltype(q.pSetCell)>(s, "?SetCell@Particle@Jet@@QAAXPAVCell@2@@Z");
+    q.pGetCell = Proc<decltype(q.pGetCell)>(s, "?GetCell@Particle@Jet@@QAAPAVCell@2@XZ");
 
     q.cameraCtor0 = Proc<void(__thiscall*)(void*)>(s, "??0Camera@Jet@@QAE@XZ");
     q.cameraCtorPos = Proc<void(__thiscall*)(void*, const Vec3&, const Vec4&)>(
@@ -386,6 +390,47 @@ static void RunCellTree(int s, Record& r)
     a[s].pDtor(p0);
 }
 
+static void RunCellTransfers(int s, Record& r)
+{
+    alignas(16) unsigned char cells[2][0x158]{}, anchors[2][0x12c]{}, particle[0x12c]{};
+    a[s].cellResetAll();
+    a[s].pCtor0(particle);
+    for (int i = 0; i < 2; ++i) {
+        a[s].cellCtor0(cells[i]);
+        a[s].pCtor0(anchors[i]);
+        a[s].pSetPosition(anchors[i], {2.f + i, -3.f, 1.f});
+        a[s].cellAdd(cells[i], anchors[i]);
+    }
+    a[s].pSetPosition(particle, {5, -4, 3});
+    for (int to : {-1, 0, 0, 1, -1, -1, 0, -1}) {
+        void* target = to < 0 ? nullptr : cells[to];
+        a[s].pSetCell(particle, target);
+        Check(a[s].pGetCell(particle) == target, "SetCell owner");
+        r.Word(a[s].cellGetStat(0));
+        for (auto& cell : cells) {
+            auto* root = *reinterpret_cast<unsigned char**>(cell + 0x12c);
+            r.Word(*reinterpret_cast<unsigned*>(cell + 0x130));
+            r.Word(*reinterpret_cast<unsigned*>(root + 0x24));
+            r.Byte(root + 0x30, sizeof(Vec3) * 2);
+        }
+    }
+    for (int i = 0; i < 2; ++i) {
+        if (s == 0) {
+            // Retail dereferences the first item of the empty root; check the local safety fix separately.
+            a[s].pSetCell(anchors[i], nullptr);
+            auto* root = *reinterpret_cast<unsigned char**>(cells[i] + 0x12c);
+            const Vec3 empty[2]{};
+            Check(!a[s].pGetCell(anchors[i]) && !*reinterpret_cast<unsigned*>(cells[i] + 0x130) &&
+                  !*reinterpret_cast<unsigned*>(root + 0x24) && !std::memcmp(root + 0x30, empty, sizeof empty),
+                  "last detach clears the cell");
+        }
+        a[s].cellDtor(cells[i]);
+        a[s].pDtor(anchors[i]);
+    }
+    a[s].pDtor(particle);
+    a[s].cellResetAll();
+}
+
 static void RunPortalCamera(int s, Record& r)
 {
     alignas(16) unsigned char cell[0x158];
@@ -465,6 +510,10 @@ int main(int argc, char** argv)
         return 2;
     }
     for (int s = 0; s < 2; ++s) LoadApi(s);
+    Record transfers[2];
+    for (int s = 0; s < 2; ++s) RunCellTransfers(s, transfers[s]);
+    Check(transfers[0].words == transfers[1].words, "SetCell node, cell and live counts");
+    Check(transfers[0].bytes == transfers[1].bytes, "SetCell bounds");
 
     for (int round = 0; round < rounds; ++round) {
         Record rec[2];

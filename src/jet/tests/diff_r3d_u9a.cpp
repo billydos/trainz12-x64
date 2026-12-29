@@ -36,6 +36,19 @@ struct Sphere {
     Vec3 center;
     float radius;
 };
+struct Ray {
+    void* vtable;
+    Vec3 direction, point;
+};
+struct Face {
+    uint32_t words[3];
+};
+struct Hit {
+    void* element;
+    Face face;
+    float distance;
+};
+static_assert(sizeof(Ray) == 0x1c && sizeof(Hit) == 0x14);
 struct Mat3 {
     float m[9];
 };
@@ -306,6 +319,9 @@ struct Api {
     void(__cdecl* setPositionXY)(void*, const Vec2&);
     void(__cdecl* setEnabled)(void*, bool);
     void(__cdecl* setCullSizeCheck)(void*, bool);
+    void(__thiscall* rayCtor)(Ray*);
+    bool(__cdecl* collide)(void*, const Ray&, Hit&, const void*);
+    bool(__cdecl* geometry)(const void*, const Ray&, float&, Face&);
     void(__cdecl* add)(void*, void*);
     bool(__cdecl* addNamed)(void*, const PS&, void*);
     void(__cdecl* push)(void*, void*);
@@ -447,6 +463,9 @@ static void LoadApi(int s)
         Proc<void(__cdecl*)(void*, const Vec2&)>(s, "?SetPositionXY@Particle@Jet@@UAAXABVVector2@2@@Z");
     q.setEnabled = Proc<void(__cdecl*)(void*, bool)>(s, "?SetEnabled@Particle@Jet@@QAAX_N@Z");
     q.setCullSizeCheck = Proc<void(__cdecl*)(void*, bool)>(s, "?SetCullSizeCheck@Particle@Jet@@QAAX_N@Z");
+    q.rayCtor = Proc<decltype(q.rayCtor)>(s, "??0Ray@Jet@@QAE@XZ");
+    q.collide = Proc<decltype(q.collide)>(s, "?TestCollision@Particle@Jet@@UAA_NABVRay@2@AAVCollisionResult@2@PBV12@@Z");
+    q.geometry = Proc<decltype(q.geometry)>(s, "?TestCollisionGeometry@Particle@Jet@@UBA_NABVRay@2@AAMAAVConstFaceDescriptor@2@@Z");
     q.add = Proc<void(__cdecl*)(void*, void*)>(s, "?Add@Particle@Jet@@UAAXPAV12@@Z");
     q.addNamed =
         Proc<bool(__cdecl*)(void*, const PS&, void*)>(s, "?Add@Particle@Jet@@UAA_NABVPString@2@PAV12@@Z");
@@ -1273,6 +1292,88 @@ static void RunAttach(int s, bool awkward)
     a[s].dtor(parent);
 }
 
+struct GeometryCall {
+    const void* particle;
+    Vec3 direction, point;
+    float bound;
+    Face initial;
+};
+static GeometryCall geometryCalls[4];
+static unsigned numCalls;
+
+// Derived shapes own the distance comparison. A rejected candidate can still scribble on its temporaries.
+static bool __cdecl ProbeGeometry(const void* particle, const Ray& ray, float& bound, Face& face)
+{
+    geometryCalls[numCalls++] = {particle, ray.direction, ray.point, bound, face};
+    const float distance = particle == nodes[0] ? 8.f : particle == nodes[3] ? 4.f : 2.f;
+    const bool accept = particle != nodes[1] && distance < bound;
+    bound = accept ? distance : -1.f;
+    face = {{0xdeadbeef, numCalls, 0x12345678}};
+    return accept;
+}
+
+static void RunCollisions(int s)
+{
+    ZeroObjects(4);
+    Ray ray;
+    a[s].rayCtor(&ray);
+    ray.point = {1, -2, 3};
+    ray.direction = {2, 1, -3};
+    for (int i = 0; i < 4; ++i) a[s].ctor0(nodes[i]);
+    a[s].setReferenceFrame(nodes[0], sc.pos, sc.rot);
+    a[s].setReferenceFrame(nodes[1], sc.targetPos, sc.targetRot);
+    a[s].setReferenceFrame(nodes[3], sc.delta, sc.rot2);
+    a[s].add(nodes[0], nodes[1]);
+    a[s].add(nodes[0], nodes[2]);
+    a[s].add(nodes[1], nodes[3]);
+    const Hit previous{nodes[4], {{11, 22, 33}}, 10.f};
+    Hit base = previous;
+    Check(!a[s].geometry(nodes[0], ray, base.distance, base.face) && SameBytes(&base, &previous, sizeof base),
+          "base Particle geometry miss preserves outputs");
+
+    void** original = *reinterpret_cast<void***>(nodes[0]);
+    void* table[48];
+    std::memcpy(table, original, sizeof table);
+    table[35] = reinterpret_cast<void*>(ProbeGeometry);
+    // Use real AABB intersection with known world bounds, independently of the random local frames.
+    for (int i = 0; i < 4; ++i) {
+        *reinterpret_cast<void***>(nodes[i]) = table;
+        *reinterpret_cast<unsigned*>(nodes[i] + 0x54) &= ~8u;
+        *reinterpret_cast<Box*>(nodes[i] + 0x78) = {{-10, -10, -10}, {10, 10, 10}};
+        reinterpret_cast<OBox*>(nodes[i] + 0xf0)->extents = {1, 1, 1};
+    }
+    auto* saved = snapOurs;
+    auto cast = [&](const void* ignore, float bound, unsigned expectedCalls, void* winner) {
+        Hit result = previous;
+        result.distance = bound;
+        numCalls = 0;
+        const bool hit = a[s].collide(nodes[0], ray, result, ignore);
+        Check(numCalls == expectedCalls && hit == (winner != nullptr) && result.element == (winner ? winner : previous.element),
+              "collision traversal and nearest hit");
+        if (!s) {
+            std::memcpy(saved, &result, sizeof result);
+            std::memcpy(saved + sizeof result, geometryCalls, numCalls * sizeof(GeometryCall));
+        } else {
+            Check(SameBytes(saved, &result, sizeof result), "collision face and distance");
+            CheckBytes(saved + sizeof result, geometryCalls, numCalls * sizeof(GeometryCall), "local rays and bounds");
+        }
+        saved += sizeof(Hit) + sizeof geometryCalls;
+    };
+    cast(nullptr, 10.f, 4, nodes[2]);
+    cast(nodes[0], 10.f, 0, nullptr);
+    cast(nodes[1], 10.f, 2, nodes[2]);
+    cast(nodes[2], 10.f, 3, nodes[3]);
+    cast(nullptr, 2.f, 4, nullptr);
+    reinterpret_cast<OBox*>(nodes[0] + 0xf0)->extents = {};
+    cast(nullptr, 10.f, 3, nodes[2]);
+    ray.point = {20, 20, -20};
+    cast(nullptr, 10.f, 0, nullptr);
+    for (int i = 0; i < 4; ++i) *reinterpret_cast<void***>(nodes[i]) = original;
+    a[s].removeAll(nodes[1]);
+    a[s].removeAll(nodes[0]);
+    for (int i = 3; i >= 0; --i) a[s].dtor(nodes[i]);
+}
+
 static void RunVtable(int s)
 {
     ZeroObjects();
@@ -1329,7 +1430,6 @@ static void RunVtable(int s)
     };
     for (int i = 6; i < 48; ++i) {
         if (!slots[i]) continue;
-        if (i == 34 || i == 35) continue;  // forwarded wrappers, their vtable entry is our local stub
         void* expected = reinterpret_cast<void*>(GetProcAddress(mod[s], slots[i]));
         if (!expected) {
             std::printf("vtable slot %d export missing: %s\n", i, slots[i]);
@@ -1389,6 +1489,7 @@ int main(int argc, char** argv)
 
         for (int s = 0; s < 2; ++s) RunTransforms(s, awkward);
         CheckBytes(snapOurs + sizeof buffer, snapOrig + sizeof buffer, 0x200, "transforms");
+        for (int s = 0; s < 2; ++s) RunCollisions(s);
 
         for (int s = 0; s < 2; ++s) RunMisc(s, awkward);
         CheckObj(snapOurs, snapOrig, kObjSize, "misc object");

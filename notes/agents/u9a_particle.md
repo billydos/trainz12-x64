@@ -1,7 +1,7 @@
 # U9a `Particle`: report
 
-Status: **146 of 149** U9a bodies are local. Batch 9 removed the last three `ParticleStructure` forwards;
-the remaining three are in `Particle.cpp`.
+Status: **149 of 149** U9a bodies are local. The embedded volume still uses the original vtables, and
+removal from a cell still reaches the U9b node helpers in the original DLL.
 
 ## Files
 
@@ -19,10 +19,10 @@ the remaining three are in `Particle.cpp`.
   both sides.
 - `src/jet/graphics/Render3DCore_7c/implemented.d/u9a_particle.txt` — 143 mangled names.
 
-## Local implementations (146)
+## Local implementations (149)
 
-The original `implemented.d/u9a_particle.txt` fragment has 143 entries. Both attachment enumerators
-and `SetCurrentReferencePoint` are exported via `implemented.d/tails2.txt`.
+The `implemented.d/u9a_particle.txt` fragment has 143 entries. `implemented.d/tails2.txt` lists the three
+`ParticleStructure` methods from batch 9 and the three `Particle` methods from batch 10.
 
 - all constructors, copy constructors, assignments and destructors of the four classes;
 - `Particle`: `CreateInstance`, `GetID`/`IsOfType`, name, parent, position/orientation (raw and checked setters),
@@ -31,7 +31,7 @@ and `SetCurrentReferencePoint` are exported via `implemented.d/tails2.txt`.
   `LocalToGlobal`/`GlobalToLocal`/`LocalToLocal` overloads, the tree operations (`Add`/`Push`/`InsertBefore`/`After`/
   `Remove` x4/`Pop`/`RemoveAll`/`RemoveAllChildren`/`DeleteAll`), `FindByName`, `EnumerateParticles`,
   `FindParentContainer`, `IsWithin`, the four `GetAllWithin`, `CheckVisible`, `Cull`, `RenderDebug`, `GetCell`,
-  `PushToCellRoot`;
+  `SetCell`, `PushToCellRoot`, `TestCollision` and `TestCollisionGeometry`;
 - `ViewPortParticle`: `CreateInstance`, `CheckVisible`, aliases and render flags;
 - `ParticleAlias`: constructors, `CreateInstance`, `GetID`/`IsOfType`, `CheckVisible`, `Cull`, `GetAliasTo`,
   `SetAliasTo`, `AssumeIdentity`, `Unalias`, `InitInstance`;
@@ -39,16 +39,11 @@ and `SetCurrentReferencePoint` are exported via `implemented.d/tails2.txt`.
   `AddAttachmentPoint`, both `EnumerateAttachmentPoints`, `SetCurrentReferencePoint`, `InitInstance`.
 
 The four exported vftables (`??_7Particle`, `??_7ViewPortParticle`, `??_7ParticleAlias`, `??_7ParticleStructure`)
-are the local ones. Slot-for-slot verification against the original passed for slots 6..47 (34/35 are the two
-forwarded `TestCollision*` wrappers, which are local stubs in the vtable).
+are local. `diff_r3d_u9a` checks slots 6..47, including the two collision slots (34 and 35).
 
-## Remaining delegated methods (3)
-
-| export | reason |
-|---|---|
-| `?TestCollision@Particle@Jet@@UAA_NABVRay@2@AAVCollisionResult@2@PBV12@@Z` | needs `Ray`/`CollisionResult` internals (other units). The vtable entry is a local stub that calls the original export, so dispatch behaviour is the original's. |
-| `?TestCollisionGeometry@Particle@Jet@@UBA_NABVRay@2@AAMAAVConstFaceDescriptor@2@@Z` | same: `Ray`/`ConstFaceDescriptor`. |
-| `?SetCell@Particle@Jet@@QAAXPAVCell@2@@Z` | needs `Cell::RemoveParticle`/`Cell::InsertParticle`; `Cell`/`CellNode` are U9 scene. |
+`TestCollision` passes the world ray to the volume and every child. Only the local geometry receives the
+inverse-transformed ray. A hit commits the three descriptor words and distance together. The base geometry
+method returns false without modifying its arguments.
 
 `EnumerateAttachmentPoints` appends matching descendants in depth-first order and reports whether this
 call added any. `SetCurrentReferencePoint` applies the first matching inverse frame. An unknown name
@@ -68,7 +63,8 @@ testdir-u9\diff_r3d_u9a.exe testdir-u9 1000
 Every 7th round uses signed zero, infinities, quiet/signalling
 NaNs and non-unit quaternions. The test compares raw object bytes (excluding the module-specific vptr), raw float bits
 of all transform results, bounds, tree links, child order, clone fields, reference-point lists, alias arrays,
-attachment parenting and enumeration, reference frames, `IsWithin`/`GetAllWithin` lists, and the vtable slot map.
+attachment parenting and enumeration, reference frames, collision ordering, local rays, face descriptors,
+`IsWithin`/`GetAllWithin` lists and the vtable slot map. `diff_r3d_u9b_rem` checks cell transfers and detach.
 
 ## Layout and ABI facts
 
@@ -122,14 +118,10 @@ attachment parenting and enumeration, reference frames, `IsWithin`/`GetAllWithin
 
 ## Dependencies on other units / what they must implement next
 
-- **U3** (`ParticleBoundingVolume`, `ParticleAxisAlignedBoundingBox`): the embedded volume is built by the original
-  `ParticleBoundingVolume(Particle*)`/copy constructor and assignment, the AABB vtable is the original data export,
-  and `SetPositionChanged`/`SetOrientationChanged`/`SetPositionOrientationChanged`, `RecalculateGlobal*`,
-  `RecalculateSphereGlobalCenter` and the `CreateInstance`/`OnChildAdded`/`OnChildRemoved` vtable slots are called
-  through `Render3DCore_7c_orig.dll`. U3 should provide the full 0xa0-byte layout, the dirty-bit policy and the
-  `ParticleAxisAlignedBoundingBox` vtable; then the `Bv*`/`OrigProc` block in `Particle.cpp` can be deleted. Keep
-  the AABB vtable address identical or the ctor byte tests need re-basing.
-- **U9 scene** (`Cell`, `CellNode`): `SetCell` needs `Cell::RemoveParticle`/`InsertParticle`.
+- **U3** (`ParticleBoundingVolume`, `ParticleAxisAlignedBoundingBox`): constructors and global transform
+  updates are local. `AabbVftable` and `BvBaseVftable` still resolve the original data exports.
+- **U9 scene** (`Cell`, `CellNode`): `SetCell` calls the base cell operations directly, bypassing overrides.
+  See `u9b_rem.md` for the private removal and bounds helpers.
 - **U8** (`Camera`, `ViewPort`, `ViewPoint`, `DebugViewPort`): `CheckVisible`, `Cull`, `ViewPortParticle::CheckVisible`
   and `RenderDebug` were transcribed from the assembly but cannot be exercised without a real `ViewPoint`/`Display`
   layout. `Cull`'s child traversal and `RenderDebug`'s own-vtable forwarding are confirmed from the assembly.

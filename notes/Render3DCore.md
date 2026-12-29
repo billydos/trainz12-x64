@@ -81,7 +81,7 @@ the original's until the units that read and write them move together, as in Ren
 | U6 | geometry chunks: `GeometryChunkTemplate` / `GeometryChunkNmlTemplate` instantiations and `GenericGeometryChunk*` | 13/13 | ✅ 2026-11-24; 58 template instantiations header-only |
 | U7 | lights: `Light`, `AmbientLight`, `OmniLight`, `ParallelLight`, `SpotLight`, `CubeMapLight` | 95/95 | ✅ 2026-12-03; the four `BatchCalculateDiffuse` bodies and the `ParallelLight` closure are local |
 | U8 | `Camera`, `ViewPort`, `DebugViewPort`: frustum, clip planes, view-cone and oriented-box maths, traversal | 159 exports | Both viewport classes are local; three portal camera constructors in `SimpleRemainCamera.cpp` still forward. |
-| U9a | `Particle`, `ParticleAlias`, `ParticleStructure`, `ViewPortParticle`, `ITree<Particle>` | 146/149 | `ParticleStructure` local; `Particle::SetCell` and the two collision methods still delegate |
+| U9a | `Particle`, `ParticleAlias`, `ParticleStructure`, `ViewPortParticle`, `ITree<Particle>` | 149/149 | Local bodies; still uses original bounding-volume vtables and U9b node helpers |
 | U9b | `AttachmentPoint/Observer`, `Cell`, `Portal` families, `Mirror`, `ReferencePoint`, `Location`, `Corona`, `Function`, bone/skeleton modifiers | 113/209 | ✅ 2026-11-24; camera/display paths forward |
 | U9b2 | bone/skeleton modifiers: `BoneModifier`, `BoneBlender`, `SkeletonModifier` | 64/64 | Local including the influence loop, insertion and particle switches; host list from RenderSystem |
 | U10 | render primitives: `RenderPrimitive`, `Render2DPrimitive`, `Render3DPrimitive`, `RenderBox`, `RenderSphere`, `RenderPlane`, `RenderLines`, `RenderTube`, ... | 166/230 | ✅ 2026-11-24; geometry build/collision paths forward to U5/U6 |

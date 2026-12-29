@@ -30,6 +30,34 @@ FIXTURE = os.path.join(ROOT, 'testdir-u9')
 # file, old text, new text, label, tests that must fail
 CATALOG = [
     (
+        'Particle.cpp',
+        'GlobalToLocal(local.point);',
+        'LocalToGlobal(local.point);',
+        'particle-ray-origin',
+        ['diff_r3d_u9a'],
+    ),
+    (
+        'Particle.cpp',
+        'if (this == ignoreThis) return false;',
+        'if (this == ignoreThis) return true;',
+        'particle-ignore',
+        ['diff_r3d_u9a'],
+    ),
+    (
+        'Particle.cpp',
+        'result = {this, face, distance};',
+        'result = {this, {}, distance};',
+        'particle-face',
+        ['diff_r3d_u9a'],
+    ),
+    (
+        'Particle.cpp',
+        'if (cell) cell->Cell::Add(this);',
+        'if (cell && !GetCell()) cell->Cell::Add(this);',
+        'particle-cell-transfer',
+        ['diff_r3d_u9b_rem'],
+    ),
+    (
         'ParticleStructure.cpp',
         'node = WalkNext(node, &root)',
         'node = node->_next',

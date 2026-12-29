@@ -4055,3 +4055,10 @@ compares the virtual call across spline types.
 Both `EnumerateAttachmentPoints` overloads (0x100539c0) now walk the subtree locally. `SetCurrentReferencePoint`
 (0x10053a30) selects the first matching inverse frame or resets it on a null name. `diff_r3d_u9a` covers
 mixed-module attachments, nonempty output, duplicate names, multi-chunk lookup and the two failure paths.
+
+## Render3DCore_7c U9a cutover batch 10: Particle (2026-12-29)
+
+`Particle::TestCollision` (0x1004f710) tests bounds first, sends a local ray to geometry, then traverses
+children with the original ray. The base `TestCollisionGeometry` (0x1004f940) leaves outputs unchanged.
+`SetCell` (0x1004fd40) uses the base scene operations. Empty leaves reset bounds instead of invoking the
+original helper on an empty list. All 149 U9a bodies are local; U3 vtables and U9b node helpers remain.

@@ -95,8 +95,9 @@ AABB +0x30..+0x44, flags +0x48.
 - `Add`: reads `particle+0x24` (Particle's cell node), moves the particle out of the old cell when needed, then
   `InsertParticle` and stores the returned node. `Remove` returns `oldCell == this`, not "particle was found".
 - `ObjectMoved`: slot 5, grow, and when the node changed 0x1d1c0 + list add + count++ (no cell/stats counter).
-- Removing the **last** particle from a root makes the original's own `RemoveParticle` crash in this synthetic
-  setup (root rebuild on an empty node); the differential test therefore keeps one particle in the cell.
+- The original rebuild reads the first particle unconditionally (0x1001d8a4). `diff_r3d_u9b_rem` keeps an
+  anchor in each cell for the comparison, then checks the local last detach separately: an empty leaf
+  returns to zero bounds without invoking the unsafe original helper.
 
 ### Portal Enter/Leave
 

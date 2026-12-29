@@ -163,6 +163,13 @@ void RemoveFromNode(CellNode* node, Particle* particle)
 // 0x1d850: rebuild a node's AABB from its particles (cdecl, stack argument).
 void RebuildNodeBounds(CellNode* node)
 {
+    // 0x1d8a4 dereferences the first particle even when the last one has just left the cell.
+    if (node->particles.IsEmpty()) {
+        std::memset(node->min, 0, sizeof node->min);
+        std::memset(node->max, 0, sizeof node->max);
+        node->flags |= 1;
+        return;
+    }
     OrigRva<void(__cdecl*)(CellNode*)>(0x1d850)(node);
 }
 

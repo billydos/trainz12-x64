@@ -57,7 +57,6 @@ Result: all 35 `diff_r3d_*` suites pass. u3 reports 1961 NaN-payload-only differ
 
 | File | Exports | Notes |
 |---|---:|---|
-| `Particle.cpp` | 3 | `TestCollisionGeometry`, `TestCollision`, `SetCell` |
 | `SimpleRemainCamera.cpp` | 3 | the three portal/warp `Camera` constructors |
 | `U9bBridge.cpp`, `U9bRem.cpp` | 8 | six original RVAs for `Cell::Cull/AddAllToVisible`, `PhysicalPortal::Traverse/Enter/Leave`, `VirtualPortal::CreateCamera`; two `CellNode` helpers at 0x1d1c0/0x1d850 |
 
@@ -101,6 +100,10 @@ total is rounded to float. `diff_r3d_tails2` compares the unrounded return and `
 Batch 9 (2026-12-29) removed `ParticleStructure`'s three forwarders. The U9a test covers both attachment
 enumerators, including retail objects, and checks reference-frame selection and reset against the original.
 
+Batch 10 (2026-12-29) removed the three `Particle` forwards. The collision walk tests each surviving
+child with the world ray and the best distance so far. `SetCell` uses the local scene operations; the two
+private U9b node helpers below the cell interface still use the original DLL.
+
 ## What is still forwarded (by address or vtable)
 
 - `Particle.cpp`: `AabbVftable`, `BvBaseVftable`, `BvTable` (vtable slot reads) and the `ParticleBoundingVolume`
@@ -117,7 +120,7 @@ enumerators, including retail objects, and checks reference-frame selection and 
 
 1. ~~`SplineSegment::GetRatio` precision and forward.~~ Done (batch 8).
 2. ~~The `ParticleStructure` three methods.~~ Done (batch 9).
-3. `Particle::TestCollision/TestCollisionGeometry/SetCell` (needs `Ray`/`CollisionResult` internals).
+3. ~~`Particle::TestCollision/TestCollisionGeometry/SetCell`.~~ Done (batch 10).
 4. ~~`Camera` six remaining; all are local-file methods and `diff_r3d_u8` already builds the fixtures.~~ Done
    2026-12-15 (batch 4).
 5. ~~`ViewPort` seven and `DebugViewPort::Update/Render`.~~ Done (batches 5 and 6).

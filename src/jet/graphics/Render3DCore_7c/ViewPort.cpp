@@ -751,10 +751,7 @@ Element* __cdecl ViewPort::GetElementAt(const Vector2& point)
     Particle* root = AsParticle(cam->GetScene());
     if (root == nullptr) return nullptr;
     const Ray ray = cam->GetRay(point.x, point.y);
-    CollisionResult result;
-    result.element = nullptr;
-    result.hit = Vector3{0.0f, 0.0f, 0.0f};
-    result.distance = 100000.0f;
+    CollisionResult result{nullptr, {}, 100000.0f};
     return root->TestCollision(ray, result, nullptr) ? result.element : nullptr;
 }
 

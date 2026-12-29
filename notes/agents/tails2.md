@@ -14,7 +14,7 @@ green over 200 rounds.
 | U2 | 8 | `SplineResource` ctor/copy/assign/dtor/vtable/`CreateInstance`/`LoadTxt` (7) and `SplineSegment::GetRatio` (1) |
 | U7 | 5 | all five `BatchCalculateDiffuse` exports; their local bodies already existed and delegate to the original |
 | U8 | 15 | the three class vtables, `ViewPort::Initialize`, the seven ViewPort traversal exports, DebugViewPort `Render`/`Update`, `Camera::Cull`/`RenderDebug` (bodies already local, delegating) |
-| U9a | 6 | `SetCell` and both `TestCollision*` still delegate; both `EnumerateAttachmentPoints` and `SetCurrentReferencePoint` are local as of batch 9 |
+| U9a | 6 | Both `EnumerateAttachmentPoints` and `SetCurrentReferencePoint` local in batch 9; `SetCell` and both `TestCollision*` local in batch 10 |
 | U9b2 | 9 | `Add`, both `InsertBefore`, both `InsertAfter`, `AddToBoneBlenders`, `SwitchParticles`, `UpdateBoneModifiers`, and the `Update` export through a new ABI adaptor |
 
 The exact names are in `implemented.d/tails2.txt` (43 names).
