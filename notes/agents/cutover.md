@@ -162,3 +162,53 @@ allocator fix. These runs do not measure hitch frequency with an unmodified daem
 On the HDR test display, use Windows Graphics Capture for the game HWND and crop the window frame.
 DXGI desktop duplication clipped much more of the sky and buildings in the same scene. Do not mix
 the two capture paths for visual comparisons or adjust gamma separately for either DLL.
+
+### Repeatable game checks
+
+[trainz_lab.ps1](../../tools/trainz_lab.ps1) uses only `.scratch/game61388/game` under the repository.
+Prepare an independent copy (including all data, no links or external profile overrides). Stage the
+intended DLLs **before** the run; the tool never installs, swaps or patches them. Check the printed
+hashes against the desired builds, not the age of a previous test directory. With no arguments the
+tool only checks the fixture. Use PowerShell 7.2+ on Windows x64, with 32-bit Windows PowerShell for
+module enumeration. Build the [window capture helper](../../tools/trainz_frame.cpp) once from an
+x64 VS developer shell, at the repository root:
+
+```powershell
+cl /nologo /std:c++20 /EHsc /O2 /W4 /permissive- /Fo.scratch\game61388\trainz_frame.obj /Fe.scratch\game61388\trainz_frame.exe tools\trainz_frame.cpp d3d11.lib dwmapi.lib user32.lib windowsapp.lib
+./tools/trainz_lab.ps1
+./tools/trainz_lab.ps1 -Run dx-menu-01
+```
+
+Leave that terminal monitoring both processes. For a measured run, append
+`-PresentMon <path-to-PresentMon.exe>` (2.6.0). For the OpenGL control, use `-Backend OpenGL`
+with the copy already configured for OpenGL. From a **second** PowerShell at the repository root:
+
+```powershell
+./tools/trainz_lab.ps1 -Run dx-menu-01 -Frame menu
+```
+
+Check `.scratch/game61388/run-dx-menu-01/frame-menu.bmp`. Use a new label per frame and a new
+run name per launch. The helper requires one visible, non-minimized game window and captures only
+its HWND, including the border, in BGRA8 (not lossless HDR). It never takes focus. Failure to
+get a frame in five seconds does not stop the game. After **visually confirming the main menu**,
+not while driving, loading or answering a dialog, request normal shutdown:
+
+```powershell
+./tools/trainz_lab.ps1 -Run dx-menu-01 -CloseMenu
+```
+
+Both actions check the recorded PID, process creation time and executable. No synthetic input,
+forced exit, save or automatic timeout. The first shell writes the hashes and PID to `start.json`,
+module snapshots, fresh logs and `result.json` in the run directory. Module evidence is sampled,
+not a continuous load trace. `verified` covers observed module paths, shutdown and any **requested**
+presentation check, not scene correctness. Read the actual frame and the exit codes separately.
+PresentMon is PID-filtered and limited to 20 minutes, independently of load time. If ETW access
+is denied, check `presentmon.err` and the current Windows logon token; do not elevate the game.
+Missing telemetry fails a measured run even when both processes exit normally.
+
+On a crash, match the process ID and time in `start.json` to the lab executable path in Windows
+Application Error and any existing local WER dump. Do not enable global dump collection. To compare
+the exception and saved x86 frame-pointer chains across runs, use
+`python -I tools/trainz_dump.py <current.dmp> <control.dmp>`. The [reader](../../tools/trainz_dump.py)
+reports module-relative addresses, not symbols or a full unwind. Optimized frames can be absent.
+Keep dumps private and out of Git.
