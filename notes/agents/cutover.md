@@ -58,7 +58,6 @@ Result: all 35 `diff_r3d_*` suites pass. u3 reports 1961 NaN-payload-only differ
 | File | Exports | Notes |
 |---|---:|---|
 | `Particle.cpp` | 3 | `TestCollisionGeometry`, `TestCollision`, `SetCell` |
-| `ParticleStructure.cpp` | 3 | `EnumerateAttachmentPoints` x2 and `SetCurrentReferencePoint` need the attachment-point RTTI pair, scene pose maths and a `ReferencePointList` chunk walk. |
 | `SimpleRemainCamera.cpp` | 3 | the three portal/warp `Camera` constructors |
 | `U9bBridge.cpp`, `U9bRem.cpp` | 8 | six original RVAs for `Cell::Cull/AddAllToVisible`, `PhysicalPortal::Traverse/Enter/Leave`, `VirtualPortal::CreateCamera`; two `CellNode` helpers at 0x1d1c0/0x1d850 |
 
@@ -88,8 +87,7 @@ killed.
 Batch 5 (2026-12-15) removed the seven `ViewPort` forwarders (`RenderLayer`, `Begin`, `End`, `Render`, `Update`,
 `GetElementAt`, `GetAllWithin`): `ViewPort.cpp` resolves nothing from the original any more. The hit tests use
 msvcr80's `__RTDynamicCast` with per-module RTTI descriptors (ours via `typeid`, the original's at image RVA
-0xc1260/0xc127c for its own objects), which is the route the `ParticleStructure` enumeration can follow once
-its `AttachmentPoint` descriptor pair is routed the same way. See MODLOG "Render3DCore_7c U8 cutover batch 5".
+0xc1260/0xc127c for its own objects). See MODLOG "Render3DCore_7c U8 cutover batch 5".
 
 Batch 6 (2026-12-29) removed `DebugViewPort::Update` and `Render` from the forwarders. The U8 differential
 test compares traversal, the copied visible list, stencil state, per-element debug draws and the source frustum.
@@ -99,6 +97,9 @@ callbacks, insertion order on the host and individual bones, and rebinding to a 
 
 Batch 8 (2026-12-29) removed the `SplineSegment::GetRatio` forward. Only the length added to the running
 total is rounded to float. `diff_r3d_tails2` compares the unrounded return and `diff_r3d_u2` uses virtual slot 2.
+
+Batch 9 (2026-12-29) removed `ParticleStructure`'s three forwarders. The U9a test covers both attachment
+enumerators, including retail objects, and checks reference-frame selection and reset against the original.
 
 ## What is still forwarded (by address or vtable)
 
@@ -115,7 +116,7 @@ total is rounded to float. `diff_r3d_tails2` compares the unrounded return and `
 ## Suggested order
 
 1. ~~`SplineSegment::GetRatio` precision and forward.~~ Done (batch 8).
-2. The `ParticleStructure` three methods.
+2. ~~The `ParticleStructure` three methods.~~ Done (batch 9).
 3. `Particle::TestCollision/TestCollisionGeometry/SetCell` (needs `Ray`/`CollisionResult` internals).
 4. ~~`Camera` six remaining; all are local-file methods and `diff_r3d_u8` already builds the fixtures.~~ Done
    2026-12-15 (batch 4).

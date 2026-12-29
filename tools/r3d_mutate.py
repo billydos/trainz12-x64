@@ -30,6 +30,34 @@ FIXTURE = os.path.join(ROOT, 'testdir-u9')
 # file, old text, new text, label, tests that must fail
 CATALOG = [
     (
+        'ParticleStructure.cpp',
+        'node = WalkNext(node, &root)',
+        'node = node->_next',
+        'attachment-depth',
+        ['diff_r3d_u9a'],
+    ),
+    (
+        'ParticleStructure.cpp',
+        'bool found = false;',
+        'bool found = !points.IsEmpty();',
+        'attachment-append-result',
+        ['diff_r3d_u9a'],
+    ),
+    (
+        'ParticleStructure.cpp',
+        'SetReferenceFrame({}, {0.0f, 0.0f, 0.0f, 1.0f});',
+        'SetReferenceFrame({}, {0.0f, 0.0f, 0.0f, 0.0f});',
+        'reference-reset',
+        ['diff_r3d_u9a'],
+    ),
+    (
+        'ParticleStructure.cpp',
+        'MulSS(z, r.m[2])',
+        'MulSS(z, r.m[6])',
+        'reference-transpose',
+        ['diff_r3d_u9a'],
+    ),
+    (
         'SplineSegment.cpp',
         'const double len = StdMath::Sqrt(static_cast<double>(d2));',
         'const float len = SqrtFast(d2);',

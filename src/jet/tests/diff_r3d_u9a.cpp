@@ -379,6 +379,11 @@ struct Api {
     void(__cdecl* stAddReferencePoint)(void*, const RefPoint&);
     void*(__cdecl* stGetReferencePointList)(void*);
     bool(__cdecl* stAddAttachment)(void*, void*, bool);
+    bool(__cdecl* stEnumerate)(void*, Fda*);
+    bool(__cdecl* stEnumerateConst)(const void*, Fda*);
+    bool(__cdecl* stSetCurrent)(void*, const PS&);
+    void(__thiscall* apCtor)(void*, const PS&, const PS&);
+    void(__thiscall* apDtor)(void*);
     void* (__cdecl* createInstance)(const void*);
     bool(__cdecl* addNamed2)(void*, const PS&, void*);
     int(__cdecl* getID)(const void*);
@@ -562,6 +567,15 @@ static void LoadApi(int s)
     q.stAddReferencePoint = Proc<void(__cdecl*)(void*, const RefPoint&)>(s, "?AddReferencePoint@ParticleStructure@Jet@@QAAXABVReferencePoint@2@@Z");
     q.stGetReferencePointList = Proc<void* (__cdecl*)(void*)>(s, "?GetReferencePointList@ParticleStructure@Jet@@QAAAAV?$DynamicArray@VReferencePoint@Jet@@$02U?$Less@VReferencePoint@Jet@@V12@@2@@2@XZ");
     q.stAddAttachment = Proc<bool(__cdecl*)(void*, void*, bool)>(s, "?AddAttachmentPoint@ParticleStructure@Jet@@QAA_NPAVAttachmentPoint@2@_N@Z");
+    q.stEnumerate = Proc<decltype(q.stEnumerate)>(s,
+        "?EnumerateAttachmentPoints@ParticleStructure@Jet@@QAA_NAAV?$FastDynamicArray@PAVAttachmentPoint@Jet@@$0N@U?$"
+        "Less@PAVAttachmentPoint@Jet@@PAV12@@2@@2@@Z");
+    q.stEnumerateConst = Proc<decltype(q.stEnumerateConst)>(s,
+        "?EnumerateAttachmentPoints@ParticleStructure@Jet@@QBA_NAAV?$FastDynamicArray@PBVAttachmentPoint@Jet@@$0N@U?$"
+        "Less@PBVAttachmentPoint@Jet@@PBV12@@2@@2@@Z");
+    q.stSetCurrent = Proc<decltype(q.stSetCurrent)>(s, "?SetCurrentReferencePoint@ParticleStructure@Jet@@QAA_NABVPString@2@@Z");
+    q.apCtor = Proc<decltype(q.apCtor)>(s, "??0AttachmentPoint@Jet@@QAE@ABVPString@1@0@Z");
+    q.apDtor = Proc<decltype(q.apDtor)>(s, "??1AttachmentPoint@Jet@@UAE@XZ");
     q.createInstance = Proc<void* (__cdecl*)(const void*)>(s, "?CreateInstance@Particle@Jet@@UBAPAV12@XZ");
     q.addNamed2 = Proc<bool(__cdecl*)(void*, const PS&, void*)>(s, "?Add@Particle@Jet@@UAA_NABVPString@2@PAV12@@Z");
     q.getID = Proc<int(__cdecl*)(const void*)>(s, "?GetID@Particle@Jet@@UBAHXZ");
@@ -1172,34 +1186,67 @@ static void RunClasses(int s, bool awkward)
     a[s].vpDtor(vp2);
 }
 
+static void RunReferenceFrames(int s)
+{
+    ZeroObjects();
+    void* st = nodes[0];
+    a[s].stCtor0(st);
+    a[s].setReferenceFrame(st, sc.targetPos, sc.targetRot);
+    auto* out = s ? snapOrig : snapOurs;
+    auto select = [&](PS name, bool expected) {
+        Check(a[s].stSetCurrent(st, name) == expected, "SetCurrentReferencePoint result");
+        std::memcpy(out, a[s].getPosition(st), sizeof(Vec3));
+        out += sizeof(Vec3);
+        std::memcpy(out, a[s].getOrientation(st), sizeof(Vec4));
+        out += sizeof(Vec4);
+    };
+    select(Name(1), false);
+    a[s].stAddReferencePoint(st, {Name(1).node, sc.pos, sc.rot});
+    a[s].stAddReferencePoint(st, {Name(0).node, sc.delta, sc.rot2});
+    a[s].stAddReferencePoint(st, {Name(1).node, sc.targetPos, sc.targetRot});
+    a[s].stAddReferencePoint(st, {Name(2).node, sc.v, sc.q});
+    select(Name(1), true);   // First of two matching names.
+    select(Name(3), false);  // Missing: keep the current transform.
+    select(Name(0), true);   // Interned empty string, not a null PString.
+    select(Name(2), true);   // First item in the second chunk.
+    select({}, false);       // Null: reset to the identity frame.
+    a[s].stDtor(st);
+}
+
 static void RunAttach(int s, bool awkward)
 {
     (void)awkward;
-    ZeroObjects(5);
+    ZeroObjects(6);
     void* ps = nodes[0];
     void* child = nodes[1];
     void* attHost = nodes[2];
     void* attRoot = nodes[3];
     a[s].stCtor0(ps);
     a[s].ctor0(child);
-    a[s].ctor0(attHost);
-    a[s].ctor0(attRoot);
+    a[s].apCtor(attHost, Name(3), Name(2));
+    a[1].apCtor(attRoot, Name(4), {});  // Exercise retail RTTI in our tree as well.
     a[s].setName(ps, Name(1));
     a[s].setName(child, Name(2));
     a[s].add(ps, child);
-    a[s].setName(attHost, Name(3));
-    a[s].setName(attRoot, Name(4));
-    // the AttachmentPoint's host name PString sits at +0x12c (the class adds it after Particle)
-    *reinterpret_cast<void**>(static_cast<unsigned char*>(attHost) + 0x12c) = Name(2).node;
-    *reinterpret_cast<void**>(static_cast<unsigned char*>(attRoot) + 0x12c) = nullptr;
+    void* attMiss = nodes[4];
+    a[s].apCtor(attMiss, Name(6), Name(5));
+    void* parent = nodes[5];
+    a[s].ctor0(parent);
+    a[s].add(parent, ps);
+    a[s].add(parent, attMiss);  // A sibling of the structure must never be enumerated.
+    FdaChunk prefix{&prefix, &prefix, 1, {attMiss}};
+    Fda points{&prefix};
+    Check(!a[s].stEnumerate(ps, &points) && !a[s].stEnumerateConst(ps, &points), "no attachments in subtree");
 
     const bool byHost = a[s].stAddAttachment(ps, attHost, true);
     const bool toRoot = a[s].stAddAttachment(ps, attRoot, false);
     // a name with no match must fail
-    void* attMiss = nodes[4];
-    a[s].ctor0(attMiss);
-    *reinterpret_cast<void**>(static_cast<unsigned char*>(attMiss) + 0x12c) = Name(5).node;
     const bool miss = a[s].stAddAttachment(ps, attMiss, true);
+    Check(a[s].stEnumerate(ps, &points), "mutable attachments");
+    Check(a[s].stEnumerateConst(ps, &points), "const attachments");
+    void* expected[] = {attMiss, attHost, attRoot, attHost, attRoot};
+    Check(points.head == &prefix && prefix.count == 5 && SameBytes(prefix.data, expected, sizeof expected),
+          "attachments append in depth-first order");
 
     unsigned char out[0x200];
     std::memset(out, 0, sizeof out);
@@ -1215,14 +1262,15 @@ static void RunAttach(int s, bool awkward)
         std::memcpy(snapOurs + sizeof buffer, out, sizeof out);
     else
         std::memcpy(snapOrig + sizeof buffer, out, sizeof out);
-    // detach the static stand-ins first: their scalar deleting destructor would call Jet::Alloc::Delete
+    a[s].removeAll(parent);
     a[s].removeChild(child, attHost);
     a[s].removeAll(ps);
     a[s].stDtor(ps);
     a[s].dtor(child);
-    a[s].dtor(attHost);
-    a[s].dtor(attRoot);
-    a[s].dtor(attMiss);
+    a[s].apDtor(attHost);
+    a[1].apDtor(attRoot);
+    a[s].apDtor(attMiss);
+    a[s].dtor(parent);
 }
 
 static void RunVtable(int s)
@@ -1364,6 +1412,9 @@ int main(int argc, char** argv)
 
         for (int s = 0; s < 2; ++s) RunAttach(s, awkward);
         CheckBytes(snapOurs + sizeof buffer, snapOrig + sizeof buffer, 0x200, "attachment");
+
+        for (int s = 0; s < 2; ++s) RunReferenceFrames(s);
+        CheckBytes(snapOurs, snapOrig, 6 * (sizeof(Vec3) + sizeof(Vec4)), "reference point frames");
 
         for (int s = 0; s < 2; ++s) RunClasses(s, awkward);
         CheckBytes(snapOurs + sizeof buffer, snapOrig + sizeof buffer, 0x200, "classes");

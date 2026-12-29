@@ -1,13 +1,7 @@
 # U9a `Particle`: report
 
-Status: done. `Jet::Particle`, `ViewPortParticle`, `ParticleAlias`, `ParticleStructure` and the
-`ITree<Particle>` helpers are implemented in the isolated workspace, **143 of the 149 slice exports** are local and 6
-forward. The differential test reports 0 mismatches:
-
-- `diff_r3d_u9a.exe <testdir> 1000` -> `30080 checks, 0 mismatches`
-- `tools/check_exports.py` on the built DLL: `2500 exports, TSV 2500; missing/wrong 0, extra 0`
-- all 143 names in the fragment are real local code (no forwarded or import-thunk entries; checked from the PE export
-  table, first two bytes `FF 25` would be an import thunk).
+Status: **146 of 149** U9a bodies are local. Batch 9 removed the last three `ParticleStructure` forwards;
+the remaining three are in `Particle.cpp`.
 
 ## Files
 
@@ -25,11 +19,10 @@ forward. The differential test reports 0 mismatches:
   both sides.
 - `src/jet/graphics/Render3DCore_7c/implemented.d/u9a_particle.txt` — 143 mangled names.
 
-## Implemented exports (143)
+## Local implementations (146)
 
-Fragment: `implemented.d/u9a_particle.txt`. `implemented.txt` was not touched; the merge with the current main
-`implemented.txt` gives 168 implemented exports (25 U1a + 143 U9a). Group counts: `Particle` 101, `ParticleAlias` 15,
-`ParticleStructure` 14, `ViewPortParticle` 13 (the four `??_7…` vftables included).
+The original `implemented.d/u9a_particle.txt` fragment has 143 entries. Both attachment enumerators
+and `SetCurrentReferencePoint` are exported via `implemented.d/tails2.txt`.
 
 - all constructors, copy constructors, assignments and destructors of the four classes;
 - `Particle`: `CreateInstance`, `GetID`/`IsOfType`, name, parent, position/orientation (raw and checked setters),
@@ -43,50 +36,39 @@ Fragment: `implemented.d/u9a_particle.txt`. `implemented.txt` was not touched; t
 - `ParticleAlias`: constructors, `CreateInstance`, `GetID`/`IsOfType`, `CheckVisible`, `Cull`, `GetAliasTo`,
   `SetAliasTo`, `AssumeIdentity`, `Unalias`, `InitInstance`;
 - `ParticleStructure`: ctors/assign/dtor, `CreateInstance`, `GetID`/`IsOfType`, reference-point list access/set/add,
-  `AddAttachmentPoint`, `InitInstance`.
+  `AddAttachmentPoint`, both `EnumerateAttachmentPoints`, `SetCurrentReferencePoint`, `InitInstance`.
 
 The four exported vftables (`??_7Particle`, `??_7ViewPortParticle`, `??_7ParticleAlias`, `??_7ParticleStructure`)
 are the local ones. Slot-for-slot verification against the original passed for slots 6..47 (34/35 are the two
 forwarded `TestCollision*` wrappers, which are local stubs in the vtable).
 
-## Forwarded exports (6) and why
+## Remaining delegated methods (3)
 
 | export | reason |
 |---|---|
 | `?TestCollision@Particle@Jet@@UAA_NABVRay@2@AAVCollisionResult@2@PBV12@@Z` | needs `Ray`/`CollisionResult` internals (other units). The vtable entry is a local stub that calls the original export, so dispatch behaviour is the original's. |
 | `?TestCollisionGeometry@Particle@Jet@@UBA_NABVRay@2@AAMAAVConstFaceDescriptor@2@@Z` | same: `Ray`/`ConstFaceDescriptor`. |
 | `?SetCell@Particle@Jet@@QAAXPAVCell@2@@Z` | needs `Cell::RemoveParticle`/`Cell::InsertParticle`; `Cell`/`CellNode` are U9 scene. |
-| `?EnumerateAttachmentPoints@ParticleStructure@Jet@@QAA_NAAV?$FastDynamicArray@PAVAttachmentPoint@Jet@@…` | needs `__RTDynamicCast` with the original `AttachmentPoint`/`Particle` RTTI descriptors (U9 scene). |
-| `?EnumerateAttachmentPoints@ParticleStructure@Jet@@QBA_NAAV?$FastDynamicArray@PBVAttachmentPoint@Jet@@…` | same const overload. |
-| `?SetCurrentReferencePoint@ParticleStructure@Jet@@QAA_NABVPString@2@@Z` | needs the reference-point pose maths (the 0x1001f5c0 helper and the inverse-frame composition); a scene-unit job. |
 
-`AddAttachmentPoint` is local: an `AttachmentPoint` is a `Particle` whose host-name PString sits at +0x12c, which is
-all the method reads. `PushToCellRoot` is local and calls the `Cell` vtable slot 0xc0 opaquely.
+`EnumerateAttachmentPoints` appends matching descendants in depth-first order and reports whether this
+call added any. `SetCurrentReferencePoint` applies the first matching inverse frame. An unknown name
+leaves the pose unchanged; a null name resets it to identity. Both return false.
 
 ## Test
 
-Build (isolated workspace; the copy's `CMakeLists.txt` predates the `u9a` entry in the main tree's test loop, so the
-test was compiled directly here):
+With the isolated fixture prepared:
 
 ```
-cmake -S "D:\universal modder\r3d-agents\u9a\src\jet" -B "D:\universal modder\r3d-agents\u9a\build32" -A Win32
-cmake --build "D:\universal modder\r3d-agents\u9a\build32" --config Release --target Render3DCore_7c
-cl /nologo /W3 /EHsc /GR /Zc:wchar_t- /Zp8 /O2 /MD /I src\jet\include ^
-   src\jet\tests\diff_r3d_u9a.cpp /Fe:build32\Release\diff_r3d_u9a.exe /link /DYNAMICBASE:NO
-copy D:\universal modder\testbin\* testdir
-ren testdir\Render3DCore_7c.dll Render3DCore_7c_orig.dll
-copy build32\Release\Render3DCore_7c.dll testdir
-copy (main build) Kernel_7c/KernelStandard_7c/KernelResource_7c/KernelResources_7c/Render2DCore_7c/RenderSystem_7c .dll testdir
-diff_r3d_u9a.exe testdir 1000
+cmake --build build32 --config Release --target Render3DCore_7c diff_r3d_u9a
+copy build32\Release\Render3DCore_7c.dll testdir-u9\
+copy build32\Release\diff_r3d_u9a.exe testdir-u9\
+testdir-u9\diff_r3d_u9a.exe testdir-u9 1000
 ```
 
-Result: `30080 checks, 0 mismatches` over 1000 rounds; every 7th round uses signed zero, infinities, quiet/signalling
+Every 7th round uses signed zero, infinities, quiet/signalling
 NaNs and non-unit quaternions. The test compares raw object bytes (excluding the module-specific vptr), raw float bits
 of all transform results, bounds, tree links, child order, clone fields, reference-point lists, alias arrays,
-attachment parenting, `IsWithin`/`GetAllWithin` lists, and the vtable slot map.
-
-The main tree already has `u9a` in the `foreach` that creates `diff_r3d_<stream>` targets, so the merge build will
-create `diff_r3d_u9a` automatically.
+attachment parenting and enumeration, reference frames, `IsWithin`/`GetAllWithin` lists, and the vtable slot map.
 
 ## Layout and ABI facts
 
@@ -147,10 +129,7 @@ create `diff_r3d_u9a` automatically.
   through `Render3DCore_7c_orig.dll`. U3 should provide the full 0xa0-byte layout, the dirty-bit policy and the
   `ParticleAxisAlignedBoundingBox` vtable; then the `Bv*`/`OrigProc` block in `Particle.cpp` can be deleted. Keep
   the AABB vtable address identical or the ctor byte tests need re-basing.
-- **U9 scene** (`Cell`, `CellNode`, `AttachmentPoint`, `ITree`): `SetCell` needs `Cell::RemoveParticle`/`InsertParticle`;
-  `EnumerateAttachmentPoints` needs the two RTTI descriptors; `SetCurrentReferencePoint` needs the reference-point
-  pose helper and the inverse frame; `ReferencePoint`/`AttachmentPoint` classes are declared minimally here and
-  should move to the scene header (watch for a duplicate `ITree<T>` definition).
+- **U9 scene** (`Cell`, `CellNode`): `SetCell` needs `Cell::RemoveParticle`/`InsertParticle`.
 - **U8** (`Camera`, `ViewPort`, `ViewPoint`, `DebugViewPort`): `CheckVisible`, `Cull`, `ViewPortParticle::CheckVisible`
   and `RenderDebug` were transcribed from the assembly but cannot be exercised without a real `ViewPoint`/`Display`
   layout. `Cull`'s child traversal and `RenderDebug`'s own-vtable forwarding are confirmed from the assembly.

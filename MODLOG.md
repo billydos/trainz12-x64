@@ -4049,3 +4049,9 @@ insert modifiers into the host and per-bone lists, and rebind existing blenders 
 Removed the call to `Render3DCore_7c_orig.dll`. The scan rounds the length only for the running total,
 not for the threshold or interpolation. `diff_r3d_tails2` checks both the float and x87 results; `diff_r3d_u2`
 compares the virtual call across spline types.
+
+## Render3DCore_7c U9a cutover batch 9: ParticleStructure (2026-12-29)
+
+Both `EnumerateAttachmentPoints` overloads (0x100539c0) now walk the subtree locally. `SetCurrentReferencePoint`
+(0x10053a30) selects the first matching inverse frame or resets it on a null name. `diff_r3d_u9a` covers
+mixed-module attachments, nonempty output, duplicate names, multi-chunk lookup and the two failure paths.

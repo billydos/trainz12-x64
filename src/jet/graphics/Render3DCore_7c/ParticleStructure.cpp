@@ -1,10 +1,7 @@
 // Unit U9a of Render3DCore_7c: Jet::ParticleStructure. 0x140 bytes: ViewPortParticle plus the reference point list
-// at +0x13c (DynamicArray<ReferencePoint, 3>). Attachment points and Cell are U9 scene classes; an AttachmentPoint is
-// a Particle with the host name PString at +0x12c, which is all AddAttachmentPoint needs. The RTTI-based enumeration
-// and the reference-point pose maths belong to the scene unit and stay forwarded.
-#include <jet/Render3DCoreParticle.h>
-
-#include <windows.h>
+// at +0x13c (DynamicArray<ReferencePoint, 3>).
+#include <jet/Render3DCoreBounds.h>
+#include <jet/Render3DCoreScene.h>
 
 #include <new>
 
@@ -12,24 +9,8 @@ namespace Jet {
 
 namespace {
 
-HMODULE OrigModule()
-{
-    static HMODULE module = [] {
-        HMODULE m = GetModuleHandleA("Render3DCore_7c_orig.dll");
-        return m ? m : LoadLibraryA("Render3DCore_7c_orig.dll");
-    }();
-    return module;
-}
-
-template <class F>
-F OrigProc(const char* name)
-{
-    HMODULE m = OrigModule();
-    return m ? reinterpret_cast<F>(GetProcAddress(m, name)) : nullptr;
-}
-
 // ITree<Particle>::Iterator::WalkNext with the sub-tree bound, as 0x100089d0
-Particle* WalkNext(Particle* node, Particle* endNode)
+Particle* WalkNext(Particle* node, const Particle* endNode)
 {
     if (node->_count) return node->_head;
     if (node->_next) return node->_next;
@@ -43,6 +24,20 @@ Particle* WalkNext(Particle* node, Particle* endNode)
         }
     }
     return nullptr;
+}
+
+// Both overloads share 0x100539c0. Return whether this walk appended anything, not whether the list is nonempty.
+template <class Point>
+bool CollectAttachments(const ParticleStructure& root, FastDynamicArray<Point*, 13>& points)
+{
+    bool found = false;
+    for (Particle* node = root._head; node; node = WalkNext(node, &root)) {
+        if (auto* point = dynamic_cast<Point*>(node)) {
+            points.Add(point);
+            found = true;
+        }
+    }
+    return found;
 }
 
 }  // namespace
@@ -101,40 +96,30 @@ bool ParticleStructure::IsOfType(int id) const
 // 0x53950 ParticleStructure::AddAttachmentPoint(AttachmentPoint*, bool)
 bool ParticleStructure::AddAttachmentPoint(AttachmentPoint* point, bool matchHost)
 {
-    Particle* const attachment = reinterpret_cast<Particle*>(point);
-    void* const hostName = *reinterpret_cast<void**>(reinterpret_cast<char*>(point) + 0x12c);
-    if (matchHost && hostName != name.node) {
+    const PString& host = point->GetHostName();
+    if (matchHost && host != name) {
         Particle* node = _head;
         while (node) {
-            if (node->name.node == hostName) {
-                node->Add(attachment);
+            if (node->name == host) {
+                node->Add(point);
                 return true;
             }
             node = WalkNext(node, this);
         }
         return false;
     }
-    Add(attachment);
+    Add(point);
     return true;
 }
 
-// 0x539c0 ParticleStructure::EnumerateAttachmentPoints (RTTI dynamic_cast to AttachmentPoint: U9 scene)
 bool ParticleStructure::EnumerateAttachmentPoints(FastDynamicArray<AttachmentPoint*, 13>& points)
 {
-    using Fn = bool(__cdecl*)(ParticleStructure*, FastDynamicArray<AttachmentPoint*, 13>&);
-    static Fn fn = OrigProc<Fn>(
-        "?EnumerateAttachmentPoints@ParticleStructure@Jet@@QAA_NAAV?$FastDynamicArray@PAVAttachmentPoint@Jet@@$0N@U?$"
-        "Less@PAVAttachmentPoint@Jet@@PAV12@@2@@2@@Z");
-    return fn ? fn(this, points) : false;
+    return CollectAttachments(*this, points);
 }
 
 bool ParticleStructure::EnumerateAttachmentPoints(FastDynamicArray<const AttachmentPoint*, 13>& points) const
 {
-    using Fn = bool(__cdecl*)(const ParticleStructure*, FastDynamicArray<const AttachmentPoint*, 13>&);
-    static Fn fn = OrigProc<Fn>(
-        "?EnumerateAttachmentPoints@ParticleStructure@Jet@@QBA_NAAV?$FastDynamicArray@PBVAttachmentPoint@Jet@@$0N@U?$"
-        "Less@PBVAttachmentPoint@Jet@@PBV12@@2@@2@@Z");
-    return fn ? fn(this, points) : false;
+    return CollectAttachments(*this, points);
 }
 
 // 0xb4f0 ParticleStructure::AddReferencePoint(const ReferencePoint&)
@@ -160,12 +145,31 @@ void ParticleStructure::SetReferencePointList(const ReferencePointList& list)
     referencePoints = list;
 }
 
-// 0x53a30 ParticleStructure::SetCurrentReferencePoint(const PString&) (needs the scene unit's pose maths)
+// 0x53a30: apply the inverse of the first matching frame without normalising the quaternion.
 bool ParticleStructure::SetCurrentReferencePoint(const PString& name_)
 {
-    using Fn = bool(__cdecl*)(ParticleStructure*, const PString&);
-    static Fn fn = OrigProc<Fn>("?SetCurrentReferencePoint@ParticleStructure@Jet@@QAA_NABVPString@2@@Z");
-    return fn ? fn(this, name_) : false;
+    using namespace SolidsDetail;
+    if (!name_.node) {
+        SetReferenceFrame({}, {0.0f, 0.0f, 0.0f, 1.0f});
+        return false;
+    }
+    for (auto it = referencePoints.First(); it != referencePoints.End(); ++it) {
+        if (it->name != name_) continue;
+        const Quaternion& q = it->orientation;
+        Matrix3 r;
+        BoundsDetail::QuaternionToMatrix3(r.m, &q.x);
+        const float x = SubSS(-0.0f, it->position.x);
+        const float y = SubSS(-0.0f, it->position.y);
+        const float z = SubSS(-0.0f, it->position.z);
+        // The original accumulates each row in z, y, x order.
+        const Vector3 offset{
+            AddSS(AddSS(MulSS(z, r.m[2]), MulSS(y, r.m[1])), MulSS(x, r.m[0])),
+            AddSS(AddSS(MulSS(z, r.m[5]), MulSS(y, r.m[4])), MulSS(r.m[3], x)),
+            AddSS(AddSS(MulSS(z, r.m[8]), MulSS(y, r.m[7])), MulSS(r.m[6], x))};
+        SetReferenceFrame(offset, {SubSS(-0.0f, q.x), SubSS(-0.0f, q.y), SubSS(-0.0f, q.z), q.w});
+        return true;
+    }
+    return false;
 }
 
 // 0x53cf0 ParticleStructure::InitInstance(ParticleStructure&) const
