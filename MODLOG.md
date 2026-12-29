@@ -4104,3 +4104,50 @@ NaN-payload-only differences). The two [standalone runs](notes/agents/cutover.md
 without the renamed original. All 2,500 exports and thunk checks passed, no import of the original,
 and all three portal mutations were caught. The vtable comparison still flags the same 39 names.
 This does not validate an in-game route or x64; the x86-only math is tracked in `PORT_PLAN.md`.
+
+## 2026-12-29 — Render3DCore_7c: build 61388 in-game checks
+
+Tested the Win32 Release DLL in a [separate game and data copy](notes/agents/cutover.md#in-game-checks-build-61388)
+without `Render3DCore_7c_orig.dll`, using the retail display backends. Five regressions were
+reproduced against the earlier DLL and covered by differential tests:
+
+| Symptom | Correction | Test |
+|---|---|---|
+| Route load crashed in both backends | Retain the incoming reference before releasing the old texture, exactly once (`6f47f7e4a0`). | `u5a2` |
+| Stack overflow loading the scene | Export the secondary `SkeletonModifier::Update` directly instead of re-entering the game's override (`7a0634e5f3`). | `tails2` |
+| Cab froze at 09:00:31 while moving | Restore child removal/addition slots 5/6 and call the base removal handler directly. Two stacks 17 seconds apart showed the same callback loop (`482b077450`). | `u9a` |
+| Missing property returned the wrong result via virtual dispatch | Restore the `Material::GetPropertyString` overloads in slots 19/20 (`792c5c71a2`). | `u5a_final` |
+| Dark metro roofs | Choose Reflective/Gloss vertex layouts and animation programs from the chunk hints and mapping flags instead of forcing PCT (`7c57f85155`). | `u5a_rem` |
+
+**Elevated Railroad:** switched between cab, external and free cameras, drove, stopped and returned
+to the menu without saving. Final runs exited with code 0 on DX9 (corrected TNI) and OpenGL
+(stock TNI). For the DX9 roof comparison, retail, pre-fix and fixed DLLs used the same corrected
+TNI and two matching views. Only the pre-fix roof was dark. In the close-up crop the largest
+fixed-vs-retail RGB channel difference was 1/255. Used Windows Graphics Capture throughout the
+comparison: on the HDR display, desktop duplication clipped 19.74% of channels in a separate
+paired scene, versus 2.94% for window capture.
+
+**Moscow-Ramenskoe_47km-MSK5, session 18:** retail and local DX9 reached the live scene. The
+final local run covered the stationary cab, platforms, tank cars, overhead lines, depot and housing.
+PresentMon recorded D3D9. The same missing normal map and `Leaked specs` warnings appeared with
+retail; no new log message groups. Returned to the menu without saving. With corrected TNI,
+`trainz.exe` and `TADDaemon.exe` both exited with code 0. The retail OpenGL control faulted in
+`atioglxx.dll+0xA7A8FA` before the scene; no large-route OpenGL result for the replacement.
+
+**Passing train shadows:** a separate DX9 control matched all 37 `bin` DLLs by SHA-256 to the
+installed game, including stock TNI. From a fixed camera facing the warehouse, the green EMU
+passed at about 08:42:50. A sharp diagonal shadow extended from the connection across the next
+car's doors and below its first windows. It moved with the cars and repeated at successive joints.
+The same shape was visible with the replacement and corrected TNI. This is not unique to the port;
+the views were similar, not pixel-aligned. Both control processes exited with code 0.
+
+With stock TNI, **both** retail and local Render3DCore intermittently crashed after `End.` in
+the same TNI/CRT deallocation path. The TNI control is independent of the existing TADDaemon
+patch suppressing periodic database writes. All runs used that same daemon, not a stock timing baseline.
+
+**Final targeted checks:** 2,500/2,500 exports and thunks local, 299/299 standalone checks passed.
+The vtable comparison flagged 30 names, down from 39. Twelve differential executables ran
+1,684,275 checks (1,000 rounds for `u9a` and `u11`, 200 elsewhere). One mismatch: `u10`
+`RenderCylinder::GetGeometryRadius` returned NaN bits `ffc00001` vs `7fc00000`, also reproduced
+before the integration fixes. A separate WaterSystem build hit C2011, `ParticleVisibleBoundingBox`
+redefined in `WaterUnit9Shell.h:29`. Neither result is a full-project pass.

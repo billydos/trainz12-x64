@@ -146,9 +146,10 @@ cmake -S src/jet -B build32 -A Win32
 cmake --build build32 --config Release
 ```
 
-Use an isolated copy of the game's `bin` directory for testing. In that copy, rename the original DLL
-(for example, `Render3DCore_7c.dll` to `Render3DCore_7c_orig.dll`) and place the replacement beside it.
-Run the matching test in that directory, for example `diff_r3d_u9b_rem.exe . 1000`.
+For **differential tests**, use an isolated copy of `bin` with both the renamed original
+(`Render3DCore_7c_orig.dll`) and the replacement. Run the matching test there, for example
+`diff_r3d_u9b_rem.exe . 1000`. For [in-game checks](notes/agents/cutover.md#in-game-checks-build-61388),
+use a separate copy of the complete game and its data, **without** the renamed DLL.
 
 Extra, not in the original game: with our `KernelStandard_7c.dll`, start the game windowed with `-borderless`
 (or put `-borderless` into `trainzoptions.txt`) to get a borderless window that covers the whole monitor.

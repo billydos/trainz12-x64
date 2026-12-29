@@ -4,6 +4,12 @@ Status (2026-12-29): **2500/2500 exports local**. The Win32 replacement no longe
 `Render3DCore_7c_orig.dll` at runtime. See the [standalone checks](agents/cutover.md) for what they
 cover and the distinction between the extracted animation shader and executable code.
 
+The [build 61388 in-game checks](agents/cutover.md#in-game-checks-build-61388) covered driving
+Elevated Railroad on the retail DirectX 9 and OpenGL backends, plus stationary cab and free-camera
+views on Moscow-Ramenskoe in DirectX 9. The final DX9 runs used the separate TNI shutdown fix;
+OpenGL exited cleanly with stock TNI. This is not full shader parity: the
+[GenericShader chunk path](agents/tails3.md) still lacks the original shader/cache branches.
+
 Sources: `src/jet/graphics/Render3DCore_7c/`, header `src/jet/include/jet/Render3DCore.h`, test
 `src/jet/tests/diff_r3d_u1.cpp`. Decompiled from the pristine `D:\trainz12-decomp\bin\Render3DCore_7c.dll` with the
 Ghidra project (`ghidra_scripts/DecompileAt.java`, `DumpAsm.java`); the Jet SDK RC1 headers (`Plane.h`, `Camera.h`,

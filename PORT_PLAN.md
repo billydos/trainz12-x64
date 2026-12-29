@@ -219,8 +219,10 @@ When export ownership changes, also pass `--exports DIR` with the full set of Je
             and clean shutdown. Build-time parser tables and vertex recipes still
             use a pristine DLL; removing that input is a separate build milestone.
     8e. Render3DCore, Render3DFoundation, RenderOpenGL, then InterfaceSystem, WaterSystem (own inventories).
-        Render3DCore: next validate the replacement in a disposable game copy without the renamed
-        original. Check a route, the driving session and clean shutdown before x64 integration.
+        Render3DCore: [Win32 game checks](notes/agents/cutover.md#in-game-checks-build-61388)
+        passed without the renamed original on build 61388: driving and shutdown on retail DX9
+        and OpenGL, plus a stationary Moscow-Ramenskoe run on DX9. Final DX9 exits used the TNI
+        allocator fix. This does not qualify the replacement display backends or x64.
         WaterSystem_7c is **done**: all 490 exports are local (0 forwarders, no import or
         runtime load of `WaterSystem_7c_orig.dll`). U7b/U8 (the material base, Bump, Ocean,
         FresWave and OneTex), U9 (WaterTile/Water/WaterTiled/WaterSurface) and U10 (the three

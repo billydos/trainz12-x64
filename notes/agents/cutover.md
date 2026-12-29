@@ -128,3 +128,37 @@ reads the display frame for `Particle`, `ViewPortParticle` and `ParticleAlias`.
 - Materials own their stage descriptors and submit to local caches. MultiPass uses local programs,
   RTTI, adjustment thunks and tables rather than copying the original's dispatch slots.
 - `JetGetPluginsRender3DCore` registers local factories and uses the staged `animatedLit` text.
+
+## In-game checks (build 61388)
+
+Use an isolated game root, including its own `UserData`. Start `bin\trainz.exe` **from that root**,
+not from `bin`, with `-windowed -Width=1280 -Height=800 -Render=DirectX9`. Verify `RenderDirectX9_7c.dll`
+in the 32-bit process and `D3D9` in PresentMon. For the OpenGL control, use an OpenGL-configured copy,
+omit the render override and check `RenderOpenGL_7c.dll`; the presentation API alone is ambiguous.
+Wait for both Trainz and TADDaemon to exit before swapping DLLs. Keep the same backend, content and
+TrainzNativeInterface (TNI) for each pair. The existing `tools/fix_tni_shutdown.py` compatibility
+fix is a separate variable: record the process exit code even if JetLog already ends in `End.`.
+
+Both `trainz.exe` and `TADDaemon.exe` loaded the replacement. All in-game comparisons used the same
+pre-patched TADDaemon (SHA-256 `238557d709ab51cf8a0e44caade8159c9c64d5a7d66d68a9a005a0180fd6773a`).
+It skips the periodic asset database flush, not the shutdown write. The daemon logged
+`AssetIndex::WriteDatabase` and `Terminating...` even after the hung game was stopped. Let the daemon
+exit on its own: pending metadata may be lost if it is killed. This patch is unrelated to the TNI
+allocator fix. These runs do not measure hitch frequency with an unmodified daemon.
+
+- **Municipal Transit Railroad → Elevated Railroad**, not Quick Drive. Choose Easy Mode and dismiss
+  the briefing. Compare the stationary train roof from camera 2 at the default distance and after
+  Page Up. Try cameras 1, 2 and 4, start the train with W, leave and re-enter the cab while moving,
+  fly towards the street blocks, then use S to stop. Check that the clock, odometer and frames advance.
+- **Moscow-Ramenskoe_47km-MSK5 → Moscow-Ramenskoe_47km 18** (optional user content). Allow several
+  minutes to reach a live scene. Check the cab, station, footbridge, tank cars and overhead equipment
+  from the external and free cameras. This is a stationary rendering check, not a train startup test.
+  To check inter-car shadows, face the long warehouse across the outer track from the depot side.
+  Keep the camera still as the green commuter train passes around 08:42:50. Compare the door and
+  lower window band on the car with the raised pantograph, not just the gap between cars.
+- Leave without saving, return to the menu and close the window. Check both logs and process exits.
+  A route thumbnail, responsive loading screen or `TrainzLogEnd` alone is not a pass.
+
+On the HDR test display, use Windows Graphics Capture for the game HWND and crop the window frame.
+DXGI desktop duplication clipped much more of the sky and buildings in the same scene. Do not mix
+the two capture paths for visual comparisons or adjust gamma separately for either DLL.
