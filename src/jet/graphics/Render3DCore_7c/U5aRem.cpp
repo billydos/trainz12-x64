@@ -3,9 +3,7 @@
 //
 // Every entry here is __cdecl with `this` on the stack (the virtual and ordinary manglings are UBA/MBA/QAA), so the
 // bodies are ordinary class members. They read and write the TS12 object offsets, call the same RenderSystem_7c
-// exports and the same U4 cache methods the original calls. The U4 cache singletons and their Add methods are still
-// the original module's, so they are resolved from Render3DCore_7c_orig.dll at run time (workstream rule: a unit may
-// call a forwarded export by name). The U6 chunk templates are header-only in this tree and are constructed locally.
+// exports and the same U4 cache methods the original calls. The U6 chunk templates are constructed locally.
 #include <jet/Render3DCoreCaches.h>
 #include <jet/Render3DCoreCamera.h>
 #include <jet/Render3DCoreGeometry.h>
@@ -13,8 +11,7 @@
 #include <jet/VertexFormats.h>
 #include <jet/VCall.h>
 
-#include <windows.h>
-
+#include <cstdio>
 #include <cstddef>
 #include <cstring>
 #include <new>
@@ -43,84 +40,15 @@ float X87(float f)
     return f;
 }
 
-// ---------------------------------------------------------------------------------------------------------------
-// original module lookups (forwarded U4 caches and the shader-chunk branches U6 has not reconstructed yet)
-
-HMODULE OriginalModule()
-{
-    static HMODULE module = [] {
-        HMODULE m = GetModuleHandleA("Render3DCore_7c_orig.dll");
-        return m ? m : LoadLibraryA("Render3DCore_7c_orig.dll");
-    }();
-    return module;
-}
-
-template <class F>
-F OriginalProc(const char* name)
-{
-    return reinterpret_cast<F>(GetProcAddress(OriginalModule(), name));
-}
-
-void* OriginalData(const char* name)
-{
-    void** const slot = reinterpret_cast<void**>(GetProcAddress(OriginalModule(), name));
-    return slot ? *slot : nullptr;
-}
-
-constexpr const char* kMaterialAdd =
-    "?Add@MaterialChunkCache@Jet@@QAAXPAVDisplay@2@PAVViewPort@2@PBVMaterial@2@PAVGeometryChunk@2@PBV?$"
-    "FastDynamicArray@PAVDisplayLight@Jet@@$0N@U?$Less@PAVDisplayLight@Jet@@PAV12@@2@@2@PBVMatrix4@2@@Z";
-constexpr const char* kAlphaBlendAdd =
-    "?Add@AlphaBlendCache@Jet@@UAAXPAVDisplay@2@PAVViewPort@2@PBVMaterial@2@PAVGeometryChunk@2@PBV?$"
-    "FastDynamicArray@PAVDisplayLight@Jet@@$0N@U?$Less@PAVDisplayLight@Jet@@PAV12@@2@@2@PBVMatrix4@2@@Z";
-constexpr const char* kAlphaMaskAdd =
-    "?Add@AlphaMaskCache@Jet@@UAAXPBVMaterial@2@PAVGeometryChunk@2@PBV?$FastDynamicArray@PAVDisplayLight@Jet@@$0N@U?$"
-    "Less@PAVDisplayLight@Jet@@PAV12@@2@@2@PBVMatrix4@2@@Z";
-constexpr const char* kUnsortedAdd =
-    "?Add@UnsortedAlphaBlendCache@Jet@@UAAXPBVMaterial@2@PAVGeometryChunk@2@PBV?$FastDynamicArray@PAVDisplayLight@"
-    "Jet@@$0N@U?$Less@PAVDisplayLight@Jet@@PAV12@@2@@2@PBVMatrix4@2@M@Z";
-
-using MaterialAddFn = void(__cdecl*)(void*, Display*, ViewPort*, const Material*, GeometryChunk*,
-                                     const DisplayLightPtrList*, const Matrix4*);
-using AlphaMaskAddFn = void(__cdecl*)(void*, const Material*, GeometryChunk*, const DisplayLightPtrList*,
-                                      const Matrix4*);
-using UnsortedAddFn = void(__cdecl*)(void*, const Material*, GeometryChunk*, const DisplayLightPtrList*,
-                                     const Matrix4*, float);
-
-// The four caches are U4's classes and their Add bodies are local; the differential test pins the routing by
-// hooking the original module's Add and installing sentinel singletons there, so the call still goes through the
-// original module's shared state. Switching these four to this module's singletons needs that test rewritten first.
-void MaterialAdd(Display* display, ViewPort* view, const Material* material, GeometryChunk* chunk,
-                 const DisplayLightPtrList* lights, const Matrix4* modelView)
-{
-    static MaterialAddFn const fn = OriginalProc<MaterialAddFn>(kMaterialAdd);
-    if (fn) fn(OriginalData("?singleton@MaterialChunkCache@Jet@@2PAV12@A"), display, view, material, chunk, lights,
-               modelView);
-}
-void AlphaBlendAdd(Display* display, ViewPort* view, const Material* material, GeometryChunk* chunk,
-                   const DisplayLightPtrList* lights, const Matrix4* modelView)
-{
-    static MaterialAddFn const fn = OriginalProc<MaterialAddFn>(kAlphaBlendAdd);
-    if (fn) fn(OriginalData("?singleton@AlphaBlendCache@Jet@@2PAV12@A"), display, view, material, chunk, lights,
-               modelView);
-}
-void AlphaMaskAdd(const Material* material, GeometryChunk* chunk, const DisplayLightPtrList* lights,
-                  const Matrix4* modelView)
-{
-    static AlphaMaskAddFn const fn = OriginalProc<AlphaMaskAddFn>(kAlphaMaskAdd);
-    if (fn) fn(OriginalData("?singleton@AlphaMaskCache@Jet@@2PAV12@A"), material, chunk, lights, modelView);
-}
-void UnsortedAdd(const Material* material, GeometryChunk* chunk, const DisplayLightPtrList* lights,
-                 const Matrix4* modelView, float distance)
-{
-    static UnsortedAddFn const fn = OriginalProc<UnsortedAddFn>(kUnsortedAdd);
-    if (fn) fn(OriginalData("?singleton@UnsortedAlphaBlendCache@Jet@@2PAV12@A"), material, chunk, lights, modelView,
-               distance);
-}
-
 // the chunk's opacity lives at +0x3c (protected in Geometry.h), the material's at +0x80
 float ChunkOpacity(const GeometryChunk* chunk) { return Field<float>(chunk, 0x3c); }
 float MaterialOpacity(const Material* material) { return Field<float>(material, 0x80); }
+
+// COMISS 1, product uses the opaque route for unordered products too.
+bool CacheOpaque(const Material* material, const GeometryChunk* chunk)
+{
+    return !(1.0f > MaterialOpacity(material) * ChunkOpacity(chunk));
+}
 
 int BlendThreshold(const Material* material)
 {
@@ -158,92 +86,111 @@ const VertexProgram* ChunkProgram(GeometryChunk* chunk)
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// CreateGeometryChunk: the hint selects the U6 vertex template; the shader branch (system bit 0 + user bit 1 +
-// user bit 3, display supports it) still belongs to the U6 shader chunks and goes to the original export.
-
-struct HintTail {  // StandardChunkHint after the 0x10 base
-    unsigned char bits;
-    unsigned char padding[3];
-    unsigned int a;
-    unsigned int b;
-    unsigned int c;
-};
-
-bool ShaderChunkPath(const Material* self, const GeometryChunkCreateHint* hint)
+// The standard hint selects a vertex layout and, for hardware animation, a vertex program.
+StandardChunkHint* StandardHint(GeometryChunkCreateHint* hint)
 {
-    if (!hint || !(hint->system & 1)) return false;
-    const HintTail* const tail = reinterpret_cast<const HintTail*>(reinterpret_cast<const unsigned char*>(hint) + 0x10);
-    if (!(tail->bits & 2) || (tail->bits & 4)) return false;
-    void* const kernel = Field<void*>(const_cast<Material*>(self), 0x98);
-    void* const context = kernel ? Field<void*>(kernel, 8) : nullptr;
-    const Display* const display = context ? Field<Display*>(context, 0x7c) : nullptr;
-    return display && Field<unsigned char>(display, 0x211) != 0;
+    return hint && (hint->system & 1) ? static_cast<StandardChunkHint*>(hint) : nullptr;
 }
 
+bool ShaderChunkPath(unsigned bits, Display* display)
+{
+    return (bits & 6) == 2 && display->VertexProgramSupport();
+}
+
+struct ChunkSpec {
+    unsigned vertices, primitives, indices, faceNormals, flags;
+};
+
 template <class Chunk>
-GeometryChunk* MakeChunk(unsigned int vertices, unsigned int primitives, unsigned int indices,
-                         unsigned int faceNormals, unsigned int flags)
+GeometryChunk* MakeChunk(const ChunkSpec& spec)
 {
     void* const memory = Alloc::New(sizeof(Chunk));
     if (!memory) return nullptr;
-    return ::new (memory) Chunk(vertices, primitives, indices, faceNormals, flags);
+    return ::new (memory) Chunk(spec.vertices, spec.primitives, spec.indices, spec.faceNormals, spec.flags);
 }
 
-// the shared tail of every material's CreateGeometryChunk (0x1003dfce): version 1 or a normal chunk with user bit 1
-// reserves the dynamic stream -2, user bit 0 selects the shared stream 0 or -3, and a 1-word size selects the index
-// data path.
-void ApplyHint(GeometryChunk* chunk, const GeometryChunkCreateHint* hint, bool normalChunk)
+GeometryChunk* FinishChunk(GeometryChunk* chunk, const GeometryChunkCreateHint* hint, unsigned bits, bool hardware)
 {
-    if (!chunk || !hint) return;
-    const HintTail* const tail = reinterpret_cast<const HintTail*>(reinterpret_cast<const unsigned char*>(hint) + 0x10);
-    const bool bit0 = (hint->system & 1) && (tail->bits & 1);
-    const bool bit1 = (hint->system & 1) && (tail->bits & 2);
-    (void)normalChunk;
-    const bool second = bit1;
-    if (hint->version == 1 || (hint->version == 2 && second)) chunk->SetVertexDataDynamic(0, -2, true);
-    if (bit0 || bit1) chunk->SetVertexDataShared(0, 0, false);
+    if (!chunk || !hint) return chunk;
+    const bool software = (bits & 2) && !hardware;
+    if (hint->version == 1 || (hint->version == 2 && software)) chunk->SetVertexDataDynamic(0, -2, true);
+    if (software || (bits & 1)) chunk->SetVertexDataShared(0, 0, false);
+    else if (hardware) chunk->SetVertexDataShared(0, -3, false);
     if (hint->size == 1) chunk->SetIndexDataDynamic();
-}
-
-// the flat (plain template) body
-GeometryChunk* FinishChunk(Material* self, GeometryChunk* chunk, unsigned int vertices, unsigned int primitives,
-                           unsigned int indices, unsigned int faceNormals, Material::GeometryType type,
-                           GeometryChunkCreateHint* hint, bool normalChunk)
-{
-    (void)self; (void)vertices; (void)primitives; (void)indices; (void)faceNormals; (void)type;
-    ApplyHint(chunk, hint, normalChunk);
     return chunk;
 }
 
-using CreateGeometryChunkFn = GeometryChunk*(__cdecl*)(const void*, unsigned int, unsigned int, unsigned int,
-                                                       unsigned int, Material::GeometryType, GeometryChunkCreateHint*);
+// The three program tables at 0xd9fe0 are contiguous. Packed weights use the same chunk for every
+// count; the default count of zero selects the last name of the preceding table.
+enum class AnimationTable : unsigned { NoAlpha = 0, Texture = 16, Plain = 32 };
 
-GeometryChunk* OriginalCreateGeometryChunk(const char* name, const void* self, unsigned int vertices,
-                                           unsigned int primitives, unsigned int indices, unsigned int faceNormals,
-                                           Material::GeometryType type, GeometryChunkCreateHint* hint)
+const char* AnimationProgram(AnimationTable table, unsigned bits, unsigned weights)
 {
-    static CreateGeometryChunkFn noTexture = OriginalProc<CreateGeometryChunkFn>(
-        "?CreateGeometryChunk@NoTextureMaterial@Jet@@UBAPAVGeometryChunk@2@IIIIW4GeometryType@Material@2@PAV"
-        "GeometryChunkCreateHint@2@@Z");
-    static CreateGeometryChunkFn oneTexture = OriginalProc<CreateGeometryChunkFn>(
-        "?CreateGeometryChunk@OneTextureMaterial@Jet@@UBAPAVGeometryChunk@2@IIIIW4GeometryType@Material@2@PAV"
-        "GeometryChunkCreateHint@2@@Z");
-    static CreateGeometryChunkFn oneTextureNoAlpha = OriginalProc<CreateGeometryChunkFn>(
-        "?CreateGeometryChunk@OneTextureNoAlphaMaterial@Jet@@UBAPAVGeometryChunk@2@IIIIW4GeometryType@Material@2@"
-        "PAVGeometryChunkCreateHint@2@@Z");
-    static CreateGeometryChunkFn autoTex = OriginalProc<CreateGeometryChunkFn>(
-        "?CreateGeometryChunk@AutoTexMaterial@Jet@@UBAPAVGeometryChunk@2@IIIIW4GeometryType@Material@2@PAV"
-        "GeometryChunkCreateHint@2@@Z");
-    static CreateGeometryChunkFn colorOne = OriginalProc<CreateGeometryChunkFn>(
-        "?CreateGeometryChunk@ColorOneTextureMaterial@Jet@@UBAPAVGeometryChunk@2@IIIIW4GeometryType@Material@2@PAV"
-        "GeometryChunkCreateHint@2@@Z");
-    CreateGeometryChunkFn fn = nullptr;
-    if (std::strstr(name, "NoTextureMaterial")) fn = noTexture;
-    else if (std::strstr(name, "OneTextureNoAlphaMaterial")) fn = oneTextureNoAlpha;
-    else if (std::strstr(name, "OneTextureMaterial")) fn = oneTexture;
-    else if (std::strstr(name, "AutoTexMaterial")) fn = autoTex;
-    else if (std::strstr(name, "ColorOneTextureMaterial")) fn = colorOne;
-    return fn ? fn(self, vertices, primitives, indices, faceNormals, type, hint) : nullptr;
+    static constexpr const char* names[] = {
+        "anim1bBasicLightTex1", "anim2bBasicLightTex1", "anim3bBasicLightTex1", "anim4bBasicLightTex1",
+        "anim1basicLightTex1", "anim2basicLightTex1", "anim3basicLightTex1", "anim4basicLightTex1",
+        "anim1bColoredTex1", "anim2bColoredTex1", "anim3bColoredTex1", "anim4bColoredTex1",
+        "anim1ColoredTex1", "anim2ColoredTex1", "anim3ColoredTex1", "anim4ColoredTex1",
+        "anim1bBasicLight", "anim2bBasicLight", "anim3bBasicLight", "anim4bBasicLight",
+        "anim1basicLight", "anim2basicLight", "anim3basicLight", "anim4basicLight",
+        "anim1bColored", "anim2bColored", "anim3bColored", "anim4bColored",
+        "anim1Colored", "anim2Colored", "anim3Colored", "anim4Colored",
+    };
+    const unsigned base = static_cast<unsigned>(table) + ((bits & 1) ? 8 : 0) + ((bits & 8) ? 4 : 0);
+    if (weights > 48 - base) return nullptr;
+    const unsigned slot = base + weights;
+    if (!slot) return "anim4ColoredTex1cube2";
+    return names[slot - (slot > 16 ? 17 : 1)];
+}
+
+GeometryChunk* CreateMaterialChunk(AnimationTable table, const Material* material, unsigned vertices,
+                                   unsigned primitives, unsigned indices, unsigned faceNormals,
+                                   Material::GeometryType type, GeometryChunkCreateHint* hint)
+{
+    const bool textured = table != AnimationTable::Plain;
+    using Factory = GeometryChunk* (*)(const ChunkSpec&);
+    // Columns: unanimated, packed weights, then one to four floating-point weights.
+    static constexpr Factory factories[][6] = {
+        {MakeChunk<PackedVertexPNGeometryChunk>, MakeChunk<PackedVertexPWb4INGeometryChunk>,
+         MakeChunk<PackedVertexPW1INGeometryChunk>, MakeChunk<PackedVertexPW2INGeometryChunk>,
+         MakeChunk<PackedVertexPW3INGeometryChunk>, MakeChunk<PackedVertexPW4INGeometryChunk>},
+        {MakeChunk<PackedVertexPCGeometryNmlChunk>, MakeChunk<PackedVertexPWb4ICGeometryNmlChunk>,
+         MakeChunk<PackedVertexPW1ICGeometryNmlChunk>, MakeChunk<PackedVertexPW2ICGeometryNmlChunk>,
+         MakeChunk<PackedVertexPW3ICGeometryNmlChunk>, MakeChunk<PackedVertexPW4ICGeometryNmlChunk>},
+        {MakeChunk<PackedVertexPNTGeometryChunk>, MakeChunk<PackedVertexPWb4INTGeometryChunk>,
+         MakeChunk<PackedVertexPW1INTGeometryChunk>, MakeChunk<PackedVertexPW2INTGeometryChunk>,
+         MakeChunk<PackedVertexPW3INTGeometryChunk>, MakeChunk<PackedVertexPW4INTGeometryChunk>},
+        {MakeChunk<PackedVertexPCTGeometryNmlChunk>, MakeChunk<PackedVertexPWb4ICTGeometryNmlChunk>,
+         MakeChunk<PackedVertexPW1ICTGeometryNmlChunk>, MakeChunk<PackedVertexPW2ICTGeometryNmlChunk>,
+         MakeChunk<PackedVertexPW3ICTGeometryNmlChunk>, MakeChunk<PackedVertexPW4ICTGeometryNmlChunk>},
+    };
+    RenderKernel* const kernel = material->materialManager->kernel;
+    Display* const display = kernel->GetDisplay();
+    const ChunkSpec spec{vertices, primitives, indices, faceNormals, Material::MakeGeometryChunkFlags(type, hint)};
+    const auto* standard = StandardHint(hint);
+    const unsigned bits = standard ? standard->bits : 0;
+    const auto& make = factories[(textured ? 2 : 0) + (bits & 1)];
+    if (!ShaderChunkPath(bits, display)) return FinishChunk(make[0](spec), hint, bits, false);
+
+    PreProcessorArray defines;
+    const unsigned weights = standard->a;
+    char value[20];
+    std::snprintf(value, sizeof value, "%d", static_cast<int>(standard->b * 3 + (textured ? 20 : 19)));
+    defines.Add(PreProcessorDefine("%MAXCONST", value));
+    if ((bits & 8) && (weights < 1 || weights > 4)) return nullptr;
+    const char* const name = AnimationProgram(table, bits, weights);
+    if (!name) return nullptr;
+    GeometryChunk* const chunk = make[(bits & 8) ? weights + 1 : 1](spec);
+    if (!chunk) return nullptr;
+    auto* const manager = VCall<VertexProgramManager*>(display, 0x140);
+    VertexProgram* program;
+    if (manager->Create(kernel, program, nullptr, false, PString(name), PString(""), nullptr, &defines).code) {
+        chunk->ReleaseReference();
+        return nullptr;
+    }
+    chunk->SetVertexProgram(program, 0);
+    program->ReleaseReference();
+    return FinishChunk(chunk, hint, bits, true);
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -333,32 +280,20 @@ GeometryChunk* __cdecl NoTextureMaterial::CreateGeometryChunk(unsigned int verti
                                                               unsigned int indices, unsigned int faceNormals,
                                                               GeometryType type, GeometryChunkCreateHint* hint) const
 {
-    if (ShaderChunkPath(this, hint))
-        return OriginalCreateGeometryChunk("NoTextureMaterial", this, vertices, primitives, indices, faceNormals,
-                                           type, hint);
-    const unsigned int flags = MakeGeometryChunkFlags(type, hint);
-    const bool nml = hint && (hint->system & 1) &&
-                     (reinterpret_cast<const HintTail*>(reinterpret_cast<const unsigned char*>(hint) + 0x10)->bits & 1);
-    GeometryChunk* const chunk = nml ? MakeChunk<PackedVertexPCGeometryNmlChunk>(vertices, primitives, indices,
-                                                                                 faceNormals, flags)
-                                     : MakeChunk<PackedVertexPNGeometryChunk>(vertices, primitives, indices,
-                                                                              faceNormals, flags);
-    return FinishChunk(const_cast<NoTextureMaterial*>(this), chunk, vertices, primitives, indices, faceNormals, type,
-                       hint, nml);
+    return CreateMaterialChunk(AnimationTable::Plain, this, vertices, primitives, indices, faceNormals, type, hint);
 }
 
 void __cdecl NoTextureMaterial::CacheChunk(Display* display, ViewPort* view, GeometryChunk* chunk,
                                            const DisplayLightPtrList* lights, const Matrix4* modelView) const
 {
-    const float product = MaterialOpacity(this) * ChunkOpacity(chunk);
-    if (1.0f <= product) {
-        MaterialAdd(display, view, this, chunk, lights, modelView);
+    if (CacheOpaque(this, chunk)) {
+        MaterialChunkCache::singleton->Add(display, view, this, chunk, lights, modelView);
         return;
     }
     if (BlendThreshold(this) < 0x122)
-        AlphaBlendAdd(display, view, this, chunk, lights, modelView);
+        AlphaBlendCache::singleton->Add(display, view, this, chunk, lights, modelView);
     else
-        UnsortedAdd(this, chunk, lights, modelView, 0.0f);
+        UnsortedAlphaBlendCache::singleton->Add(this, chunk, lights, modelView, 0.0f);
 }
 
 void __cdecl NoTextureMaterial::RenderChunk(Display* display, ViewPort* view, GeometryChunk* chunk,
@@ -442,18 +377,7 @@ GeometryChunk* __cdecl OneTextureMaterial::CreateGeometryChunk(unsigned int vert
                                                                unsigned int indices, unsigned int faceNormals,
                                                                GeometryType type, GeometryChunkCreateHint* hint) const
 {
-    if (ShaderChunkPath(this, hint))
-        return OriginalCreateGeometryChunk("OneTextureMaterial", this, vertices, primitives, indices, faceNormals,
-                                           type, hint);
-    const unsigned int flags = MakeGeometryChunkFlags(type, hint);
-    const bool nml = hint && (hint->system & 1) &&
-                     (reinterpret_cast<const HintTail*>(reinterpret_cast<const unsigned char*>(hint) + 0x10)->bits & 1);
-    GeometryChunk* const chunk = nml ? MakeChunk<PackedVertexPCTGeometryNmlChunk>(vertices, primitives, indices,
-                                                                                  faceNormals, flags)
-                                     : MakeChunk<PackedVertexPNTGeometryChunk>(vertices, primitives, indices,
-                                                                               faceNormals, flags);
-    return FinishChunk(const_cast<OneTextureMaterial*>(this), chunk, vertices, primitives, indices, faceNormals, type,
-                       hint, nml);
+    return CreateMaterialChunk(AnimationTable::Texture, this, vertices, primitives, indices, faceNormals, type, hint);
 }
 
 void __cdecl OneTextureMaterial::CacheChunk(Display* display, ViewPort* view, GeometryChunk* chunk,
@@ -463,18 +387,17 @@ void __cdecl OneTextureMaterial::CacheChunk(Display* display, ViewPort* view, Ge
     if (self->alphaHint == static_cast<TextureAlpha>(-1)) {
         if (self->IsLoaded().code == 0) self->CacheAlphaHint();
     }
-    const float product = MaterialOpacity(this) * ChunkOpacity(chunk);
-    if (self->alphaHint != static_cast<TextureAlpha>(1) && 1.0f <= product) {
+    if (self->alphaHint != static_cast<TextureAlpha>(1) && CacheOpaque(this, chunk)) {
         if (self->alphaHint == static_cast<TextureAlpha>(2))
-            AlphaMaskAdd(this, chunk, lights, modelView);
+            AlphaMaskCache::singleton->Add(this, chunk, lights, modelView);
         else
-            MaterialAdd(display, view, this, chunk, lights, modelView);
+            MaterialChunkCache::singleton->Add(display, view, this, chunk, lights, modelView);
         return;
     }
     if (BlendThreshold(this) < 0x122)
-        AlphaBlendAdd(display, view, this, chunk, lights, modelView);
+        AlphaBlendCache::singleton->Add(display, view, this, chunk, lights, modelView);
     else
-        UnsortedAdd(this, chunk, lights, modelView, 0.0f);
+        UnsortedAlphaBlendCache::singleton->Add(this, chunk, lights, modelView, 0.0f);
 }
 
 void __cdecl OneTextureMaterial::RenderChunk(Display* display, ViewPort* view, GeometryChunk* chunk,
@@ -557,25 +480,14 @@ GeometryChunk* __cdecl OneTextureNoAlphaMaterial::CreateGeometryChunk(
     unsigned int vertices, unsigned int primitives, unsigned int indices, unsigned int faceNormals, GeometryType type,
     GeometryChunkCreateHint* hint) const
 {
-    if (ShaderChunkPath(this, hint))
-        return OriginalCreateGeometryChunk("OneTextureNoAlphaMaterial", this, vertices, primitives, indices,
-                                           faceNormals, type, hint);
-    const unsigned int flags = MakeGeometryChunkFlags(type, hint);
-    const bool nml = hint && (hint->system & 1) &&
-                     (reinterpret_cast<const HintTail*>(reinterpret_cast<const unsigned char*>(hint) + 0x10)->bits & 1);
-    GeometryChunk* const chunk = nml ? MakeChunk<PackedVertexPCTGeometryNmlChunk>(vertices, primitives, indices,
-                                                                                  faceNormals, flags)
-                                     : MakeChunk<PackedVertexPNTGeometryChunk>(vertices, primitives, indices,
-                                                                               faceNormals, flags);
-    return FinishChunk(const_cast<OneTextureNoAlphaMaterial*>(this), chunk, vertices, primitives, indices,
-                       faceNormals, type, hint, nml);
+    return CreateMaterialChunk(AnimationTable::NoAlpha, this, vertices, primitives, indices, faceNormals, type, hint);
 }
 
 void __cdecl OneTextureNoAlphaMaterial::CacheChunk(Display* display, ViewPort* view, GeometryChunk* chunk,
                                                    const DisplayLightPtrList* lights,
                                                    const Matrix4* modelView) const
 {
-    MaterialAdd(display, view, this, chunk, lights, modelView);
+    MaterialChunkCache::singleton->Add(display, view, this, chunk, lights, modelView);
 }
 
 void __cdecl OneTextureNoAlphaMaterial::RenderChunk(Display* display, ViewPort* view, GeometryChunk* chunk,
@@ -709,29 +621,15 @@ GeometryChunk* __cdecl ColorOneTextureMaterial::CreateGeometryChunk(
     unsigned int vertices, unsigned int primitives, unsigned int indices, unsigned int faceNormals, GeometryType type,
     GeometryChunkCreateHint* hint) const
 {
-    if (ShaderChunkPath(this, hint))
-        return OriginalCreateGeometryChunk("ColorOneTextureMaterial", this, vertices, primitives, indices,
-                                           faceNormals, type, hint);
-    unsigned char adjusted[0x20];
-    const GeometryChunkCreateHint* flagsHint = hint;
-    if (hint) {
-        std::memcpy(adjusted, hint, sizeof adjusted);
-        if ((reinterpret_cast<const GeometryChunkCreateHint*>(adjusted)->system & 1) &&
-            (reinterpret_cast<const HintTail*>(adjusted + 0x10)->bits & 1))
-            reinterpret_cast<HintTail*>(adjusted + 0x10)->bits &= 0xfe;
-        flagsHint = reinterpret_cast<const GeometryChunkCreateHint*>(adjusted);
+    Display* const display = materialManager->kernel->GetDisplay();
+    auto* const standard = StandardHint(hint);
+    if (standard) {
+        const bool hardware = ShaderChunkPath(standard->bits, display);
+        if (standard->bits & 1) standard->bits &= 0xe;
+        if (hardware) standard->bits |= 4;
     }
-    const unsigned int flags = MakeGeometryChunkFlags(type, flagsHint);
-    GeometryChunk* const chunk =
-        MakeChunk<PackedVertexPCNTGeometryChunk>(vertices, primitives, indices, faceNormals, flags);
-    if (chunk && hint) {
-        const bool bit1 = (hint->system & 1) &&
-                          (reinterpret_cast<const HintTail*>(reinterpret_cast<const unsigned char*>(hint) + 0x10)->bits & 2);
-        if (hint->version == 1 || (hint->version == 2 && bit1)) chunk->SetVertexDataDynamic(0, -2, true);
-        if (bit1) chunk->SetVertexDataShared(0, 0, false);
-        if (hint->size == 1) chunk->SetIndexDataDynamic();
-    }
-    return chunk;
+    const ChunkSpec spec{vertices, primitives, indices, faceNormals, MakeGeometryChunkFlags(type, hint)};
+    return FinishChunk(MakeChunk<PackedVertexPCNTGeometryChunk>(spec), hint, standard ? standard->bits : 0, false);
 }
 
 void __cdecl ColorOneTextureMaterial::RenderChunk(Display* display, ViewPort* view, GeometryChunk* chunk,
@@ -763,18 +661,12 @@ GeometryChunk* __cdecl AutoTexMaterial::CreateGeometryChunk(unsigned int vertice
                                                             unsigned int indices, unsigned int faceNormals,
                                                             GeometryType type, GeometryChunkCreateHint* hint) const
 {
-    if (ShaderChunkPath(this, hint))
-        return OriginalCreateGeometryChunk("AutoTexMaterial", this, vertices, primitives, indices, faceNormals, type,
-                                           hint);
-    const unsigned int flags = MakeGeometryChunkFlags(type, hint);
-    const bool nml = hint && (hint->system & 1) &&
-                     (reinterpret_cast<const HintTail*>(reinterpret_cast<const unsigned char*>(hint) + 0x10)->bits & 1);
-    GeometryChunk* const chunk = nml ? MakeChunk<PackedVertexPCGeometryNmlChunk>(vertices, primitives, indices,
-                                                                                 faceNormals, flags)
-                                     : MakeChunk<PackedVertexPNGeometryChunk>(vertices, primitives, indices,
-                                                                              faceNormals, flags);
-    return FinishChunk(const_cast<AutoTexMaterial*>(this), chunk, vertices, primitives, indices, faceNormals, type,
-                       hint, nml);
+    const ChunkSpec spec{vertices, primitives, indices, faceNormals, MakeGeometryChunkFlags(type, hint)};
+    const auto* standard = StandardHint(hint);
+    const unsigned bits = standard ? standard->bits : 0;
+    GeometryChunk* const chunk = (bits & 1) ? MakeChunk<PackedVertexPCGeometryNmlChunk>(spec)
+                                            : MakeChunk<PackedVertexPNGeometryChunk>(spec);
+    return FinishChunk(chunk, hint, bits, false);
 }
 
 void __cdecl AutoTexMaterial::SetDisplayState(Display* display) const
@@ -982,19 +874,10 @@ void __cdecl ReflectiveMaterial::SetSphericalTexureCoordinates(GeometryChunk* ch
 void __cdecl GenericShaderMaterial::CacheChunk(Display* display, ViewPort* view, GeometryChunk* chunk,
                                                const DisplayLightPtrList* lights, const Matrix4* modelView) const
 {
-    const float product = MaterialOpacity(this) * ChunkOpacity(chunk);
-    if (alphaHint != static_cast<TextureAlpha>(1) && 1.0f <= product) {
-        MaterialAddFn const fn = OriginalProc<MaterialAddFn>(kMaterialAdd);
-        if (fn) fn(chunkCache, display, view, this, chunk, lights, modelView);
-        return;
-    }
-    if (alphaBlendCache) {
-        void* const cache = alphaBlendCache;
-        void** const vtable = *reinterpret_cast<void***>(cache);
-        reinterpret_cast<void(__cdecl*)(void*, Display*, ViewPort*, const Material*, GeometryChunk*,
-                                         const DisplayLightPtrList*, const Matrix4*)>(vtable[0x24 / 4])(
-            cache, display, view, this, chunk, lights, modelView);
-    }
+    if (alphaHint != static_cast<TextureAlpha>(1) && CacheOpaque(this, chunk))
+        static_cast<MaterialChunkCache*>(chunkCache)->Add(display, view, this, chunk, lights, modelView);
+    else
+        static_cast<AlphaBlendCache*>(alphaBlendCache)->Add(display, view, this, chunk, lights, modelView);
 }
 
 void __cdecl GenericShaderMaterial::RenderChunk(Display* display, ViewPort* view, GeometryChunk* chunk,

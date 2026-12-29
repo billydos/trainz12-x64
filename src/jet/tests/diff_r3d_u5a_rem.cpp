@@ -1,7 +1,7 @@
 // Differential test of Render3DCore_7c unit U5a (wave 4): the render, cache, chunk-creation and display-state paths.
 // Ours against Render3DCore_7c_orig.dll in one process. Every export is called through GetProcAddress on both
 // modules with identical material/chunk/display images. Material::SetLightingState is replaced in both IATs with a
-// recorder; the four U4 cache Add functions are detoured; the display and the object mutation are compared.
+// recorder; each module has its own cache singletons, virtual Add recorders and MaterialChunkCache::Add detour.
 //
 // usage: diff_r3d_u5a_rem.exe <dir with Render3DCore_7c.dll, Render3DCore_7c_orig.dll and the Jet modules> [rounds]
 #include <windows.h>
@@ -90,7 +90,6 @@ F Proc(HMODULE module, const char* name, const char* side)
     }
     return fn;
 }
-void* Optional(HMODULE module, const char* name) { return reinterpret_cast<void*>(GetProcAddress(module, name)); }
 
 // ---------------------------------------------------------------------------------------------------------------
 // IAT patching and detours
@@ -261,8 +260,12 @@ void __cdecl HookDef(const void* self, int type, const void* name, float amount)
     }
 }
 
+enum CacheKind { Material, Blend, Mask, Unsorted, GenericMaterial, GenericBlend };
+struct FakeCache { void** vtable; };
+FakeCache caches[2][6];
+
 struct CacheArgs {
-    const void* cache;
+    CacheKind kind;
     const void* display;
     const void* view;
     const void* material;
@@ -274,13 +277,14 @@ struct CacheArgs {
 CacheArgs cacheCalls[2][8];
 int cacheCount[2];
 
-void RecordCache(const void* cache, const void* display, const void* view, const void* material, const void* chunk,
+void RecordCache(CacheKind kind, const void* cache, const void* display, const void* view, const void* material, const void* chunk,
                  const void* lights, const void* modelView, float distance = 0.0f)
 {
     const int s = gSide;
+    Check(cache == &caches[s][kind], "CacheChunk cache belongs to calling module");
     if (cacheCount[s] < 8) {
         CacheArgs& a = cacheCalls[s][cacheCount[s]++];
-        a.cache = cache;
+        a.kind = kind;
         a.display = display;
         a.view = view;
         a.material = material;
@@ -290,25 +294,29 @@ void RecordCache(const void* cache, const void* display, const void* view, const
         std::memcpy(&a.distance, &distance, 4);
     }
 }
+template <int Side>
 void __cdecl HookMaterialAdd(void* cache, void* display, void* view, const void* material, void* chunk,
                              const void* lights, const void* modelView)
 {
-    RecordCache(cache, display, view, material, chunk, lights, modelView);
+    Check(Side == gSide, "MaterialChunkCache::Add module");
+    const auto kind = cache == &caches[gSide][GenericMaterial] ? GenericMaterial : Material;
+    RecordCache(kind, cache, display, view, material, chunk, lights, modelView);
 }
 void __cdecl HookAlphaBlendAdd(void* cache, void* display, void* view, const void* material, void* chunk,
                                const void* lights, const void* modelView)
 {
-    RecordCache(cache, display, view, material, chunk, lights, modelView);
+    const auto kind = cache == &caches[gSide][GenericBlend] ? GenericBlend : Blend;
+    RecordCache(kind, cache, display, view, material, chunk, lights, modelView);
 }
 void __cdecl HookAlphaMaskAdd(void* cache, const void* material, void* chunk, const void* lights,
                               const void* modelView)
 {
-    RecordCache(cache, nullptr, nullptr, material, chunk, lights, modelView);
+    RecordCache(Mask, cache, nullptr, nullptr, material, chunk, lights, modelView);
 }
 void __cdecl HookUnsortedAdd(void* cache, const void* material, void* chunk, const void* lights,
                              const void* modelView, float distance)
 {
-    RecordCache(cache, nullptr, nullptr, material, chunk, lights, modelView, distance);
+    RecordCache(Unsorted, cache, nullptr, nullptr, material, chunk, lights, modelView, distance);
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -335,7 +343,6 @@ void InitMaterialVtable()
     materialVtable[0x64 / 4] = reinterpret_cast<void*>(&MatClearDisplay);
 }
 
-unsigned char fakeBlendCache[0x80];
 void* blendVtable[16];
 
 unsigned char materialBytes[2][0x120];
@@ -415,6 +422,51 @@ void InitCamera(int side)
     *reinterpret_cast<void**>(viewPortBytes[side] + 0x20) = cameraBytes[side];
 }
 
+// VertexProgram has a virtual ReferenceCount base, reached through its vbptr at +4.
+int programOffsets[] = {-4, 4};
+struct Program {
+    void* vtable;
+    int* vbtable;
+    void* referenceVtable;
+    int refs;
+} program{nullptr, programOffsets, nullptr, 1};
+struct ProgramCall {
+    int count;
+    char name[48], value[16];
+} programCalls[2];
+struct Defines {
+    unsigned count, capacity;
+    struct Pair { const char* name; const char* value; }* items;
+};
+unsigned char createKernel[0x100];
+void* managerVtable[4];
+void** programManager = managerVtable;
+int createResult;
+
+void* __cdecl GetProgramManager(void* display)
+{
+    Check(display == displayBytes, "program display");
+    return &programManager;
+}
+
+int* __cdecl CreateProgram(void* manager, int* result, void* kernel, void** out, void* type, bool shared,
+                           const char* const* name, const char* const* file, void* db, const Defines* defines)
+{
+    Check(manager == &programManager && kernel == createKernel, "program manager and kernel");
+    Check(!type && !shared && !db && *file && !(*file)[0x18], "program options");
+    Check(defines->count == 1 && !std::strcmp(defines->items->name + 8, "%MAXCONST"), "program define");
+    auto& call = programCalls[gSide];
+    ++call.count;
+    std::snprintf(call.name, sizeof call.name, "%s", *name + 0x18);
+    std::snprintf(call.value, sizeof call.value, "%s", defines->items->value + 8);
+    if (!createResult) {
+        ++program.refs;
+        *out = &program;
+    }
+    *result = createResult;
+    return result;
+}
+
 using RenderFn = void(__cdecl*)(const void*, void*, void*, void*, const void*, const void*, int);
 
 }  // namespace
@@ -437,30 +489,24 @@ int main(int argc, char** argv)
     InitChunkVtable();
     for (void*& slot : blendVtable) slot = reinterpret_cast<void*>(&Noop);
     blendVtable[0x24 / 4] = reinterpret_cast<void*>(&HookAlphaBlendAdd);
-    // the original cache singletons must be non-null before its CacheChunk code reads their vtable
-    static unsigned char fakeBlendObject[0x80];
-    static unsigned char fakeMaskObject[0x80];
-    static unsigned char fakeUnsortedObject[0x80];
-    static unsigned char fakeMaterialObject[0x80];
+    // Virtual Add calls must go through the selected singleton's slot, not the exported base implementation.
     static void* maskVtable[16];
     static void* unsortedVtable[16];
     for (void*& slot : maskVtable) slot = reinterpret_cast<void*>(&Noop);
     for (void*& slot : unsortedVtable) slot = reinterpret_cast<void*>(&Noop);
     maskVtable[0x24 / 4] = reinterpret_cast<void*>(&HookAlphaMaskAdd);
     unsortedVtable[0x24 / 4] = reinterpret_cast<void*>(&HookUnsortedAdd);
-    *reinterpret_cast<void**>(fakeBlendObject) = blendVtable;
-    *reinterpret_cast<void**>(fakeBlendCache) = blendVtable;
-    *reinterpret_cast<void**>(fakeMaskObject) = maskVtable;
-    *reinterpret_cast<void**>(fakeUnsortedObject) = unsortedVtable;
-    *reinterpret_cast<void**>(fakeMaterialObject) = blendVtable;
-    auto setSingleton = [](const char* name, void* value) {
-        auto* const slot = reinterpret_cast<void**>(Optional(orig, name));
-        if (slot) *slot = value;
-    };
-    setSingleton("?singleton@AlphaBlendCache@Jet@@2PAV12@A", fakeBlendObject);
-    setSingleton("?singleton@AlphaMaskCache@Jet@@2PAV12@A", fakeMaskObject);
-    setSingleton("?singleton@UnsortedAlphaBlendCache@Jet@@2PAV12@A", fakeUnsortedObject);
-    setSingleton("?singleton@MaterialChunkCache@Jet@@2PAV12@A", fakeMaterialObject);
+    const char* const singletons[] = {"?singleton@MaterialChunkCache@Jet@@2PAV12@A",
+                                     "?singleton@AlphaBlendCache@Jet@@2PAV12@A",
+                                     "?singleton@AlphaMaskCache@Jet@@2PAV12@A",
+                                     "?singleton@UnsortedAlphaBlendCache@Jet@@2PAV12@A"};
+    for (int s = 0; s < 2; ++s) {
+        caches[s][Blend].vtable = caches[s][GenericBlend].vtable = blendVtable;
+        caches[s][Mask].vtable = maskVtable;
+        caches[s][Unsorted].vtable = unsortedVtable;
+        for (int i = 0; i < 4; ++i)
+            *Proc<void**>(s ? orig : ours, singletons[i], s ? "orig" : "ours") = &caches[s][i];
+    }
 
     const char* const slsName =
         "?SetLightingState@Material@Jet@@QBAXPAVDisplay@2@PBVMatrix4@2@PBVGeometryChunk@2@PBVVertexProgram@2@PBV?$"
@@ -475,19 +521,8 @@ int main(int argc, char** argv)
     const char* const addMaterial =
         "?Add@MaterialChunkCache@Jet@@QAAXPAVDisplay@2@PAVViewPort@2@PBVMaterial@2@PAVGeometryChunk@2@PBV?$"
         "FastDynamicArray@PAVDisplayLight@Jet@@$0N@U?$Less@PAVDisplayLight@Jet@@PAV12@@2@@2@PBVMatrix4@2@@Z";
-    const char* const addBlend =
-        "?Add@AlphaBlendCache@Jet@@UAAXPAVDisplay@2@PAVViewPort@2@PBVMaterial@2@PAVGeometryChunk@2@PBV?$"
-        "FastDynamicArray@PAVDisplayLight@Jet@@$0N@U?$Less@PAVDisplayLight@Jet@@PAV12@@2@@2@PBVMatrix4@2@@Z";
-    const char* const addMask =
-        "?Add@AlphaMaskCache@Jet@@UAAXPBVMaterial@2@PAVGeometryChunk@2@PBV?$FastDynamicArray@PAVDisplayLight@Jet@@$"
-        "0N@U?$Less@PAVDisplayLight@Jet@@PAV12@@2@@2@PBVMatrix4@2@@Z";
-    const char* const addUnsorted =
-        "?Add@UnsortedAlphaBlendCache@Jet@@UAAXPBVMaterial@2@PAVGeometryChunk@2@PBV?$FastDynamicArray@PAVDisplayLight@"
-        "Jet@@$0N@U?$Less@PAVDisplayLight@Jet@@PAV12@@2@@2@PBVMatrix4@2@M@Z";
-    Detour(Optional(orig, addMaterial), reinterpret_cast<void*>(&HookMaterialAdd));
-    Detour(Optional(orig, addBlend), reinterpret_cast<void*>(&HookAlphaBlendAdd));
-    Detour(Optional(orig, addMask), reinterpret_cast<void*>(&HookAlphaMaskAdd));
-    Detour(Optional(orig, addUnsorted), reinterpret_cast<void*>(&HookUnsortedAdd));
+    Detour(Proc<void*>(ours, addMaterial, "ours"), reinterpret_cast<void*>(&HookMaterialAdd<0>));
+    Detour(Proc<void*>(orig, addMaterial, "orig"), reinterpret_cast<void*>(&HookMaterialAdd<1>));
 
     const int rounds = argc > 2 ? std::atoi(argv[2]) : 200;
 
@@ -508,13 +543,17 @@ int main(int argc, char** argv)
             "?CreateGeometryChunk@ColorOneTextureMaterial@Jet@@UBAPAVGeometryChunk@2@IIIIW4GeometryType@Material@2@PAVGeometryChunkCreateHint@2@@Z",
             "?CreateGeometryChunk@AutoTexMaterial@Jet@@UBAPAVGeometryChunk@2@IIIIW4GeometryType@Material@2@PAVGeometryChunkCreateHint@2@@Z",
         };
+        using Release = bool(__thiscall*)(void*);
+        auto release = Proc<Release>(GetModuleHandleA("KernelStandard_7c.dll"),
+                                     "?ReleaseReference@ReferenceCount@Jet@@QBE_NXZ", "KernelStandard");
+        displayVtable[0x140 / 4] = reinterpret_cast<void*>(&GetProgramManager);
+        managerVtable[3] = reinterpret_cast<void*>(&CreateProgram);
         for (const char* name : names) {
             CreateFn fn[2] = {Proc<CreateFn>(ours, name, "ours"), Proc<CreateFn>(orig, name, "orig")};
             static unsigned char createManager[0x20];
-            static unsigned char createKernel[0x100];
             *reinterpret_cast<void**>(createKernel + 0x7c) = displayBytes;
             *reinterpret_cast<void**>(createManager + 8) = createKernel;
-            for (int round = 0; round < rounds; ++round) {
+            for (int round = 0; round < rounds + 32; ++round) {
                 InitMaterial(0, 0x120);
                 InitMaterial(1, 0x120);
                 *reinterpret_cast<void**>(materialBytes[0] + 0x98) = createManager;
@@ -524,12 +563,34 @@ int main(int argc, char** argv)
                 hint.version = 2;
                 hint.size = (round & 2) ? 1 : 2;
                 hint.system = (round & 1) ? 1 : 0;
-                hint.bits = static_cast<unsigned char>(Pick(0, 3));
+                const int shaderCase = round - rounds;
+                displayBytes[0x211] = shaderCase >= 0;
+                createResult = shaderCase >= 28 ? 1 : 0;
+                if (shaderCase < 0) {
+                    hint.bits = static_cast<unsigned char>(Pick(0, 3));
+                } else {
+                    hint.system = 1;
+                    hint.version = 1 + (shaderCase & 1);
+                    hint.bits = static_cast<unsigned char>(2 | (shaderCase & 1) | ((shaderCase & 2) << 2));
+                    if (shaderCase >= 24 && shaderCase < 28) hint.bits |= 4;
+                    hint.a = (shaderCase / 4) % 6;
+                    hint.b = shaderCase + 5;
+                }
                 const unsigned v = 5 + round % 4, p = 2 + round % 3, i = 1 + round % 5, f = round % 4;
                 void* c[2];
-                for (int s = 0; s < 2; ++s) c[s] = fn[s](materialBytes[s], v, p, i, f, 0, (round & 1) ? &hint : nullptr);
+                Hint hints[2] = {hint, hint};
+                for (int s = 0; s < 2; ++s) {
+                    gSide = s;
+                    programCalls[s] = {};
+                    c[s] = fn[s](materialBytes[s], v, p, i, f, 0, hint.system ? &hints[s] : nullptr);
+                }
+                CheckBytes(hints, hints + 1, sizeof hint, "CreateGeometryChunk hint mutation");
+                CheckBytes(programCalls, programCalls + 1, sizeof(ProgramCall), "CreateGeometryChunk program");
+                Check(program.refs == 1 + (createResult ? 0 : programCalls[0].count + programCalls[1].count),
+                      "CreateGeometryChunk program references");
                 if (!c[0] || !c[1]) {
                     Check(c[0] == c[1], "CreateGeometryChunk null");
+                    for (void* chunk : c) if (chunk) release(chunk);
                     continue;
                 }
                 auto* b0 = static_cast<unsigned char*>(c[0]);
@@ -539,9 +600,24 @@ int main(int argc, char** argv)
                 const unsigned* blk0 = *reinterpret_cast<const unsigned**>(b0 + 0x5c);
                 const unsigned* blk1 = *reinterpret_cast<const unsigned**>(b1 + 0x5c);
                 Check(blk0 && blk1 && blk0[0] == blk1[0] && blk0[1] == blk1[1], "CreateGeometryChunk block");
-                // the chunks are intentionally leaked: the template allocations are the same on both sides
+                using VertexInfo = int(__cdecl*)(void*, int);
+                for (int slot : {42, 43})
+                    Check((*reinterpret_cast<VertexInfo**>(c[0]))[slot](c[0], 0) ==
+                          (*reinterpret_cast<VertexInfo**>(c[1]))[slot](c[1], 0), "CreateGeometryChunk vertex layout");
+                for (int s = 0; s < 2; ++s) {
+                    HMODULE owner = nullptr;
+                    GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                       *reinterpret_cast<const char**>(c[s]), &owner);
+                    Check(owner == (s ? orig : ours), "CreateGeometryChunk vtable module");
+                    using GetProgram = void*(__cdecl*)(void*, int);
+                    Check((*reinterpret_cast<GetProgram**>(c[s]))[60](c[s], 0) ==
+                              (programCalls[s].count ? &program : nullptr), "CreateGeometryChunk installed program");
+                    release(c[s]);
+                }
+                Check(program.refs == 1, "CreateGeometryChunk released program");
             }
         }
+        ResetDisplay();
     }
 
     // -----------------------------------------------------------------------------------------------------------
@@ -666,12 +742,14 @@ int main(int argc, char** argv)
         using CacheFn = void(__cdecl*)(const void*, void*, void*, void*, const void*, const void*);
         for (const CacheEntry& e : entries) {
             CacheFn fn[2] = {Proc<CacheFn>(ours, e.name, "ours"), Proc<CacheFn>(orig, e.name, "orig")};
-            for (int round = 0; round < rounds; ++round) {
-                CacheArgs snap[2][4];
+            for (int round = 0; round < rounds + 6; ++round) {
+                CacheArgs snap[2][8];
                 int snapCount[2];
                 for (int s = 0; s < 2; ++s) {
                     InitMaterial(s, e.size);
                     InitChunk(s);
+                    if (round >= rounds)
+                        *reinterpret_cast<float*>(chunkBytes[s] + 0x3c) = round < rounds + 3 ? 1.0f : Bits(0x7fc00000);
                     InitCamera(s);
                     ResetDisplay();
                     gSide = s;
@@ -683,15 +761,20 @@ int main(int argc, char** argv)
                     Matrix4 mv;
                     for (int k = 0; k < 16; ++k) mv.m[k] = float(k) + 0.5f;
                     if (e.size == 0xc0) {
-                        *reinterpret_cast<void**>(materialBytes[s] + 0x9c) = reinterpret_cast<void*>(0x55555555);
-                        *reinterpret_cast<void**>(materialBytes[s] + 0xa0) = fakeBlendCache;
+                        *reinterpret_cast<void**>(materialBytes[s] + 0x9c) = &caches[s][GenericMaterial];
+                        *reinterpret_cast<void**>(materialBytes[s] + 0xa0) = &caches[s][GenericBlend];
+                        *reinterpret_cast<int*>(materialBytes[s] + 0xb0) = (round % 3) - 1;
                     }
                     fn[s](materialBytes[s], displayBytes, viewPortBytes[s], chunkBytes[s], lights, &mv);
-                    for (int i = 0; i < cacheCount[s] && i < 4; ++i) snap[s][i] = cacheCalls[s][i];
+                    for (int i = 0; i < cacheCount[s]; ++i) {
+                        snap[s][i] = cacheCalls[s][i];
+                        Check(snap[s][i].lights == lights && snap[s][i].modelView == &mv, "CacheChunk lights and matrix");
+                    }
                     snapCount[s] = cacheCount[s];
                 }
-                Check(snapCount[0] == snapCount[1], "CacheChunk call count");
+                Check(snapCount[0] == 1 && snapCount[1] == 1, "CacheChunk call count");
                 for (int i = 0; i < snapCount[0] && i < snapCount[1]; ++i) {
+                    Check(snap[0][i].kind == snap[1][i].kind, "CacheChunk cache kind");
                     Check(snap[0][i].material == materialBytes[0] && snap[1][i].material == materialBytes[1],
                           "CacheChunk material");
                     Check(snap[0][i].chunk == chunkBytes[0] && snap[1][i].chunk == chunkBytes[1], "CacheChunk chunk");
