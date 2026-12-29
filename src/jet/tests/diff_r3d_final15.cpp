@@ -95,6 +95,8 @@ using IsLoadedFn = void(__cdecl*)(const void*, void*);
 using MakeBestFitArrayFn = void(__cdecl*)(void*, unsigned int, const float*);
 using MakeBestFitItemsFn = void(__cdecl*)(void*, unsigned int, unsigned int, const void*);
 using BoxVolumeFn = float(__cdecl*)(const float*, unsigned int, unsigned int, const void*);
+// The x86 grid search compares the unrounded volume in ST(0).
+using BoxVolumeWideFn = double(__cdecl*)(const float*, unsigned int, unsigned int, const void*);
 using MinimalBoxFn = void(__cdecl*)(void*, int, unsigned int, const void*, float*);
 
 struct Entry {
@@ -328,6 +330,9 @@ void TestOrientedBox(int rounds)
         std::memcpy(&ba, &va, 4);
         std::memcpy(&bb, &vb, 4);
         Check(ba == bb, "Volume float");
+        const double wideA = reinterpret_cast<BoxVolumeWideFn>(boxVolume[0])(angles, count, 0x10, strided);
+        const double wideB = reinterpret_cast<BoxVolumeWideFn>(boxVolume[1])(angles, count, 0x10, strided);
+        Check(std::memcmp(&wideA, &wideB, sizeof wideA) == 0, "Volume ST(0)");
 
         std::memset(boxA, 0x11, sizeof boxA);
         std::memset(boxB, 0x22, sizeof boxB);

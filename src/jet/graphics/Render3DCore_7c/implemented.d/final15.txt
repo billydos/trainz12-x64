@@ -14,8 +14,7 @@
 ?IsLoaded@MultiPassBumpMaterial@Jet@@UBA?AV?$ResultClass@$1?results@Material@Jet@@2QBUResultTable@2@BW4Results@Material@Jet@@@2@XZ=?BumpIsLoaded@Final15@Jet@@YAXPBXPAV?$ResultClass@$1?results@Material@Jet@@2QBUResultTable@2@BW4Results@Material@Jet@@@2@@Z
 ?SetTexture@MultiPassBumpMaterial@Jet@@UAA?AV?$ResultClass@$1?results@Material@Jet@@2QBUResultTable@2@BW4Results@Material@Jet@@@2@HPBVResourceDatabase@2@ABVPString@2@MABVString@2@@Z=?BumpSetTextureDb@Final15@Jet@@YAXPAXPAV?$ResultClass@$1?results@Material@Jet@@2QBUResultTable@2@BW4Results@Material@Jet@@@2@HPBVResourceDatabase@2@ABVPString@2@MABVString@2@@Z
 ?SetTexture@MultiPassBumpMaterial@Jet@@UAA?AV?$ResultClass@$1?results@Material@Jet@@2QBUResultTable@2@BW4Results@Material@Jet@@@2@HABV?$AutoReference@VTexture@Jet@@@2@M@Z=?BumpSetTextureRef@Final15@Jet@@YAXPAXPAV?$ResultClass@$1?results@Material@Jet@@2QBUResultTable@2@BW4Results@Material@Jet@@@2@HABV?$AutoReference@VTexture@Jet@@@2@M@Z
-# OrientedBox best-fit family: the export entry points delegate to the renamed original's bodies (see
-# Final15OrientedBox.cpp; the iterative solver is not reconstructed in this slice).
+# OrientedBox iterative solver and both vertex layouts: Final15OrientedBox.cpp.
 ?MakeBestFit@OrientedBox@Jet@@QAAXIPBVVector3@2@@Z=?MakeBestFitArray@Final15@Jet@@YAXPAXIPBVVector3@2@@Z
 ?MakeBestFit@OrientedBox@Jet@@QAAXIV?$VertexItemPtr@$$CBVVector3@Jet@@VVIPConstHelper@2@@2@@Z=?MakeBestFitItems@Final15@Jet@@YAXPAXIV?$VertexItemPtr@$$CBVVector3@Jet@@VVIPConstHelper@2@@2@@Z
 ?Volume@OrientedBox@Jet@@KAMPBMIV?$VertexItemPtr@$$CBVVector3@Jet@@VVIPConstHelper@2@@2@@Z=?BoxVolume@Final15@Jet@@YAMPBMIV?$VertexItemPtr@$$CBVVector3@Jet@@VVIPConstHelper@2@@2@@Z
