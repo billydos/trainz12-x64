@@ -21,11 +21,10 @@ public:
     ~WaterTextureAnimation();
     WaterTextureAnimation& operator=(const WaterTextureAnimation& o);
 
-    // vtable slots 0..2, in declaration order as in the original
-    virtual bool __thiscall Initialize(RenderKernel* kernel, int frameCount, Size size, unsigned char* frameData,
-                                    float scale, float maxHeight);
     virtual bool __thiscall Initialize(RenderKernel* kernel, FrameAnimation* frameAnimation,
                                     WaterAnimation* animation, float scale, float bumpScale);
+    virtual bool __thiscall Initialize(RenderKernel* kernel, int frameCount, Size size, unsigned char* frameData,
+                                    float scale, float maxHeight);
     virtual unsigned char* __thiscall CreateAnimationTexture(FrameAnimation* frameAnimation,
                                                           WaterAnimation* animation, float scale, float bumpScale);
 

@@ -311,6 +311,34 @@ static void TestPNoise(int rounds)
     std::printf("-- pnoise\n");
 }
 
+static void TestWaterGeometrySlots(const std::string& type, const char* slot7, const char* slot8)
+{
+    using Dtor = void(__fastcall*)(void*, void*);
+    for (int side = 0; side < 2; ++side) {
+        auto ctor = reinterpret_cast<Fn0>(Proc(side, ("??0" + type + "@Jet@@QAE@XZ").c_str()));
+        auto dtor = reinterpret_cast<Dtor>(Proc(side, ("??1" + type + "@Jet@@UAE@XZ").c_str()));
+        void* table = Proc(side, ("??_7" + type + "@Jet@@6B@").c_str());
+        alignas(void*) unsigned char object[0x7c] = {};
+        ctor(object, nullptr);
+        void** slots;
+        std::memcpy(&slots, object, sizeof(slots));
+        const auto label = type + (side ? " original" : " local");
+        Check(slots == table, label, "vptr");
+        if (slots == table) {
+            auto checkSlot = [&](int index, const char* symbol) {
+                Check(slots[index] == Proc(side, symbol), label, "slot " + std::to_string(index));
+            };
+            checkSlot(2, "?Initialize@WaterGeometry@Jet@@UAE_NPAVRenderKernel@2@PAVWaterMaterial@2@ABUSize@2@"
+                         "ABVVector3@2@ABVVector2@2@_N@Z");
+            checkSlot(3, "?Initialize@WaterGeometry@Jet@@UAE_NPAVRenderKernel@2@PAVWaterMaterial@2@ABUSize@2@"
+                         "QBUPackedVertexPCT@2@_N@Z");
+            if (slot7) checkSlot(7, slot7);
+            if (slot8) checkSlot(8, slot8);
+        }
+        dtor(object, nullptr);
+    }
+}
+
 int main(int argc, char** argv)
 {
     if (argc < 2) {
@@ -350,6 +378,16 @@ int main(int argc, char** argv)
         "?GetData@?$WaterGrid@VVector2@Jet@@@Jet@@QAAPAVVector2@2@XZ"};
     TestWaterGrid("gridv2", gv2, 2, rounds / 4);
     TestPNoise(rounds / 4);
+    TestWaterGeometrySlots("WaterGeometry", nullptr, nullptr);
+    TestWaterGeometrySlots("PhysicsWaterGeometry",
+        "?Initialize@PhysicsWaterGeometry@Jet@@UAA_NPAVRenderKernel@2@PAVWaterMaterial@2@ABUSize@2@"
+        "ABVVector3@2@ABVVector2@2@MMM_NMMM@Z",
+        "?Displace@PhysicsWaterGeometry@Jet@@UAAXHHM@Z");
+    TestWaterGeometrySlots("WaterGeometryVS",
+        "?Initialize@WaterGeometryVS@Jet@@UAA_NPAVRenderKernel@2@PAVWaterMaterial@2@ABUSize@2@"
+        "QBUPackedVertexPCT@2@ABVVector3@2@MM@Z",
+        "?Initialize@WaterGeometryVS@Jet@@UAA_NPAVRenderKernel@2@PAVWaterMaterial@2@ABUSize@2@"
+        "ABVVector3@2@ABVVector2@2@3MM@Z");
     std::printf("%llu checks, %llu mismatches\n", checks, bad);
     return bad ? 1 : 0;
 }

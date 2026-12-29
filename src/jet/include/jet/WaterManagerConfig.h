@@ -121,9 +121,8 @@ public:
     ~WaterManagerConfig();
     WaterManagerConfig& operator=(const WaterManagerConfig& o);
 
-    // vtable slots 0 and 1, in declaration order as in the original
-    virtual bool __thiscall Load(const ConfigData& config, const ResourceDatabase* db, const PString& path);
     virtual bool __thiscall Load(const PString& fileName, const ResourceDatabase* db);
+    virtual bool __thiscall Load(const ConfigData& config, const ResourceDatabase* db, const PString& path);
 
     const PString& __thiscall GetManagerName() const;   // +0x04
     const AnimProp& __thiscall GetSurfaceAnimation() const;  // +0x08

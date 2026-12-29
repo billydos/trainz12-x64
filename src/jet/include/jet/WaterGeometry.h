@@ -31,11 +31,10 @@ public:
     WaterGeometry();
     virtual ~WaterGeometry();
 
-    // vtable slots 2..5, in declaration order as in the original
-    virtual bool __thiscall Initialize(RenderKernel* kernel, WaterMaterial* material, const Size& size,
-                                       const Vector3& scale, const Vector2& texScale, bool waveVertexProgram);
     virtual bool __thiscall Initialize(RenderKernel* kernel, WaterMaterial* material, const Size& size,
                                        const PackedVertexPCT* const corners, bool waveVertexProgram);
+    virtual bool __thiscall Initialize(RenderKernel* kernel, WaterMaterial* material, const Size& size,
+                                       const Vector3& scale, const Vector2& texScale, bool waveVertexProgram);
     virtual void __thiscall Render(Display* display, ViewPort& viewport, const DisplayLightArray* lights,
                                    Matrix4& world);
     virtual void __cdecl Update(float time);  // a no-op in the original
@@ -121,11 +120,11 @@ public:
 
     // the vertex-program variants are new virtuals (different signatures), after the inherited ones
     virtual bool __cdecl Initialize(RenderKernel* kernel, WaterMaterial* material, const Size& size,
-                                    const PackedVertexPCT* const corners, const Vector3& origin, float frequency,
-                                    float amplitude);
-    virtual bool __cdecl Initialize(RenderKernel* kernel, WaterMaterial* material, const Size& size,
                                     const Vector3& scale, const Vector2& texScale, const Vector3& origin,
                                     float frequency, float amplitude);
+    virtual bool __cdecl Initialize(RenderKernel* kernel, WaterMaterial* material, const Size& size,
+                                    const PackedVertexPCT* const corners, const Vector3& origin, float frequency,
+                                    float amplitude);
     virtual void __thiscall Render(Display* display, ViewPort& viewport, const DisplayLightArray* lights,
                                    Matrix4& world);
     virtual void __cdecl Update(float time);  // its own export, a no-op like the base's

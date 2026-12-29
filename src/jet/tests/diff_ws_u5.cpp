@@ -265,6 +265,56 @@ struct Api {
 
 static Api api;
 
+static void CheckManagerDispatch(int side, const void* emptyConfig)
+{
+    alignas(4) unsigned char config[0x160]{};
+    Fn<Ctor>(side, "??0WaterManagerConfig@Jet@@QAE@XZ")(config, nullptr);
+    auto slots = At<void**>(config, 0);
+    using FromTree = bool(__thiscall*)(void*, const void*, const void*, const void*);
+    using FromFile = bool(__thiscall*)(void*, const void*, const void*);
+    auto tree = reinterpret_cast<FromTree>(slots[0]);
+    auto file = reinterpret_cast<FromFile>(slots[1]);
+    bool treeSlot = tree == Fn<FromTree>(side, "?Load@WaterManagerConfig@Jet@@UAE_NABVConfigData@2@PBVResourceDatabase@2@ABVPString@2@@Z");
+    bool fileSlot = file == Fn<FromFile>(side, "?Load@WaterManagerConfig@Jet@@UAE_NABVPString@2@PBVResourceDatabase@2@@Z");
+    Check(treeSlot, "WaterManagerConfig[0] Load(ConfigData)");
+    Check(fileSlot, "WaterManagerConfig[1] Load(PString)");
+    if (treeSlot && fileSlot) {
+        const void* emptyPath = nullptr;
+        Check(!file(config, config + 4, nullptr), "Load missing WaterManagerNoLod file");
+        Check(tree(config, emptyConfig, nullptr, &emptyPath), "Load empty config tree");
+        Check(!At<void*>(config, 4), "Load empty manager name");
+    }
+    Fn<Dtor>(side, "??1WaterManagerConfig@Jet@@QAE@XZ")(config, nullptr);
+}
+
+static void CheckTextureDispatch(int side)
+{
+    struct Size { int width, height; };
+    using FromBuffer = bool(__thiscall*)(void*, void*, int, Size, void*, float, float);
+    using FromAnimation = bool(__thiscall*)(void*, void*, void*, void*, float, float);
+    alignas(4) unsigned char textures[0x18]{};
+    Fn<Ctor>(side, "??0WaterTextureAnimation@Jet@@QAE@XZ")(textures, nullptr);
+    auto slots = At<void**>(textures, 0);
+    auto buffer = reinterpret_cast<FromBuffer>(slots[0]);
+    auto animation = reinterpret_cast<FromAnimation>(slots[1]);
+    bool bufferSlot = buffer == Fn<FromBuffer>(side, "?Initialize@WaterTextureAnimation@Jet@@UAE_NPAVRenderKernel@2@HUSize@2@PAEMM@Z");
+    bool animationSlot = animation == Fn<FromAnimation>(side, "?Initialize@WaterTextureAnimation@Jet@@UAE_NPAVRenderKernel@2@PAVFrameAnimation@2@PAVWaterAnimation@2@MM@Z");
+    Check(bufferSlot, "WaterTextureAnimation[0] Initialize(buffer)");
+    Check(animationSlot, "WaterTextureAnimation[1] Initialize(animation)");
+    if (bufferSlot && animationSlot) {
+        Check(buffer(textures, nullptr, 0, {8, 4}, nullptr, 12.0f, 3.0f), "Initialize empty buffer");
+        Check(At<float>(textures, 8) == 1.5f && At<float>(textures, 12) == 3.0f &&
+              At<int>(textures, 16) == 8 && At<int>(textures, 20) == 4, "buffer dimensions and scale");
+        alignas(4) unsigned char clock[0x18]{}, grids[0x24]{};
+        At<Size>(grids, 12) = {4, 16};
+        At<float>(grids, 20) = 7.0f;
+        Check(animation(textures, nullptr, clock, grids, 9.0f, 0.25f), "Initialize empty animation");
+        Check(At<float>(textures, 8) == 2.25f && At<float>(textures, 12) == 7.0f &&
+              At<int>(textures, 16) == 4 && At<int>(textures, 20) == 16, "animation dimensions and scale");
+    }
+    Fn<Dtor>(side, "??1WaterTextureAnimation@Jet@@QAE@XZ")(textures, nullptr);
+}
+
 static void Compare(const char* what)
 {
     ++checks;
@@ -334,25 +384,38 @@ static void SelfAssignRun(int s)
 int main(int argc, char** argv)
 {
     if (argc < 2) {
-        std::printf("usage: diff_ws_u5 <bin dir>\n");
+        std::printf("usage: diff_ws_u5 <bin dir> [--standalone]\n");
         return 2;
     }
     const std::string dir = argv[1];
+    const bool standalone = argc == 3 && std::strcmp(argv[2], "--standalone") == 0;
     SetDllDirectoryA(dir.c_str());
     // RenderSystem_7c's data mirrors read the renamed original at load: it must be in memory first.
-    LoadLibraryA((dir + "\\RenderSystem_7c_orig.dll").c_str());
+    if (!standalone) LoadLibraryA((dir + "\\RenderSystem_7c_orig.dll").c_str());
     mod[0] = LoadLibraryA((dir + "\\WaterSystem_7c.dll").c_str());
     const DWORD err0 = GetLastError();
-    mod[1] = LoadLibraryA((dir + "\\WaterSystem_7c_orig.dll").c_str());
+    if (!standalone) mod[1] = LoadLibraryA((dir + "\\WaterSystem_7c_orig.dll").c_str());
     const DWORD err1 = GetLastError();
     HMODULE ks = GetModuleHandleA("KernelStandard_7c.dll");
-    if (!mod[0] || !mod[1] || !ks) {
+    if (!mod[0] || (!standalone && !mod[1]) || !ks) {
         std::printf("cannot load the modules from %s (local=%p err=%lu orig=%p err=%lu ks=%p)\n",
                     argv[1], static_cast<void*>(mod[0]), err0,
                     static_cast<void*>(mod[1]), err1, static_cast<void*>(ks));
         return 2;
     }
     std::setvbuf(stdout, nullptr, _IONBF, 0);
+    auto emptyConfig = GetProcAddress(ks, "?unknownItem@ConfigData@Jet@@2V12@A");
+    if (!emptyConfig) return 2;
+    for (int side = 0; side < (standalone ? 1 : 2); ++side) {
+        CheckManagerDispatch(side, reinterpret_cast<const void*>(emptyConfig));
+        CheckTextureDispatch(side);
+    }
+    if (standalone) {
+        Check(!GetModuleHandleA("WaterSystem_7c_orig.dll"), "loaded original WaterSystem");
+        Check(!GetModuleHandleA("Render3DCore_7c_orig.dll"), "loaded original Render3DCore");
+        std::printf("standalone: %llu checks, %llu mismatches\n", checks, bad);
+        return bad ? 1 : 0;
+    }
     RealNew = reinterpret_cast<NewFn>(GetProcAddress(ks, "?New@Alloc@Jet@@SAPAXI@Z"));
     RealDelete = reinterpret_cast<DeleteFn>(GetProcAddress(ks, "?Delete@Alloc@Jet@@SAXPAX@Z"));
     for (int s = 0; s < 2; ++s) {
