@@ -8,6 +8,7 @@
 // quiet/signalling NaNs. By-value returns go through member-function pointers so the hidden return slot stays after
 // `this`, as the original expects.
 #include <windows.h>
+#include "LocalVtable.h"
 
 #include <cmath>
 #include <cstdint>
@@ -426,13 +427,11 @@ static void TubeRound(const TubeApi* api, bool awkward, int round)
 // ---- Simple endlings --------------------------------------------------------------------------------------------
 static void SimpleRound(int round)
 {
-    // Primitive3D / ParticleFXRenderItem: vftable only. The ctor is the whole exported surface; slot 4 (Intersects)
-    // must answer false on a zeroed object of either module.
     using Ctor = void(__thiscall*)(void*);
     using CopyCtor = void(__thiscall*)(void*, const void*);
     using Assign = void*(__thiscall*)(void*, const void*);
     struct Obj {
-        unsigned char bytes[4];
+        void** table;
     };
     Obj p3[2], pfx[2];
     std::memset(p3, 0xcd, sizeof p3);
@@ -441,18 +440,42 @@ static void SimpleRound(int round)
         Proc<Ctor>(v, "??0Primitive3D@Jet@@QAE@XZ")(&p3[v]);
         Proc<Ctor>(v, "??0ParticleFXRenderItem@Jet@@QAE@XZ")(&pfx[v]);
     }
-    Check(reinterpret_cast<uintptr_t*>(&p3[0])[0] != 0, "Primitive3D vftable", round);
-    Check(reinterpret_cast<uintptr_t*>(&pfx[0])[0] != 0, "ParticleFXRenderItem vftable", round);
+    using IntersectsFn = bool(__cdecl*)(const void*, const void*, const void*, void*);
+    using EmptyFn = void*(__cdecl*)(const void*);
+    using RenderFn = void*(__cdecl*)(const void*, void*, void*, const Mat4*);
     for (int v = 0; v < 2; ++v) {
+        auto primitive = Proc<void**>(v, "??_7Primitive3D@Jet@@6B@");
+        auto item = Proc<void**>(v, "??_7ParticleFXRenderItem@Jet@@6B@");
+        Check(p3[v].table == primitive, "Primitive3D vftable", round);
+        Check(pfx[v].table == item, "ParticleFXRenderItem vftable", round);
+        if (round == 0) {
+            const auto length = LocalVtableLength(mod[v], primitive);
+            Check(length == 18, "Primitive3D vtable length", round);
+            Check(LocalVtableLength(mod[v], item) == 1, "ParticleFXRenderItem vtable length", round);
+            if (length == 18) {
+                using TransformFn = void*(__cdecl*)(const void*, const TransformObj*, const Vec3*);
+                const TransformObj transform{};
+                const Vec3 translation{};
+                for (unsigned slot : {2u, 3u})
+                    Check(reinterpret_cast<TransformFn>(primitive[slot])(&p3[v], &transform, &translation) == nullptr,
+                          "Primitive3D transform slot", round);
+                for (unsigned slot = 0; slot < length; ++slot) {
+                    if (slot >= 2 && slot <= 4) continue;
+                    Check(reinterpret_cast<EmptyFn>(primitive[slot])(&p3[v]) == nullptr, "Primitive3D zero slot", round);
+                }
+            }
+            auto render = reinterpret_cast<RenderFn>(item[0]);
+            Check(render(&pfx[v], nullptr, nullptr, nullptr) == nullptr, "ParticleFXRenderItem Render", round);
+        }
         Proc<CopyCtor>(v, "??0Primitive3D@Jet@@QAE@ABV01@@Z")(&p3[v], &p3[v]);
         Proc<CopyCtor>(v, "??0ParticleFXRenderItem@Jet@@QAE@ABV01@@Z")(&pfx[v], &pfx[v]);
         Proc<Assign>(v, "??4Primitive3D@Jet@@QAEAAV01@ABV01@@Z")(&p3[v], &p3[v]);
         Proc<Assign>(v, "??4ParticleFXRenderItem@Jet@@QAEAAV01@ABV01@@Z")(&pfx[v], &pfx[v]);
+        Check(p3[v].table == primitive && pfx[v].table == item, "copied vftables", round);
+        auto intersects = Proc<IntersectsFn>(v, "?Intersects@Primitive3D@Jet@@UBA_NABVIndexedMeshInstance@2@ABVTransformation@2@AAVCollisionResult@2@@Z");
+        Check(reinterpret_cast<IntersectsFn>(primitive[4]) == intersects, "Primitive3D Intersects slot", round);
+        Check(!intersects(&p3[v], nullptr, nullptr, nullptr), "Primitive3D::Intersects", round);
     }
-    // Intersects through the original's export (a folded "return false").
-    using IntersectsFn = bool(__cdecl*)(const void*, const void*, const void*, void*);
-    Check(!Proc<IntersectsFn>(0, "?Intersects@Primitive3D@Jet@@UBA_NABVIndexedMeshInstance@2@ABVTransformation@2@AAVCollisionResult@2@@Z")(&p3[0], nullptr, nullptr, nullptr),
-          "Primitive3D::Intersects", round);
 
     // DebugRender: empty class; static bounding flags go through DebugInterface_7c.
     using DRCtor = void(__thiscall*)(void*, const Color*, unsigned long);

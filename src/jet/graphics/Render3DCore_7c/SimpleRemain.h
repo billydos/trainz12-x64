@@ -2,9 +2,7 @@
 //
 // Layouts and calling conventions are taken from the TS12 assembly (addresses per member in the .cpp files of this
 // unit). Ordinary members are __cdecl (this on the stack, mangled QAA/UAA); constructors, destructors and the
-// compiler-generated assignments are __thiscall (QAE/UAE). Classes that have no data beyond a vftable keep exactly
-// that: Primitive3D and ParticleFXRenderItem are 4 bytes with a 12-slot vtable (single inheritance, no virtual
-// destructor), DebugRender and LightLoader are empty.
+// compiler-generated assignments are __thiscall (QAE/UAE).
 #pragma once
 
 #include <jet/DynamicArray.h>
@@ -98,8 +96,8 @@ public:
 
     virtual void* __cdecl vf0();
     virtual void* __cdecl vf1();
-    virtual void __cdecl TransformInstance(const Transformation& transformation, const Vector3& translation);
-    virtual void __cdecl InverseTransformInstance(const Transformation& transformation, const Vector3& translation);
+    virtual void* __cdecl TransformInstance(const Transformation& transformation, const Vector3& translation);
+    virtual void* __cdecl InverseTransformInstance(const Transformation& transformation, const Vector3& translation);
     virtual bool __cdecl Intersects(const IndexedMeshInstance& mesh, const Transformation& transformation,
                                     CollisionResult& result) const;
     virtual void* __cdecl vf5();
@@ -109,33 +107,17 @@ public:
     virtual void* __cdecl vf9();
     virtual void* __cdecl vf10();
     virtual void* __cdecl vf11();
+    virtual void* __cdecl vf12();
+    virtual void* __cdecl vf13();
+    virtual void* __cdecl vf14();
+    virtual void* __cdecl vf15();
+    virtual void* __cdecl vf16();
+    virtual void* __cdecl vf17();
 
     void __cdecl Transform(const Transformation& transformation);
     void __cdecl InverseTransform(const Transformation& transformation);
 };
 JET_LAYOUT32(sizeof(Primitive3D) == 4);
-
-// ---- ParticleFXRenderItem (4 bytes): the vtable-only render item -------------------------------------------------
-class ParticleFXRenderItem {
-public:
-    ParticleFXRenderItem();
-    ParticleFXRenderItem(const ParticleFXRenderItem& o);
-    ParticleFXRenderItem& operator=(const ParticleFXRenderItem& o);
-
-    virtual void* __cdecl vf0();
-    virtual void* __cdecl vf1();
-    virtual void* __cdecl vf2();
-    virtual void* __cdecl vf3();
-    virtual void* __cdecl vf4();
-    virtual void* __cdecl vf5();
-    virtual void* __cdecl vf6();
-    virtual void* __cdecl vf7();
-    virtual void* __cdecl vf8();
-    virtual void* __cdecl vf9();
-    virtual void* __cdecl vf10();
-    virtual void* __cdecl vf11();
-};
-JET_LAYOUT32(sizeof(ParticleFXRenderItem) == 4);
 
 // ---- DebugRender (empty): debug flags and static guards ----------------------------------------------------------
 class DebugRender {

@@ -23,7 +23,6 @@ class Display;
 class GeometryChunk;
 class Material;
 class Matrix4;
-class ParticleFXRenderItem;
 class Projector;
 class ViewPort;
 
@@ -315,6 +314,15 @@ private:
 };
 JET_LAYOUT32(sizeof(GenericMaterialChunkCache::Entry) == 0x28);
 JET_LAYOUT32(sizeof(GenericMaterialChunkCache) == 0x38);
+
+class ParticleFXRenderItem {
+public:
+    ParticleFXRenderItem();
+    ParticleFXRenderItem(const ParticleFXRenderItem& other);
+    ParticleFXRenderItem& operator=(const ParticleFXRenderItem& other);
+    virtual void* __cdecl Render(Display* display, ViewPort* view, const Matrix4* matrix) const;
+};
+JET_LAYOUT32(sizeof(ParticleFXRenderItem) == 4);
 
 // 0x34 bytes: {Matrix4*, ParticleFXRenderItem*} pairs.
 class ParticleFXCache : public RenderingCache {

@@ -307,8 +307,6 @@ void __cdecl ParticleFXCache::Begin(Display*, ViewPort*)
 // view, matrix); afterwards depth writes on and alpha blending off
 void __cdecl ParticleFXCache::End(Display* display, ViewPort* view)
 {
-    typedef void(__cdecl* RenderFn)(const ParticleFXRenderItem*, Display*, ViewPort*, const Matrix4*);
-
     display->SetAlphaBlendMode(true);
     display->SetAlphaBlendFunction(static_cast<Src::Factor>(1), static_cast<Dst::Factor>(0));
     display->SetDepthWriteMode(false);
@@ -316,7 +314,7 @@ void __cdecl ParticleFXCache::End(Display* display, ViewPort* view)
     for (int i = 0; i < count; ++i) {
         const ParticleFXRenderItem* const item = static_cast<const ParticleFXRenderItem*>(data[i * 2 + 1]);
         const Matrix4* const matrix = static_cast<const Matrix4*>(data[i * 2 + 0]);
-        reinterpret_cast<RenderFn>(Vtbl(const_cast<ParticleFXRenderItem*>(item), 0))(item, display, view, matrix);
+        item->Render(display, view, matrix);
     }
     display->SetDepthWriteMode(true);
     display->SetAlphaBlendMode(false);
