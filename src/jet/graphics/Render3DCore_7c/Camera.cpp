@@ -386,6 +386,45 @@ float __cdecl Camera::GetVerticalFOV() const
 #endif
 }
 
+// 0x1005453a: Enter consumes the FOVs directly from st(0), without rounding the angles to float.
+Vector2 Camera::PortalFarExtents() const
+{
+    const float w = ModeWidth(projectionMode, width, width2, transition);
+    const float h = ModeHeight(projectionMode, height, height2, transition);
+    const float ratio = DivSS(MulSS(w, 0.5f), close);
+#if defined(_M_IX86)
+    const float nearDistance = close, farDistance = distant;
+    static const float half = 0.5f;
+    float x, y;
+    __asm {
+        fld dword ptr [ratio]
+        fld1
+        fpatan
+        fadd st, st
+        fmul dword ptr [half]
+        fptan
+        fstp st(0)
+        fmul dword ptr [farDistance]
+        fstp dword ptr [x]
+        fld dword ptr [h]
+        fmul dword ptr [half]
+        fdiv dword ptr [nearDistance]
+        fld1
+        fpatan
+        fadd st, st
+        fmul dword ptr [half]
+        fptan
+        fstp st(0)
+        fmul dword ptr [farDistance]
+        fstp dword ptr [y]
+    }
+    return {x, y};
+#else
+    return {static_cast<float>(std::tan(std::atan(static_cast<double>(ratio))) * distant),
+            static_cast<float>(std::tan(std::atan(h * 0.5 / close)) * distant)};
+#endif
+}
+
 Vector3 __cdecl Camera::GetRight() const
 {
     Vector3 v;

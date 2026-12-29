@@ -1,6 +1,5 @@
 // Differential test of Render3DCore_7c wave 6 simple classes: Transformation, Tube, Primitive3D,
-// ParticleFXRenderItem, DebugRender, LightLoader, ViewPoint, Camera GetRay/copy-transform and the Camera
-// copy-with-transform constructor.
+// ParticleFXRenderItem, DebugRender, LightLoader, ViewPoint, Camera GetRay and cell/portal copies.
 //
 // usage: diff_r3d_simple_rem.exe <dir with Render3DCore_7c.dll, Render3DCore_7c_orig.dll and the Jet modules> [rounds]
 //
@@ -519,6 +518,7 @@ struct ElementObj {
 
 struct ViewPointApi {
     void(__thiscall* ctor)(void*, List128*, void*, const void*);
+    void(__thiscall* childCtor)(void*, void*, void*, const Mat4*, unsigned, void*);
     void*(__thiscall* assign)(void*, const void*);
     void(__thiscall* drop)(void*);
     void(__cdecl* add)(void*, void*, const Mat4*);
@@ -537,6 +537,7 @@ static ViewPointApi LoadViewPoint(int side)
 {
     ViewPointApi a{};
     a.ctor = Proc<decltype(a.ctor)>(side, "??0ViewPoint@Jet@@QAE@PAV?$Array@UVisibleElement@Jet@@$0IA@@1@PAVRenderKernel@1@PBVViewPort@1@@Z");
+    a.childCtor = Proc<decltype(a.childCtor)>(side, "??0ViewPoint@Jet@@AAE@AAV01@PAVPortal@1@ABVMatrix4@1@IPAV01@@Z");
     a.assign = Proc<decltype(a.assign)>(side, "??4ViewPoint@Jet@@QAEAAV01@ABV01@@Z");
     a.drop = Proc<decltype(a.drop)>(side, "??1ViewPoint@Jet@@QAE@XZ");
     a.add = Proc<decltype(a.add)>(side, "?Add@ViewPoint@Jet@@QAAXPAVElement@2@ABVMatrix4@2@@Z");
@@ -598,6 +599,16 @@ static void ViewPointRound(const ViewPointApi* api, bool awkward, int round)
 
     // AddPortal: the new child copies the matrix and the parent links.
     const Mat4 pm = RandomMat4(awkward);
+    // Both 0xa880 and 0x72a40 leave pixelSize untouched until Update. Seed it for the ctor comparison;
+    // comparing the two heap allocations here would compare unrelated free-list contents.
+    ViewPointObj seeded[2];
+    std::memset(seeded, 0xcd, sizeof seeded);
+    for (int v = 0; v < 2; ++v) {
+        api[v].childCtor(&seeded[v], &vp[v], nullptr, &pm, 7, nullptr);
+        unsigned pixel;
+        std::memcpy(&pixel, seeded[v].bytes + 0x6c, sizeof pixel);
+        Check(pixel == 0xcdcdcdcdu, "ViewPoint(child) defers pixel size", round);
+    }
     api[0].addPortal(&vp[0], nullptr, &pm, 7);
     api[1].addPortal(&vp[1], nullptr, &pm, 7);
     const void* child0 = *reinterpret_cast<void* const*>(vp[0].bytes + 0x10);
@@ -606,9 +617,11 @@ static void ViewPointRound(const ViewPointApi* api, bool awkward, int round)
     if (child0 && child1) {
         const unsigned char* c0 = static_cast<const unsigned char*>(child0);
         const unsigned char* c1 = static_cast<const unsigned char*>(child1);
-        for (int off = 4; off < 0x70; off += 4) {
+        for (int off = 4; off < 0x6c; off += 4) {
             if (off == 8 || off == 0x18) continue;
             CheckBytes(c0 + off, c1 + off, 4, "ViewPoint::AddPortal child fields", round);
+            CheckBytes(c0 + off, seeded[0].bytes + off, 4, "ViewPoint::AddPortal vs child ctor", round);
+            CheckBytes(c1 + off, seeded[1].bytes + off, 4, "original AddPortal vs child ctor", round);
         }
         CheckBytes(c0 + 0x1c, c1 + 0x1c, 0x40, "ViewPoint::AddPortal child matrix", round);
         CheckBytes(c0 + 0x5c, c1 + 0x5c, 4, "ViewPoint::AddPortal child depth-arg", round);
@@ -620,6 +633,7 @@ static void ViewPointRound(const ViewPointApi* api, bool awkward, int round)
     CheckBytes(vp[0].bytes + 0x60, vp[1].bytes + 0x60, 8, "ViewPoint::RemoveAll counters", round);
     Check(list[0].count == list[1].count && list[0].count == 0, "ViewPoint::RemoveAll list", round);
     for (int v = 0; v < 2; ++v) {
+        api[v].drop(&seeded[v]);
         if (list[v].data) {
             using DeleteFn = void(__cdecl*)(void*);
             ProcKS<DeleteFn>("?Delete@Alloc@Jet@@SAXPAX@Z")(list[v].data);
@@ -705,7 +719,7 @@ static void CameraRound(const CameraApi* api, bool awkward, int round)
     CheckBytes(copy[0].bytes + 0x2c, copy[1].bytes + 0x2c, 7 * 4, "Camera(copy,Matrix4) position", round);
     CheckBytes(copy[0].bytes + 0x12c, copy[1].bytes + 0x12c, 0x264 - 0x12c, "Camera(copy,Matrix4)", round);
 
-    // the three portal copies (forwarded to the original export)
+    // Portal constructors must install the same vtable as the module's ordinary Camera.
     CameraObj extra[2];
     const Vec2 v2a{FRange(-2.0f, 2.0f), FRange(-2.0f, 2.0f)};
     const Vec2 v2b{FRange(-2.0f, 2.0f), FRange(-2.0f, 2.0f)};
@@ -714,19 +728,44 @@ static void CameraRound(const CameraApi* api, bool awkward, int round)
     const float nearDistance = awkward ? Awkward() : FRange(0.1f, 1.0f);
     std::memset(extra, 0xcd, sizeof extra);
     for (int v = 0; v < 2; ++v) api[v].ctorQuad(&extra[v], &cam[v], &v2a, &v2b, &v3, nearDistance);
+    for (int v = 0; v < 2; ++v)
+        CheckBytes(extra[v].bytes, cam[v].bytes, sizeof(void*), "Camera(quad) vtable", round);
     CheckBytes(extra[0].bytes + 0x2c, extra[1].bytes + 0x2c, 7 * 4, "Camera(copy,Vector2,Vector2,Vector3,float) position", round);
     CheckBytes(extra[0].bytes + 0x12c, extra[1].bytes + 0x12c, 0x264 - 0x12c, "Camera(copy,Vector2,Vector2,Vector3,float)", round);
 
     std::memset(extra, 0xcd, sizeof extra);
     for (int v = 0; v < 2; ++v) api[v].ctorPoints(&extra[v], &cam[v], points, &transform);
+    for (int v = 0; v < 2; ++v)
+        CheckBytes(extra[v].bytes, cam[v].bytes, sizeof(void*), "Camera(points) vtable", round);
     CheckBytes(extra[0].bytes + 0x2c, extra[1].bytes + 0x2c, 7 * 4, "Camera(copy,points,Matrix4) position", round);
     CheckBytes(extra[0].bytes + 0x12c, extra[1].bytes + 0x12c, 0x264 - 0x12c, "Camera(copy,points,Matrix4)", round);
 
     std::memset(extra, 0xcd, sizeof extra);
     for (int v = 0; v < 2; ++v)
         api[v].ctorPoints2(&extra[v], &cam[v], points, &transform, &v3, (round & 1) != 0);
+    for (int v = 0; v < 2; ++v)
+        CheckBytes(extra[v].bytes, cam[v].bytes, sizeof(void*), "Camera(points,reflection) vtable", round);
     CheckBytes(extra[0].bytes + 0x2c, extra[1].bytes + 0x2c, 7 * 4, "Camera(copy,points,Matrix4,Vector3,bool) position", round);
     CheckBytes(extra[0].bytes + 0x12c, extra[1].bytes + 0x12c, 0x264 - 0x12c, "Camera(copy,points,Matrix4,Vector3,bool)", round);
+
+    if (round == 0) {
+        // All four corners coincide with the eye. Use distinct fill bytes to catch accidental cache copies.
+        const Vec3 collapsed[4] = {pos, pos, pos, pos};
+        const Mat4 identity{{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}};
+        for (int mode = 0; mode < 2; ++mode) {
+            std::memset(extra, 0xa5, sizeof extra);
+            for (int v = 0; v < 2; ++v) {
+                api[v].setPosition(&cam[v], &pos);
+                if (mode == 0)
+                    api[v].ctorPoints(&extra[v], &cam[v], collapsed, &identity);
+                else
+                    api[v].ctorPoints2(&extra[v], &cam[v], collapsed, &identity, &v3, true);
+            }
+            CheckBytes(extra[0].bytes + 0x2c, extra[1].bytes + 0x2c, 7 * 4, "Collapsed portal position", mode);
+            CheckBytes(extra[0].bytes + 0x12c, extra[1].bytes + 0x12c, 0x264 - 0x12c, "Collapsed portal", mode);
+            CheckBytes(cam[0].bytes + 0x12c, cam[1].bytes + 0x12c, 0x264 - 0x12c, "Portal source caches", mode);
+        }
+    }
 }
 
 // ViewPoint::CalcWantedMipLevelsForCull on a camera as the particle.

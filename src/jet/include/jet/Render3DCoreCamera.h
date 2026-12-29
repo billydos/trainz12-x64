@@ -43,6 +43,7 @@ class Ray;
 struct VisibleElement;
 
 namespace CameraDetail {
+Vector3 TransformPoint(const Matrix4& m, const Vector3& v);
 Matrix4 MultiplyMatrix(const Matrix4& a, const Matrix4& b);
 void BuildCachedOrientation(Matrix3& orientation, const Quaternion& q);
 }
@@ -112,6 +113,7 @@ public:
     const Matrix4& __cdecl GetViewTransform() const;
     float __cdecl GetHorizontalFOV() const;
     float __cdecl GetVerticalFOV() const;
+    Vector2 PortalFarExtents() const;
     Vector3 __cdecl GetRight() const;
     Vector3 __cdecl GetUp() const;
     Vector3 __cdecl GetForward() const;
@@ -180,6 +182,10 @@ protected:
     Element* scene;                // +0x260
 
 private:
+    void CopyPortalState(const Camera& source, bool copyMatrices);
+    void SetWarpedView(const Camera& source, const Matrix4& transform);
+    void FitPortal(const Camera& source, const Vector3* points, const Matrix4* planeTransform);
+
     // Particle's transform members are private in U9a's header; Camera owns the same offsets in the original.
     Vector3& PosRef() { return *reinterpret_cast<Vector3*>(reinterpret_cast<char*>(this) + 0x2c); }
     const Vector3& PosRef() const

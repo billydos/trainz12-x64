@@ -1,10 +1,5 @@
 # u8_camera: Camera, ViewPort and DebugViewPort exports.
-# The bodies of these 12 Camera methods call the original export (the rest of the
-# Camera is reconstructed): UpdateViewCone, UpdateCachedViewTransform,
-# UpdateGlobalViewTransform, GetClippingPlanes, Translate, Rotate(Matrix3),
-# Rotate(Quaternion), SelfRotate(Matrix3), SelfRotate(Quaternion), Orbit,
-# AlignToTarget, Perspective. They are exported by our DLL for vtable/internal
-# callers, but only non-finite NaN payload propagation differs from the original.
+# Camera and both viewport classes are local; portal camera constructors are in SimpleRemainCamera.cpp.
 ??0Camera@Jet@@QAE@ABV01@@Z
 ??0Camera@Jet@@QAE@ABVVector3@1@ABVMatrix3@1@@Z
 ??0Camera@Jet@@QAE@ABVVector3@1@ABVMatrix3@1@MMM@Z
