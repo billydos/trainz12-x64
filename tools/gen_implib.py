@@ -27,7 +27,9 @@ def_path = out / f"{module}.imp.def"
 def_path.write_text("\n".join(lines) + "\n", encoding="ascii")
 
 r = subprocess.run([lib_exe, "/nologo", f"/def:{def_path}", "/machine:x86", f"/out:{out / (module + '.lib')}"],
-                   capture_output=True, text=True)
+                   capture_output=True)
 if r.returncode:
-    sys.exit(r.stdout + r.stderr)
+    # Localized lib.exe diagnostics use the Windows OEM code page, not Python's default UTF-8.
+    sys.stderr.write((r.stdout + r.stderr).decode("oem" if sys.platform == "win32" else "utf-8", errors="replace"))
+    sys.exit(r.returncode)
 print(f"{module}: {len(exports)} exports -> {out / (module + '.lib')}")

@@ -126,14 +126,15 @@ RenderSystem_7c has no export forwarders and no private-code dependency on the r
 
 ## 🔨 Building (32-bit drop-in modules)
 
-Requirements: Visual Studio 2022 or later (x86 tools), CMake, Python 3, and an installed Trainz 2012 (build
-61388). For `KernelStandard_7c`, libjpeg-turbo from vcpkg (`vcpkg install libjpeg-turbo:x86-windows-static`).
+Requirements: Visual Studio 2022 or later (x86 tools), CMake 3.28+ (4.2+ for Visual Studio 2026), Python 3
+with `pefile`, and an installed Trainz 2012 (build 61388). `KernelStandard_7c` needs libjpeg-turbo for
+`x86-windows-static-md`.
 
-The CMake files still use the paths of the original setup (`D:/trainz12-decomp/...`, `D:/games/...`). Change
-`IMPLIB`, `EXPORTS`, `ORIG_KS` / `ORIG_IS` and `VCPKG_X86` in `src/jet/CMakeLists.txt` to your paths. The export lists
-(`exports/*.tsv`) and the import libraries of the original modules (`implib/`) are generated from your own game
-files with `tools/dump_exports.py` and `tools/gen_implib.py`. A few data tables are also read from your installed
-game at build time and never committed.
+Pass local paths to CMake on the first configure with `-DNAME=path`. Set `EXPORTS` and `IMPLIB` to the
+directories generated from your game files by `tools/dump_exports.py` and `tools/gen_implib.py`, and `VCPKG_X86`
+to the installed `x86-windows-static-md` directory. Set `ORIG_KS`, `ORIG_IS` and `ORIG_RS` to the original
+`KernelStandard_7c.dll`, `InputSystem_7c.dll` and `RenderSystem_7c.dll` files used for build-time tables.
+Keep those files and generated data out of version control.
 
 ```
 cmake -S src/jet -B build32 -A Win32

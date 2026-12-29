@@ -25,7 +25,7 @@ ROOT = os.path.dirname(HERE)
 MODULE_DIR = os.path.join(ROOT, 'src', 'jet', 'graphics', 'Render3DCore_7c')
 BUILD_DIR = os.path.join(ROOT, 'build32')
 DLL = os.path.join(BUILD_DIR, 'Release', 'Render3DCore_7c.dll')
-FIXTURE = os.path.join(ROOT, 'testbin-r3d')
+FIXTURE = os.path.join(ROOT, 'testdir-u9')
 
 # file, old text, new text, label, tests that must fail
 CATALOG = [

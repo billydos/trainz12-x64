@@ -1,6 +1,6 @@
 param(
-    [string]$Dir = 'D:\universal modder\trainz12-x64\testdir-u9',
-    [string]$Build = 'D:\universal modder\trainz12-x64\build32\Release',
+    [string]$Dir = "$PSScriptRoot\..\testdir-u9",
+    [string]$Build = "$PSScriptRoot\..\build32\Release",
     [int]$Rounds = 500
 )
 $ErrorActionPreference = 'Continue'

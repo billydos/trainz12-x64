@@ -10,9 +10,9 @@ if(NOT DEFINED CMAKE_MSVC_RUNTIME_LIBRARY)  # a stand-alone build can still pass
 endif()
 set(CMAKE_CXX_STANDARD 20)
 set(PY python)
-set(TOOLS "D:/universal modder/trainz12-x64/tools")
-set(EXPORTS "D:/trainz12-decomp/exports")
-set(IMPLIB "D:/trainz12-decomp/implib")  # import libs of the original Jet modules (tools/gen_implib.py)
+get_filename_component(TOOLS "${CMAKE_CURRENT_SOURCE_DIR}/../../tools" ABSOLUTE)
+set(EXPORTS "D:/trainz12-decomp/exports" CACHE PATH "Jet export lists from dump_exports.py")
+set(IMPLIB "D:/trainz12-decomp/implib" CACHE PATH "Jet import libraries from gen_implib.py")
 
 # module sources sit in a folder per README group: core/, input/, graphics/ (later ui/, debug/)
 function(jet_module name)
@@ -59,11 +59,13 @@ target_compile_definitions(KernelStandard_7c PRIVATE _CRT_SECURE_NO_WARNINGS JET
 target_link_libraries(KernelStandard_7c PRIVATE "${IMPLIB}/KernelStandard_7c_orig.lib")
 # Bitmap::SaveJPG: libjpeg-turbo in place of the original's static IJG encoder (vcpkg x86-windows-static-md:
 # a static library on the shared CRT)
-set(VCPKG_X86 "D:/trainz12-decomp/thirdparty/vcpkg/installed/x86-windows-static-md")
+set(VCPKG_X86 "D:/trainz12-decomp/thirdparty/vcpkg/installed/x86-windows-static-md" CACHE PATH
+    "x86-windows-static-md prefix containing libjpeg-turbo")
 target_include_directories(KernelStandard_7c PRIVATE "${VCPKG_X86}/include")
 target_link_libraries(KernelStandard_7c PRIVATE "${VCPKG_X86}/lib/jpeg.lib")
 # tables with no known formula are read from the installed game's original module at build time (never committed)
-set(ORIG_KS "D:/games/trainz 2012 VDK/bin/KernelStandard_7c.dll")
+set(ORIG_KS "D:/games/trainz 2012 VDK/bin/KernelStandard_7c.dll" CACHE FILEPATH
+    "Original KernelStandard_7c.dll used to extract math, font and parser tables")
 set(GEN "${CMAKE_CURRENT_BINARY_DIR}/generated")
 add_custom_command(
     OUTPUT "${GEN}/StdMathLUT.h"
@@ -198,7 +200,8 @@ target_compile_definitions(InputSystem_7c PRIVATE JET_IS_BUILD)
 # (all 327 exports are ours: nothing is called in InputSystem_7c_orig.dll any more)
 target_link_libraries(InputSystem_7c PRIVATE "${IMPLIB}/KernelResource_7c.lib")
 # the key binding scanner's DFA tables (flex output, no known source) come from the installed original at build time
-set(ORIG_IS "D:/games/trainz 2012 VDK/bin/InputSystem_7c.dll")
+set(ORIG_IS "D:/games/trainz 2012 VDK/bin/InputSystem_7c.dll" CACHE FILEPATH
+    "Original InputSystem_7c.dll used to extract the key binding scanner tables")
 set(LEX_TABLES "")
 foreach(t "acclist;159b0;84;u16" "accept;15a58;136;u16" "ec;15b68;128;u8" "meta;15be8;50;u32"
           "base;15cb0;136;u16" "def;15dc0;136;u16" "nxt;15ed0;264;u16" "chk;160e0;264;u16")
