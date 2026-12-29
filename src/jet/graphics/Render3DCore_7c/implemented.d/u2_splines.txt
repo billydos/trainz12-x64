@@ -1,5 +1,4 @@
-# u2_splines: 120 local exports. SplineResource (6), the four SplineDefinition load/save exports
-# and SplineSegment::GetRatio (1-2 ulp residual) stay forwarded.
+# u2_splines: 120 exports. SplineResource and GetRatio are in tails2.txt; SplineDefinition I/O is in tails3.txt.
 ??0BSpline@Jet@@QAE@ABV01@@Z
 ??0BSpline@Jet@@QAE@IQBVVector3@1@M_N@Z
 ??0BSpline@Jet@@QAE@IQBVVector3@1@QAM_N@Z

@@ -30,6 +30,20 @@ FIXTURE = os.path.join(ROOT, 'testdir-u9')
 # file, old text, new text, label, tests that must fail
 CATALOG = [
     (
+        'SplineSegment.cpp',
+        'const double len = StdMath::Sqrt(static_cast<double>(d2));',
+        'const float len = SqrtFast(d2);',
+        'ratio-rounded-length',
+        ['diff_r3d_tails2'],
+    ),
+    (
+        'SplineSegment.cpp',
+        'const double fraction = (static_cast<double>(length) - total) / len;',
+        'const double fraction = (length - total) / len;',
+        'ratio-rounded-remainder',
+        ['diff_r3d_tails2'],
+    ),
+    (
         'Camera.cpp',
         'BvSetPositionChanged(BvRef(), PosRef(), nextPosition);',
         'BvSetPositionChanged(BvRef(), nextPosition, PosRef());',

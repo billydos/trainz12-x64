@@ -4043,3 +4043,9 @@ empty passes against the original. Next: the eight forwarded Bones methods.
 `Bones.cpp` no longer loads `Render3DCore_7c_orig.dll`. The eight local methods blend bone influences,
 insert modifiers into the host and per-bone lists, and rebind existing blenders when a particle tree changes.
 `diff_r3d_u9b2` compares callback order, weights, completion, root selection, priorities, and old/new lists.
+
+## Render3DCore_7c U2 cutover batch 8: SplineSegment::GetRatio (2026-12-29)
+
+Removed the call to `Render3DCore_7c_orig.dll`. The scan rounds the length only for the running total,
+not for the threshold or interpolation. `diff_r3d_tails2` checks both the float and x87 results; `diff_r3d_u2`
+compares the virtual call across spline types.

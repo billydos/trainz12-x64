@@ -410,6 +410,9 @@ static void DestroySpline(SplineObj* s)
 static void ExerciseSegments(const SegApi& ours, const SegApi& orig, SegmentObj* a, SegmentObj* b)
 {
     Check(std::memcmp(a->f, b->f, sizeof a->f) == 0, "segment coefficients");
+    using RatioFn = float(__cdecl*)(const SegmentObj*, float, float, float, unsigned);
+    const auto ratioA = reinterpret_cast<RatioFn>(a->vt[2]);
+    const auto ratioB = reinterpret_cast<RatioFn>(b->vt[2]);
     const float ts[] = {0.0f, 0.25f, 0.5f, 1.0f, 2.0f, -1.0f, Bits(0x7fc00000u), Bits(0x7f800000u)};
     for (float t : ts) {
         Vec3 va{}, vb{};
@@ -439,6 +442,7 @@ static void ExerciseSegments(const SegApi& ours, const SegApi& orig, SegmentObj*
 
         for (unsigned steps : {0u, 1u, 4u, 16u}) {
             CheckFloat(ours.length(a, t, t + 1.0f, steps), orig.length(b, t, t + 1.0f, steps), "segment GetLength");
+            CheckFloat(ratioA(a, 0.5f, t, t + 1.0f, steps), ratioB(b, 0.5f, t, t + 1.0f, steps), "segment GetRatio");
             ours.posLenVoid(a, 0.5f, &va, t, t + 1.0f, steps);
             orig.posLenVoid(b, 0.5f, &vb, t, t + 1.0f, steps);
             CheckVec(va, vb, "segment GetPositionByLength");

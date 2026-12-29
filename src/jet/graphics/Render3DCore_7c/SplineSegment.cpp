@@ -2,39 +2,15 @@
 // (notes/agents/r3d_workstreams/u2_splines_asm.txt, u2_helpers_asm.txt).
 //
 // 0x34 bytes: vftable + four Vector3 coefficient vectors c0..c3 (0x1006eb70/0x1006ebc0). Ordinary members are
-// __cdecl (`this` on the stack); the virtual functions are __thiscall. The fast sqrt/inv-sqrt below are the
-// original's inlined StdMath calls (x87, double precision, one float rounding), used by GetLength/GetRatio/
-// GetPositionByLength/GetTangent/GetNormal/GetBinormal through KernelStandard's exported StdMath.
+// __cdecl (`this` on the stack), including the virtual spline queries. GetRatio keeps the unrounded
+// StdMath square root for interpolation; the other queries use float lengths.
 #include <jet/Render3DCoreSplines.h>
 
-#include <cfloat>
 #include <cmath>
-#include <cstring>
-#include <windows.h>
 
 namespace Jet {
 
-
 namespace {
-
-
-// GetRatio stays forwarded until its 1-2 ulp residual is merged (the fallback below is close but not bit-exact;
-// diff_r3d_tails2 reports ~10% of the sampled cases off by one ulp). The virtual slot calls the original body when
-// the proxy's _orig module is present; the local body is the standalone fallback.
-typedef float(__cdecl* OrigRatioFn)(const SplineSegment*, float, float, float, unsigned int);
-
-OrigRatioFn OrigRatio()
-{
-    static OrigRatioFn fn = []() -> OrigRatioFn {
-        HMODULE orig = GetModuleHandleA("Render3DCore_7c_orig.dll");
-        if (orig == nullptr)
-            orig = LoadLibraryA("Render3DCore_7c_orig.dll");
-        return orig ? reinterpret_cast<OrigRatioFn>(
-                          GetProcAddress(orig, "?GetRatio@SplineSegment@Jet@@UBAMMMMI@Z"))
-                    : nullptr;
-    }();
-    return fn;
-}
 
 float SqrtFast(float x)
 {
@@ -109,29 +85,6 @@ void FirstDerivativeAt(const SplineSegment& s, float t, float& x, float& y, floa
     v = Add(v, Mul(s.c1.z, 2.0f));
     v = Mul(v, t);
     z = Add(v, s.c2.z);
-}
-
-// x87 evaluation of the GetRatio interpolation: (t - step) + ((length - total) / len) * step, one rounding at
-// the final store. The grouping matters: the naive t - (1 - frac)*step cancels to zero when frac is tiny.
-float RatioReturnX87(float t, float step, float lengthValue, float total, float len)
-{
-#if defined(_M_IX86)
-    float r;
-    __asm {
-        fld dword ptr [lengthValue]
-        fsub dword ptr [total]
-        fdiv dword ptr [len]
-        fmul dword ptr [step]
-        fld dword ptr [t]
-        fsub dword ptr [step]
-        faddp st(1), st
-        fstp dword ptr [r]
-    }
-    return r;
-#else
-    const double frac = (static_cast<double>(lengthValue) - total) / len;
-    return static_cast<float>((static_cast<double>(t) - step) + frac * step);
-#endif
 }
 
 }  // namespace
@@ -242,42 +195,51 @@ Vector3 __cdecl SplineSegment::GetPositionByLength(float length, float start, fl
     return out;
 }
 
-// 0x1006f0f0: inverse of GetPositionByLength: the curve ratio at the first step that reaches `length`.
-float __cdecl SplineSegment::GetRatio(float length, float start, float end, unsigned int steps) const
+// 0x1006f0f0: x87 divides by the integer step count, then stores the step as a float.
+static double __cdecl SegmentRatio(const SplineSegment* segment, float length, float start, float end, unsigned int steps)
 {
-    if (OrigRatioFn forwarded = OrigRatio())
-        return forwarded(this, length, start, end, steps);
-
-    const float fSteps = static_cast<float>(steps);
-    const float step = static_cast<float>((static_cast<double>(end) - start) / fSteps);
-
+    using namespace SplinesDetail;
+    if (!steps) return end;
+    const float step = static_cast<float>((static_cast<double>(end) - start) / steps);
     float prevX, prevY, prevZ;
-    PointAt(*this, start, prevX, prevY, prevZ);
+    PointAt(*segment, start, prevX, prevY, prevZ);
     float t = start;
     float total = 0.0f;
-    float lastD2 = 0.0f;
-    unsigned int i = 0;
-    while (i < steps) {
-        using namespace SplinesDetail;
+    for (unsigned int i = 0; i < steps; ++i) {
         t = Add(step, t);
         float x, y, z;
-        PointAt(*this, t, x, y, z);
+        PointAt(*segment, t, x, y, z);
         const float dx = Sub(x, prevX), dy = Sub(y, prevY), dz = Sub(z, prevZ);
         const float d2 = Add(Add(Mul(dz, dz), Mul(dy, dy)), Mul(dx, dx));
-        lastD2 = d2;
-        const float len = SqrtFast(d2);
-        if (1.0e-8f < len) {
-            const float reached = Add(len, total);
-            if (length < reached)
-                return RatioReturnX87(t, step, length, total, len);            total = reached;
+        // FST at 0x1006f385 rounds only the copy added to total. The threshold and divisor use ST(0).
+        const double len = StdMath::Sqrt(static_cast<double>(d2));
+        if (len > 1.0e-8f) {
+            const float reached = Add(static_cast<float>(len), total);
+            if (length < reached) {
+                const double fraction = (static_cast<double>(length) - total) / len;
+                return (static_cast<double>(t) - step) + fraction * step;
+            }
+            total = reached;
             prevX = x;
             prevY = y;
             prevZ = z;
         }
-        ++i;
     }
     return end;
 }
+
+#if defined(_M_IX86)
+// The original float export leaves the full interpolation result in ST(0) for x87 callers.
+__declspec(naked) float __cdecl SplineSegment::GetRatio(float, float, float, unsigned int) const
+{
+    __asm jmp SegmentRatio
+}
+#else
+float __cdecl SplineSegment::GetRatio(float length, float start, float end, unsigned int steps) const
+{
+    return static_cast<float>(SegmentRatio(this, length, start, end, steps));
+}
+#endif
 
 // 0x1006f430: sum of the sampled polyline lengths, steps segments in [start, end].
 float __cdecl SplineSegment::GetLength(float start, float end, unsigned int steps) const

@@ -1,19 +1,17 @@
 # u2_splines: Render3DCore_7c spline classes
 
-Status: 2026-11-24. 120 of 131 workstream exports implemented, 11 forwarded. Builds and runs; the differential test is
-16,345,338 checks with 0 mismatches. `SplineSegment::GetRatio` is deliberately forwarded (see below), so the test no
-longer compares it directly.
+Status: the U2 fragment implements 120 exports. `tails2.txt` and `tails3.txt` cover the remaining entries.
+Batch 8 removed the internal `GetRatio` forward; see the precision notes below.
 
-Workspace: `D:\universal modder\r3d-agents\u2\src\jet` (isolated copy; the main tree was not edited).
 Export slice: `notes/agents/r3d_workstreams/u2_splines.tsv` (131 after TCBSpline was added); material
 `u2_splines_decomp.c`, `u2_splines_asm.txt`, `u2_tcb_decomp.c`, `u2_tcb_asm.txt`.
 
-## Implemented (120)
+## Initial U2 fragment (120)
 
 | Class | Exports | Notes |
 |---|---:|---|
 | `Spline` | 15 | ctor/copy/assign/dtor, Add, Remove, RemoveDelete, RemoveDeleteAll, GetLength, virtual and value `GetPositionByRatio`/`GetPositionByLength`, `GetSplineSegmentArray`, vftable |
-| `SplineSegment` | 22 | both ctors, copy/assign/dtor, Set, virtual+value position/length, derivatives, tangent/normal/binormal, DetermineNumSplineSteps, IsNullSplineSegment, GetSegmentConstants, SetHermiteSplineData, vftable (`GetRatio` forwarded) |
+| `SplineSegment` | 22 | both ctors, copy/assign/dtor, Set, virtual+value position/length, derivatives, tangent/normal/binormal, DetermineNumSplineSteps, IsNullSplineSegment, GetSegmentConstants, SetHermiteSplineData, vftable |
 | `BSpline`, `BSplineSegment` | 8 + 6 | scalar and per-segment `tension` overloads |
 | `BezierSpline`, `BezierSplineSegment` | 6 + 6 | |
 | `CardinalSpline`, `CardinalSplineSegment` | 8 + 6 | |
@@ -22,24 +20,8 @@ Export slice: `notes/agents/r3d_workstreams/u2_splines.tsv` (131 after TCBSpline
 | `SplineDefinition` | 15 | ctor/copy/assign/dtor, CreateSpline, SetType/GetType, SetParameters/GetParameters, AddPoint, GetNumPoints, RemoveAllPoints, both GetPointArray overloads, vftable |
 
 Fragment: `src/jet/graphics/Render3DCore_7c/implemented.d/u2_splines.txt` (120 mangled names).
-All 120 are exported by the built DLL (`pefile` export-table check), and the 11 forwarded names are not implemented.
-
-## Forwarded (11) and why
-
-- `SplineSegment::GetRatio` (`?GetRatio@SplineSegment@Jet@@UBAMMMMI@Z`): the volume/ratio inverse is numerically
-  correct but not bit-exact (1-2 ulp). The original interpolates in x87 from a slightly different extended-precision
-  `len`/`step` than the float-rounded values used for its length comparisons; every plain float/double/x87 variant
-  tried lands 1-2 ulp away. It is therefore not merged as local: the `.def` forwards the export to
-  `Render3DCore_7c_orig.dll`, the name is absent from the fragment, and the test's GetRatio case is removed. The
-  local virtual slot calls the original body through `GetProcAddress` when `_orig` is loaded (with the scan body as
-  a standalone fallback), so virtual calls through our objects are also bit-exact.
-- `SplineResource` (5 functions + `??_7SplineResource` vftable): derives from `Jet::Resource` (KernelResource_7c,
-  0x5c-byte base) and its virtuals are Resource's thunks plus `LoadTxt`/`CreateInstance`. This is resource I/O owned
-  by KernelResource; the class is not declared locally, so the original's ctor/dtor/assign/CreateInstance and vftable
-  stay forwarded.
-- `SplineDefinition::ReadConfigData`, `WriteConfigData`, `ReadTextFile`, `WriteTextFile`: need KernelStandard's
-  `ConfigData`/`ConfigParser`/`PStringCache` and KernelResource's `ResourceDatabase`; the definition's data/math
-  (including `CreateSpline`) is local, these four file/config methods are not declared in the header and forward.
+The other entries are grouped with `SplineResource` and `GetRatio` in `tails2.txt` and
+`SplineDefinition` config/text I/O in `tails3.txt`.
 
 ## Layout / ABI facts
 
@@ -72,14 +54,14 @@ All 120 are exported by the built DLL (`pefile` export-table check), and the 11 
   out-of-range index takes the "last segment at t=1" path (the original dereferences a null segment for an empty
   spline - the test avoids that).
 - `SplineSegment::GetPositionByLength` keeps the last sampled point (zero when `steps == 0`) on the not-found path;
-  `GetRatio`'s fallback returns the `end` argument (not the step count).
-- `GetLength`/`GetRatio`/`GetPositionByLength` use the original's fast sqrt (`StdMath::Sqrt`, one float rounding);
+  `GetRatio` returns `end` when no step reaches the requested length.
+- `GetLength`/`GetPositionByLength` use the original's fast sqrt (`StdMath::Sqrt`, one float rounding);
   the derivative/evaluation chains are SSE, and `GetNormal`'s inline second derivative uses `6*c0*t + c1` (not
   `2*c1`) even though `GetSecondDerivative` also uses `c1` once - both were checked against the assembly.
 - `Jet::StdMath::s_sqrtLUT` is not referenced directly (Math.h declares it private without dllimport); the final
   code uses the exported `StdMath` functions instead.
 
-## Test command and result
+## Original U2 test run (before batch 8)
 
 ```
 cmake -S D:\universal modder\r3d-agents\u2\src\jet -B D:\universal modder\r3d-agents\u2\build32 -A Win32
@@ -108,19 +90,15 @@ The test prints a per-label mismatch tally; the complete run prints none. The te
 (scalar and per-point tension/bias/continuity), chunk layout at 14/16 segments, shallow copy/assign,
 Add/Remove/RemoveDelete, segment copy/assign/Set and odd/duplicate/degenerate points.
 
-## Forwarded GetRatio
+## GetRatio precision (batch 8)
 
-`SplineSegment::GetRatio` (0x1006f0f0) is numerically correct but not bit-exact: the original computes the
-interpolation in x87 from the extended-precision sqrt and (apparently) the unrounded step, while the local body uses
-the float-rounded `len`/`step` (the same values the original uses for its length comparisons). A focused probe shows
-the original's return is `t - (1-frac)*step` with `frac` built from a slightly different extended `len`; all plain
-float/double/x87 variants tried return 1-2 ulp away. It is therefore forwarded, not merged:
+`SplineSegment::GetRatio` (0x1006f0f0) rounds the step once after dividing by the unsigned integer count.
+The step and running total use float arithmetic. The `FST` at 0x1006f385 stores a float length for the total
+but leaves the unrounded root for the interpolation divisor. `StdMath::Sqrt(double)` provides the same two
+Newton steps for the float squared distance. The result is `(t - step) + ((length - total) / len) * step`.
 
-- the mangled name is absent from `implemented.d/u2_splines.txt` and the generated `.def` exports it as
-  `Render3DCore_7c_orig.?GetRatio@SplineSegment@Jet@@UBAMMMMI@Z`;
-- the `diff_r3d_u2` GetRatio case was removed;
-- the local virtual slot delegates to the `_orig` body via `GetProcAddress` when it is loaded, so a virtual call
-  through one of our objects returns the original's bits too (the scan body remains as a standalone fallback).
+`diff_r3d_tails2` checks the exported result as both float and the unrounded x87 return, including tiny
+intervals, reversed ranges and large step counts. `diff_r3d_u2` exercises slot 2 on constructed segments.
 
 Helper decompilations used for this (FUN_100609e0 point-array copy, FUN_10060b70 point-array growth, FUN_1003ca30
 array append, FUN_1006d640/540/460/4c0 FastDynamicArray find/remove/advance, FUN_1000fcf0/1000fca0 array

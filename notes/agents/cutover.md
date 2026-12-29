@@ -29,9 +29,7 @@ correct, which is why the byte comparison of the camera never saw it). The origi
 adapter instead of another friend declaration.
 
 `Cell::Cell` (0x1001bd20) is local now: the 0x4c node, the stats increments and the private
-`CellAxisAlignedBoundingBox` (0xdc, only `RecalculateAxisAlignedBoxVolume` overridden). `SplineSegment::GetRatio`
-stays forwarded: the local body is one ulp off in about 10% of `diff_r3d_tails2` cases, so the residual is still
-open.
+`CellAxisAlignedBoundingBox` (0xdc, only `RecalculateAxisAlignedBoxVolume` overridden).
 
 Batch 2 (same day) made eight `Camera` entries local: `Translate`, both `Rotate` overloads, both `SelfRotate`
 overloads, `Perspective`, `UpdateCachedViewTransform` and `AlignToTarget`. `diff_r3d_u8` now compares the bounding
@@ -99,6 +97,9 @@ test compares traversal, the copied visible list, stencil state, per-element deb
 Batch 7 (2026-12-29) removed the eight `Bones.cpp` forwarders. `diff_r3d_u9b2` compares influence
 callbacks, insertion order on the host and individual bones, and rebinding to a new particle tree.
 
+Batch 8 (2026-12-29) removed the `SplineSegment::GetRatio` forward. Only the length added to the running
+total is rounded to float. `diff_r3d_tails2` compares the unrounded return and `diff_r3d_u2` uses virtual slot 2.
+
 ## What is still forwarded (by address or vtable)
 
 - `Particle.cpp`: `AabbVftable`, `BvBaseVftable`, `BvTable` (vtable slot reads) and the `ParticleBoundingVolume`
@@ -109,18 +110,17 @@ callbacks, insertion order on the host and individual bones, and rebinding to a 
   The local `Add` bodies exist; the differential test hooks the original's `Add`, so it has to be rewritten
   before this switches to the local singletons.
 - `U11Plugins.cpp`: two constructor-less plugin helpers and the shared program-registration helper at 0x60050.
-- `SplineSegment.cpp`: `GetRatio` still prefers the original body (local fallback is 1-2 ulp different).
 - `RenderPrimitive.cpp`, `RenderPolyline.cpp`, `Polygon2D.cpp`: comments only; no code path left.
 
 ## Suggested order
 
-1. `SplineSegment::GetRatio`: reconcile the one-ulp residual (test `diff_r3d_tails2`) and delete the forward.
+1. ~~`SplineSegment::GetRatio` precision and forward.~~ Done (batch 8).
 2. The `ParticleStructure` three methods.
 3. `Particle::TestCollision/TestCollisionGeometry/SetCell` (needs `Ray`/`CollisionResult` internals).
 4. ~~`Camera` six remaining; all are local-file methods and `diff_r3d_u8` already builds the fixtures.~~ Done
    2026-12-15 (batch 4).
 5. ~~`ViewPort` seven and `DebugViewPort::Update/Render`.~~ Done (batches 5 and 6).
-6. `Bones` eight; `diff_r3d_simple_rem`/`u9b2` have the modifier fixtures.
+6. ~~`Bones` eight.~~ Done (batch 7).
 7. ~~The four `BatchCalculateDiffuse` bodies; `u7` has the fixture.~~ Done 2026-12-03 (batch 3).
 8. `U9b` octree/portal RVAs; the largest remaining piece (private helpers, display state save/restore).
 9. Vtables/data: `MultiPassState`, `U5aFinal` descriptors, `U5aRem` caches (rewrite the cache test first),

@@ -72,7 +72,7 @@ the original's until the units that read and write them move together, as in Ren
 | U1c | `OrientedBox` (33/37) and the `AxisAlignedBox` tail (9/9); `MakeBestFit`/`Volume`/`MinimalBoxForAngles` forward to the iterative helpers | 42 | ✅ 2026-11-24 |
 | U1d1 | `Line`, `LineSegment`, `Ray`, `Line2D`, `LineSegment2D`, `Circle2D`, `Polygon2D` (163/175; 3 vtables, 3 solids tests and 5 polygon/line separations forward) | 163 | ✅ 2026-11-24 |
 | U1d2 | `Polygon`, `Sphere`, `Ellipsoid`, `Ellipse`, `Cylinder`, `Cone`, `Circle`, `Box` (113/129; matrix/line/plane-dependent tests forward) | 113 | ✅ 2026-11-24 |
-| U2 | splines: `BSpline`, `BezierSpline`, `CardinalSpline`, `HermiteSpline`, `TCBSpline`, `Spline`, `SplineSegment`, `SplineDefinition` (120/131; `GetRatio` and resource/config I/O forward) | 120 | ✅ 2026-11-24 |
+| U2 | splines: `BSpline`, `BezierSpline`, `CardinalSpline`, `HermiteSpline`, `TCBSpline`, `Spline`, `SplineSegment`, `SplineDefinition` | 131/131 | `GetRatio` local, including its unrounded x87 return; resource/config exports in tails2/3 |
 | U3 | particle bounding volumes: `ParticleBoundingVolume`, `ParticleAxisAlignedBoundingBox`, `ParticleBoundingSphere`, `ParticleOrientedBoundingBox`, `ParticleVisibleBoundingBox` | 89/101 | ✅ 2026-11-24 |
 | U3b | bounds tail: AABB/Sphere/OBB `IsWithinView` and renderable methods | 12/12 | ✅ 2026-11-24 |
 | U4 | caches and sorting: `AlphaBlendCache`, `UnsortedAlphaBlendCache`, `AlphaMaskCache`, `MaterialChunkCache`, `GenericMaterialChunkCache`, `ParticleFXCache`, `ProjectorCache` | 55/129 | 🟡 object-local done; singletons/tree rebalancer later |

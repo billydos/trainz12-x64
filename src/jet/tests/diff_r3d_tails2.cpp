@@ -86,13 +86,11 @@ bool SameFloat(float a, float b, long long& nanDiffs)
 
 struct SplineSegmentT {
     void* vt;
-    float c0[3];
-    float c1[3];
-    float c2[3];
-    float c3[3];
+    float coeff[12];
 };
 
-typedef float(__cdecl* GetRatioFn)(const void*, float, float, float, unsigned int);
+// Capture the original x86 float export's unrounded ST(0), as in diff_ks_math.
+using GetRatioFn = double(__cdecl*)(const void*, float, float, float, unsigned int);
 typedef void* (__cdecl* UpdateExportFn)(void* modifier, void* result, float dt);
 typedef void(__thiscall* CtorModifierFn)(void*, void*, float);
 typedef void(__thiscall* DtorModifierFn)(void*);
@@ -153,28 +151,49 @@ void TestGetRatio(const Module& mine, const Module& orig)
     if (!mineFn || !origFn)
         return;
 
+    auto compare = [&](const SplineSegmentT& seg, float length, float start, float end, unsigned steps) {
+        const double a = mineFn(&seg, length, start, end, steps);
+        const double b = origFn(&seg, length, start, end, steps);
+        Check(SameFloat(static_cast<float>(a), static_cast<float>(b), g_nanDiffs), "GetRatio float");
+        if (std::memcmp(&a, &b, sizeof a) != 0 && g_mismatches < 10)
+            std::printf("GetRatio(%a, %a, %a, %u): ours %a orig %a\n", length, start, end, steps, a, b);
+        Check(std::memcmp(&a, &b, sizeof a) == 0, "GetRatio ST(0)");
+    };
+
+    SplineSegmentT line{};
+    compare(line, 0.5f, 0.0f, -0.0f, 0);
+    compare(line, -0.5f, 1.0f, 2.0f, 4);
+    line.coeff[6] = 1.0e-8f;
+    compare(line, 1.0e-9f, 0.0f, 1.0f, 1);  // Threshold before rounding.
+    compare(line, 1.0e-9f, 0.0f, 2.0f, 4);  // Short steps keep the previous accepted point.
+    line.coeff[6] = 1.0f;
+    compare(line, 1.0f, 0.0f, 2.0f, 2);
+    compare(line, 3.0f, 2.0f, 0.0f, 2);
+    line.coeff[7] = 1.0f;
+    compare(line, 0.75f, 0.0f, 1.0f, 1);  // Dividing by float(sqrt(2)) loses precision.
+    compare(line, 1.0e-30f, 0.0f, 1.0f, 3);
+    compare(line, -0.5f, 1.0f, -1.0f, 3);
+    compare(line, 0.125f, 0.0f, 16777218.0f, 16777217u);  // Count not representable as float; first step hits.
+
     for (int round = 0; round < 4000; ++round) {
         SplineSegmentT seg{};
-        for (int i = 0; i < 12; ++i)
-            (&seg.c0[0])[i] = RandFloat(40.0f);
+        for (float& c : seg.coeff) c = RandFloat(40.0f);
         float start = RandFloat(2.0f) - 0.5f;
         float end = start + RandFloat(4.0f) + 0.25f;
         float length = RandFloat(80.0f);
         unsigned int steps = 1 + (Next() % 14);
         if (round % 7 == 0) {
             const float awkward[] = {-0.0f, 0.0f, 1e-30f, 3.4028235e38f, -3.4028235e38f};
-            (&seg.c0[0])[round % 12] = awkward[round % 5];
+            seg.coeff[round % 12] = awkward[round % 5];
             start = awkward[(round / 5) % 5] * 0.5f;
             end = start + 1.0f;
             length = awkward[(round / 25) % 5];
             if (round % 11 == 0) {
-                seg.c1[1] = std::nanf("");
-                seg.c2[2] = std::nanf("");
+                seg.coeff[4] = std::nanf("");
+                seg.coeff[8] = std::nanf("");
             }
         }
-        const float a = mineFn(&seg, length, start, end, steps);
-        const float b = origFn(&seg, length, start, end, steps);
-        Check(SameFloat(a, b, g_nanDiffs), "GetRatio");
+        compare(seg, length, start, end, steps);
     }
 }
 

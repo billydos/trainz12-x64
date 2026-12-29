@@ -28,9 +28,8 @@ The exact names are in `implemented.d/tails2.txt` (43 names).
   deletes it through its virtual deleting destructor and clears the pointer before the base destructor.
 - `LoadTxt` builds a `SplineDefinition` with the local class and calls the definition's text reader in the original
   module (its `ReadTextFile` is still forwarded); on failure it deletes the definition and returns result code 1.
-- `GetRatio` is now exported from the existing local scan body. The wave-4 note said it was 1-2 ulp off; the current
-  body (x87 expression `t - (1 - frac)*step`) matches the original over 4,000 random and awkward rounds in
-  `diff_r3d_tails2`, so the forward was removed.
+- `GetRatio` was exported locally here but still called the original internally until batch 8. The local scan
+  now uses the unrounded length for interpolation; see `u2_splines.md`.
 
 ### U8 / U7 / U9a / U9b2 delegating bodies
 
