@@ -132,6 +132,24 @@ inline void* BlockData(const GeometryChunkBlock* block)
     return reinterpret_cast<unsigned char*>(const_cast<GeometryChunkBlock*>(block)) + 0x10;
 }
 
+inline void CopyNormalX87(Vector3* target, const unsigned char* source)
+{
+#if defined(_M_IX86)
+    __asm {
+        mov ecx, source
+        mov eax, target
+        fld dword ptr [ecx]
+        fstp dword ptr [eax]
+        fld dword ptr [ecx+4]
+        fstp dword ptr [eax+4]
+        fld dword ptr [ecx+8]
+        fstp dword ptr [eax+8]
+    }
+#else
+    std::memcpy(target, source, sizeof(Vector3));
+#endif
+}
+
 // the display's vertex buffer manager (+0x20c)
 inline void* BufferManager(const Display* display)
 {
@@ -441,6 +459,19 @@ public:
             ReleaseBlock(copy);
         }
         GeometryChunkTemplate<Vertex, Base>::ResizeVertexArray(display, n, i, stream);
+    }
+
+    void __cdecl AppendChunk(Display* display, const GeometryChunk& source) override
+    {
+        const unsigned int first = this->numVertices;
+        GeometryChunk::AppendChunk(display, source);
+        if (!normals) return;
+        const auto view = source.GetVector3Array(static_cast<VertexItemType>(4), 0);
+        const unsigned int count = source.GetNumVertices();
+        const auto* input = reinterpret_cast<const unsigned char*>(view.data);
+        auto* const output = static_cast<Vector3*>(GeometryChunkDetail::BlockData(normals)) + first;
+        for (unsigned int index = 0; index < count; ++index)
+            GeometryChunkDetail::CopyNormalX87(output + index, input + index * view.stride);
     }
 
     // 0xcfb0 (slots 48/49): the normal item comes from the normal block (stride 12), everything else from the

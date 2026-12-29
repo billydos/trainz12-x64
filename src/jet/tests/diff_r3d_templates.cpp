@@ -1061,10 +1061,82 @@ void GeometryInstance(const char* vertex)
     if (bi) DestroyChunk(bi);
 }
 
+enum class AppendCase { Separate, Interleaved, Empty, NoNormalBlock };
+
+void AppendNormalChunk(AppendCase test)
+{
+    const HMODULE render = GetModuleHandleA("RenderSystem_7c.dll");
+    alignas(8) unsigned char type[0x24];
+    ProcIn<void(__thiscall*)(void*, int)>(render, "??0VertexType@Jet@@QAE@W4VertexTypeID@1@@Z")(type, 3);
+    ProcIn<void(__cdecl*)(void*, unsigned)>(render, "?CreateStreams@VertexType@Jet@@QAAXI@Z")(type, 1);
+    *static_cast<unsigned*>(PointerAt(type, 0x10)) = 16;
+    const auto setCount = ProcIn<void(__cdecl*)(void*, unsigned)>(render, "?SetNumVertices@GeometryChunk@Jet@@QAAXI@Z");
+
+    const unsigned added = test == AppendCase::Empty ? 0 : 3;
+    const unsigned total = 3 + added;
+    const unsigned short indices[] = {2, 0, 1};
+    const unsigned normals[][3] = {{0x7fa00001, 0x80000000, 0x3f800000},
+                                   {0xbf800000, 0xff800123, 0x00400000},
+                                   {0x40000000, 0x7fc00123, 0x7f800123}};
+    void* chunks[2]{};
+    for (int side = 0; side < 2; ++side) {
+        using Create = void*(__cdecl*)(const void*, unsigned, unsigned, unsigned, unsigned, int, void*);
+        const auto create = Proc<Create>(side, "?CreateGeometryChunk@AutoTexMaterial@Jet@@UBAPAVGeometryChunk@2@"
+                                               "IIIIW4GeometryType@Material@2@PAVGeometryChunkCreateHint@2@@Z");
+        alignas(8) unsigned char material[0xc4]{};
+        unsigned hint[] = {2, 2, 1, 0, 1, 0, 0, 1};
+        void* const target = chunks[side] = create(material, 6, 1, 3, 0, 0, hint);
+        void* const source = create(material, added, added / 3, added, 0, 0,
+                                    test == AppendCase::Interleaved ? nullptr : hint);
+        if (!target || !source || CallSlot<int>(target, 0xa8, 0) != 3 || CallSlot<int>(target, 0xac, 0) != 16) {
+            Check(false, "AppendChunk factory");
+            std::exit(2);
+        }
+        CallSlot<void>(target, 0xa0, type, 0);
+        setCount(target, 3);
+        std::memset(CallSlot<void*>(target, 0x34, 0, 0), 0x42, 6 * 16);
+        std::memset(CallSlot<ItemView>(target, 0xc4, 4, 0).data, 0x55, 6 * sizeof(Vec3));
+        std::memcpy(static_cast<unsigned char*>(PointerAt(target, 0x2c)) + 0x10, indices, sizeof indices);
+        if (added) {
+            const ItemView view = CallSlot<ItemView>(source, 0xc4, 4, 0);
+            CheckValue(view.stride, test == AppendCase::Interleaved ? 24 : 12, "AppendChunk normal stride");
+            std::memset(CallSlot<void*>(source, 0x34, 0, 0), 0x37, added * CallSlot<int>(source, 0xac, 0));
+            std::memcpy(static_cast<unsigned char*>(PointerAt(source, 0x2c)) + 0x10, indices, sizeof indices);
+            for (unsigned index = 0; index < added; ++index)
+                std::memcpy(static_cast<unsigned char*>(view.data) + index * view.stride, normals[index], sizeof(Vec3));
+        }
+        void*& block = *reinterpret_cast<void**>(static_cast<unsigned char*>(target) + 0x60);
+        void* const saved = block;
+        if (test == AppendCase::NoNormalBlock) block = nullptr;
+        CallSlot<void>(target, 0x2c, static_cast<void*>(nullptr), source);
+        if (test == AppendCase::NoNormalBlock) {
+            Check(!block, "AppendChunk absent normal block");
+            block = saved;
+        }
+        CheckValue(DwordAt(target, 0x24), total, "AppendChunk vertex count");
+        CheckValue(DwordAt(target, 0x20), total, "AppendChunk index count");
+        DestroyChunk(source);
+    }
+    CheckBytes(static_cast<unsigned char*>(chunks[0]) + 0x18, static_cast<unsigned char*>(chunks[1]) + 0x18,
+               0x14, "AppendChunk flags and counts");
+    CheckBytes(CallSlot<const void*>(chunks[0], 0x30, 0, 0), CallSlot<const void*>(chunks[1], 0x30, 0, 0),
+               total * 16, "AppendChunk vertices");
+    CheckBytes(static_cast<unsigned char*>(PointerAt(chunks[0], 0x2c)) + 0x10,
+               static_cast<unsigned char*>(PointerAt(chunks[1], 0x2c)) + 0x10, total * 2, "AppendChunk indices");
+    CheckBytes(CallSlot<ItemView>(chunks[0], 0xc0, 4, 0).data, CallSlot<ItemView>(chunks[1], 0xc0, 4, 0).data,
+               total * sizeof(Vec3), "AppendChunk normals");
+    for (void* chunk : chunks) DestroyChunk(chunk);
+    ProcIn<void(__thiscall*)(void*)>(render, "??1VertexType@Jet@@MAE@XZ")(type);
+}
+
 void GeometryExports()
 {
     GeometryInstance("PackedVertexPNTA");
     GeometryInstance("PackedVertexPNTTA");
+    AppendNormalChunk(AppendCase::Separate);
+    AppendNormalChunk(AppendCase::Interleaved);
+    AppendNormalChunk(AppendCase::Empty);
+    AppendNormalChunk(AppendCase::NoNormalBlock);
 }
 
 // ---- StdMaterialPluginTemplate<AutoTexMaterial> -------------------------------------------------------------------
