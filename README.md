@@ -29,12 +29,12 @@ https://discord.gg/DmqMJGtCZ
 Measured by code size: a finished module counts whole, a partial one by the code behind the exports that are already ours (`tools/progress.py`, 2026-12-29).
 
 ```
-🌍 Whole game         █████░░░░░░░░░░░░░░░░░░░░░░░░░  17.0 %   6,405 KB left of 7,719
+🌍 Whole game         █████░░░░░░░░░░░░░░░░░░░░░░░░░  18.2 %   6,312 KB left of 7,719
 
-🧩 Jet engine         ██████████████████░░░░░░░░░░░░  59.5 %     894 KB left of 2,208  10/19 modules
+🧩 Jet engine         ███████████████████░░░░░░░░░░░  63.7 %     801 KB left of 2,208  11/19 modules
   🔧 Engine core      ██████████████████████████████ 100.0 %       0 KB left of   378  4/4 modules
   🎮 Input            ██████████████████████████████ 100.0 %       0 KB left of   103  3/3 modules
-  🎨 Graphics         ██████████████████░░░░░░░░░░░░  61.5 %     522 KB left of 1,355  3/8 modules
+  🎨 Graphics         ████████████████████░░░░░░░░░░  68.3 %     429 KB left of 1,355  4/8 modules
   🪟 User interface   ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░   0.0 %     354 KB left of   354  0/2 modules
   🐞 Debug            ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░   0.0 %      18 KB left of    18  0/2 modules
 
@@ -72,7 +72,7 @@ Plan steps finished: 9 of 11 (`PORT_PLAN.md`). After the 32-bit replacement come
 | 🎨 **Graphics** | | | | |
 | Render2DCore_7c | 17 KB | 167 | 85/85 | ✅ done |
 | RenderSystem_7c | 351 KB | 3,628 | 2687/2687 | ✅ done |
-| Render3DCore_7c | 458 KB | 3,168 | 2500/2500 | 🟡 partial |
+| Render3DCore_7c | 458 KB | 3,168 | 2500/2500 | ✅ done |
 | Render3DFoundation_7c | 194 KB | 1,453 | 0/1084 | ⬜ not started |
 | Render3DExtension_7c | 38 KB | 326 | 0/186 | ⬜ not started |
 | RenderOpenGL_7c | 135 KB | 944 | 51/51 | 🟡 partial |
@@ -91,7 +91,7 @@ Plan steps finished: 9 of 11 (`PORT_PLAN.md`). After the 32-bit replacement come
 | Lexer_7c | 18 KB | 233 | 0/185 | ⬜ not started |
 | DSMoviePlayer_7c | 58 KB | 728 | 0/1 | ⬜ not started |
 
-Local exports do not guarantee a standalone module. Render3DCore_7c still uses the original DLL for [portal and camera operations, shared data and virtual tables](notes/agents/cutover.md). RenderOpenGL_7c has a local display but its backend is incomplete. Both count as partial.
+Local exports do not guarantee a standalone module. [Render3DCore_7c](notes/agents/cutover.md) runs without its original DLL on the Win32 test bench. RenderOpenGL_7c still counts as partial because its display backend is incomplete.
 
 </details>
 <!-- progress:end -->
@@ -108,7 +108,7 @@ Local exports do not guarantee a standalone module. Render3DCore_7c still uses t
   - ⚙️ `core/`: `Kernel_7c`, `KernelStandard_7c`, `KernelResource_7c`, `KernelResources_7c`.
   - 🎮 `input/`: `InputSystem_7c`, `InputWin32_7c`, `InputDirectX_7c`.
   - 🎨 `graphics/`: `Render2DCore_7c`, `RenderSystem_7c`, `Render3DCore_7c`, `RenderOpenGL_7c` and `WaterSystem_7c`.
-    [Render3DCore's remaining runtime dependencies](notes/agents/cutover.md) are tracked separately from exports.
+    [Render3DCore standalone checks](notes/agents/cutover.md) cover portal traversal and plugin registration.
   - `ui/`, `debug/` and `not_loaded/` appear when their first module is started.
   - 📐 `include/jet/`: our declarations of the Jet classes with their binary layouts.
   - 🧪 `tests/diff_*.cpp`: differential tests. Each loads our module and the original in one process and runs the

@@ -35,6 +35,10 @@ at every step and catches mistakes while they are small.
 ## Phase 3: x64
 - Fix 64-bit hazards in the source: pointer-sized fields in on-disk structs, `int`↔pointer casts,
   32-bit handles in the GS VM, inline asm/x87 maths.
+  Keep Win32 as the differential oracle. Separate x86 calling-convention adapters from math that
+  deliberately leaves unrounded results in `ST(0)` (`SplineSegment::GetRatio`, `Line::Distance`,
+  `Final15OrientedBox.cpp`). Replace inline assembly with native C++ or intrinsics on x64. Replay
+  identical inputs and check branch choices and final bounds, not just the rounded return value.
 - Swap deps for x64 builds (table in MODLOG.md).
 - Replace the embedded XULRunner 1.9 (menu HTML panels) with a 64-bit HTML engine such as WebView2.
 - The live renderer is OpenGL: port RenderOpenGL first; it is also the natural base for a modern backend.
@@ -67,11 +71,9 @@ at every step and catches mistakes while they are small.
   and route thumbnail. One optional retail-data mirror literal remains. Still open: clean
   differential fixture and all `diff_rs_*`, OpenGL/DirectX9/NullRender launches, driving
   session and clean exit. See MODLOG "RenderSystem U16: independent module".
-- Phase 2, Render3DCore_7c: **2500/2500 exports local, original DLL still required**. Through batch 12,
-  the viewport and debug viewport, Bones, ParticleStructure, Particle collision and Cell tree traversal
-  run locally. This is Win32 differential coverage, not an in-game or x64 sign-off.
-  Next: the four portal calls in `U9bBridge.cpp`, then three portal/warp camera constructors.
-  [The cutover inventory](notes/agents/cutover.md) also tracks the remaining data, vtables and helpers.
+- Phase 2, Render3DCore_7c: **2500/2500 exports local**. Standalone Win32 checks exercise portal
+  traversal, stencil passes, factory registration and animation programs without the original module.
+  The shader text is staged once, like export metadata. [Scope and checks](notes/agents/cutover.md).
 
 ## Next steps
 Read `MODLOG.md` first. Refresh the README with `python -I tools/progress.py --write`.
@@ -217,9 +219,8 @@ When export ownership changes, also pass `--exports DIR` with the full set of Je
             and clean shutdown. Build-time parser tables and vertex recipes still
             use a pristine DLL; removing that input is a separate build milestone.
     8e. Render3DCore, Render3DFoundation, RenderOpenGL, then InterfaceSystem, WaterSystem (own inventories).
-        Render3DCore: the export layer is complete. Continue the [runtime cutover](notes/agents/cutover.md)
-        with `PhysicalPortal::Traverse`, `Enter`, `Leave` and `VirtualPortal::CreateCamera`. Before removing
-        the original DLL, check its remaining runtime uses, then test a route and a clean shutdown.
+        Render3DCore: next validate the replacement in a disposable game copy without the renamed
+        original. Check a route, the driving session and clean shutdown before x64 integration.
         WaterSystem_7c is **done**: all 490 exports are local (0 forwarders, no import or
         runtime load of `WaterSystem_7c_orig.dll`). U7b/U8 (the material base, Bump, Ocean,
         FresWave and OneTex), U9 (WaterTile/Water/WaterTiled/WaterSurface) and U10 (the three

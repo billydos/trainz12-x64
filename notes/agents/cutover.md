@@ -1,10 +1,23 @@
-# Render3DCore_7c cutover: removing the runtime dependency on the original
-Status 2026-12-29. The export layer is complete (2500/2500, 0 forwarders). This note tracks the remaining
-runtime links: every place that resolves a name, address or vtable from `Render3DCore_7c_orig.dll`.
+# Render3DCore_7c standalone checks
 
-Inventory: `python tools/r3d_cutover_inv.py` (names and RVAs) and `python tools/r3d_dyn_inv.py` (all lines that
-mention the original module). The current DLL has **no static imports** from the original; everything left is a
-dynamic lookup.
+Win32, build 61388. Stage `AnimatedLit.inc` alongside the export tables as described in the
+[build instructions](../../README.md). It contains shader text only. Neither linking the replacement
+nor loading it requires the original Render3DCore DLL.
+
+Use the unmodified DLL as an oracle for differential tests. For the independent checks use a **second**
+directory with the replacement, the other Jet dependencies and the two executables, but no renamed
+original on the loader search path. Run from that directory:
+
+```
+diff_r3d_u9b_rem.exe . --standalone
+diff_r3d_u11.exe . --standalone
+```
+
+The first exercises stencil state, traversal and portal cameras. The second runs the plugin entry,
+checks the sixteen factories, builds Billboard and SplineResource objects and checks 80 parsed programs.
+Both reject loading `Render3DCore_7c_orig.dll`. Also pass `--forbid-dll Render3DCore_7c_orig.dll`
+to `tools/check_exports.py` to reject ordinary imports, delay imports and export forwarders.
+This is not a route, graphics driver, clean game shutdown or x64 acceptance test.
 
 ## Batch 1 (2026-11-27): cross-unit calls replaced with local calls
 
@@ -53,12 +66,7 @@ math differs from the original only in NaN payloads. The affected tests now
 Result: all 35 `diff_r3d_*` suites pass. u3 reports 1961 NaN-payload-only differences, u3b 117, everything else
 0 mismatches.
 
-## What is still forwarded (by symbol)
-
-| File | Exports | Notes |
-|---|---:|---|
-| `SimpleRemainCamera.cpp` | 3 | the three portal/warp `Camera` constructors |
-| `U9bBridge.cpp` | 4 | original RVAs for `PhysicalPortal::Traverse/Enter/Leave`, `VirtualPortal::CreateCamera` |
+## Further local replacements
 
 Batch 3 (2026-12-03) removed the four `BatchCalculateDiffuse` forwarders (`AmbientLight`, `OmniLight`,
 `ParallelLight`, `SpotLight`; `CubeMapLight`'s empty override was already local). The bodies are transcriptions
@@ -108,32 +116,15 @@ trees and rebuilding leaf bounds are local.
 
 Batch 12 (2026-12-29) moved `Cell::Cull` and `Cell::AddAllToVisible` to `U9bRem.cpp`. Partial and full
 subtrees now update local `Cell::stats` without copying the original's block. `ViewPoint::CurrentFrame`
-reads the display frame for `Particle`, `ViewPortParticle` and `ParticleAlias`. The four portal bridges
-and three camera constructors above are separate dependencies.
+reads the display frame for `Particle`, `ViewPortParticle` and `ParticleAlias`.
 
-## What is still forwarded (by address or vtable)
+## Runtime cutover (2026-12-29)
 
-- `Particle.cpp`: `AabbVftable`, `BvBaseVftable`, `BvTable` (vtable slot reads) and the `ParticleBoundingVolume`
-  vtable words used by `BvCreateInstance/BvDelete`.
-- `U5aFinal.cpp`: the static texture-stage descriptors at their original RVAs (4).
-- `MultiPassState.cpp`: `Vtable(name)` resolves the original class vtables through `GetProcAddress`.
-- `U5aRem.cpp`: the four cache `Add` bodies and the four cache singletons (`OriginalProc` + `OriginalData`).
-  The local `Add` bodies exist; the differential test hooks the original's `Add`, so it has to be rewritten
-  before this switches to the local singletons.
-- `U11Plugins.cpp`: two constructor-less plugin helpers and the shared program-registration helper at 0x60050.
-- `RenderPrimitive.cpp`, `RenderPolyline.cpp`, `Polygon2D.cpp`: comments only; no code path left.
-
-## Suggested order
-
-1. ~~`SplineSegment::GetRatio` precision and forward.~~ Done (batch 8).
-2. ~~The `ParticleStructure` three methods.~~ Done (batch 9).
-3. ~~`Particle::TestCollision/TestCollisionGeometry/SetCell`.~~ Done (batch 10).
-4. ~~`Camera` six remaining; all are local-file methods and `diff_r3d_u8` already builds the fixtures.~~ Done
-   2026-12-15 (batch 4).
-5. ~~`ViewPort` seven and `DebugViewPort::Update/Render`.~~ Done (batches 5 and 6).
-6. ~~`Bones` eight.~~ Done (batch 7).
-7. ~~The four `BatchCalculateDiffuse` bodies; `u7` has the fixture.~~ Done 2026-12-03 (batch 3).
-8. ~~`U9b` cell tree and visibility.~~ Done (batches 11 and 12). Portal traversal, display state and camera paths remain.
-9. Vtables/data: `MultiPassState`, `U5aFinal` descriptors, `U5aRem` caches (rewrite the cache test first),
-   `U11Plugins`.
-10. Re-run `python tools/compare_vtables.py <orig> <ours>` after every link change.
+- `Cylinder` and `Ellipsoid` no longer look up collision routines. The iterative `OrientedBox` fitter
+  preserves the unrounded x87 volume return.
+- `Particle` owns its embedded bounding box. `ViewPort` uses local RTTI, not descriptors at fixed RVAs.
+- `U9bBridge.cpp` implements the physical portal walk and both stencil passes. Virtual and mirror
+  portals construct cameras in caller storage. The three camera constructors are in `SimpleRemainCamera.cpp`.
+- Materials own their stage descriptors and submit to local caches. MultiPass uses local programs,
+  RTTI, adjustment thunks and tables rather than copying the original's dispatch slots.
+- `JetGetPluginsRender3DCore` registers local factories and uses the staged `animatedLit` text.

@@ -1,8 +1,8 @@
 # Render3DCore_7c: reconstruction plan
 
-Status (2026-12-29): **2500/2500 exports local**. The module still needs `Render3DCore_7c_orig.dll`
-at runtime. Batch 12 moved Cell visibility to local code. See the [cutover inventory](agents/cutover.md)
-for the remaining portal calls, camera constructors, data and vtables.
+Status (2026-12-29): **2500/2500 exports local**. The Win32 replacement no longer needs
+`Render3DCore_7c_orig.dll` at runtime. See the [standalone checks](agents/cutover.md) for what they
+cover and the distinction between the extracted animation shader and executable code.
 
 Sources: `src/jet/graphics/Render3DCore_7c/`, header `src/jet/include/jet/Render3DCore.h`, test
 `src/jet/tests/diff_r3d_u1.cpp`. Decompiled from the pristine `D:\trainz12-decomp\bin\Render3DCore_7c.dll` with the
@@ -59,15 +59,15 @@ helpers) are not less important: they are shared by the larger ones.
 
 ## Units and order
 
-Leaf math first, then caches/materials/templates, then camera/scene state last. The managers and shared statics stay
-the original's until the units that read and write them move together, as in RenderSystem U9/U15.
+The table records the original unit boundaries. Partial counts are historical, before the integration
+passes below. They are not a count of remaining forwarders.
 
 | Unit | Classes / contents | Exports | Status |
 |---|---|---:|---|
 | U0 | proxy target, `.def` forwarding, build and test harness | - | ✅ 2026-11-24 |
 | U1a | `AxisAlignedBox` core (constructors, bounds, corners, clamp, containment, sphere test) | 25 | ✅ 2026-11-24 |
 | U1b | `Plane` (41 of 44; `Clip`/`Split` need Polygon, `Intersect(Plane)` returns Line) | 41 | ✅ 2026-11-24 |
-| U1c | `OrientedBox` (33/37) and the `AxisAlignedBox` tail (9/9); `MakeBestFit`/`Volume`/`MinimalBoxForAngles` forward to the iterative helpers | 42 | ✅ 2026-11-24 |
+| U1c | `OrientedBox` and `AxisAlignedBox` tail | 42 | Best-fit search, angle and volume helpers are local. |
 | U1d1 | `Line`, `LineSegment`, `Ray`, `Line2D`, `LineSegment2D`, `Circle2D`, `Polygon2D` (163/175; 3 vtables, 3 solids tests and 5 polygon/line separations forward) | 163 | ✅ 2026-11-24 |
 | U1d2 | `Polygon`, `Sphere`, `Ellipsoid`, `Ellipse`, `Cylinder`, `Cone`, `Circle`, `Box` (113/129; matrix/line/plane-dependent tests forward) | 113 | ✅ 2026-11-24 |
 | U2 | splines: `BSpline`, `BezierSpline`, `CardinalSpline`, `HermiteSpline`, `TCBSpline`, `Spline`, `SplineSegment`, `SplineDefinition` | 131/131 | `GetRatio` local, including its unrounded x87 return; resource/config exports in tails2/3 |
@@ -78,16 +78,12 @@ the original's until the units that read and write them move together, as in Ren
 | U5b | MultiPass family: `MultiPassRenderState`, `MultiPassLightRender`, materials/plugins/chunks | 44/254 | 🟡 leaves done; second pass after U5a/U4/U6 |
 | U6 | geometry chunks: `GeometryChunkTemplate` / `GeometryChunkNmlTemplate` instantiations and `GenericGeometryChunk*` | 13/13 | ✅ 2026-11-24; 58 template instantiations header-only |
 | U7 | lights: `Light`, `AmbientLight`, `OmniLight`, `ParallelLight`, `SpotLight`, `CubeMapLight` | 95/95 | ✅ 2026-12-03; the four `BatchCalculateDiffuse` bodies and the `ParallelLight` closure are local |
-| U8 | `Camera`, `ViewPort`, `DebugViewPort`: frustum, clip planes, view-cone and oriented-box maths, traversal | 159 exports | Both viewport classes are local; three portal camera constructors in `SimpleRemainCamera.cpp` still forward. |
-| U9a | `Particle`, `ParticleAlias`, `ParticleStructure`, `ViewPortParticle`, `ITree<Particle>` | 149/149 | Local bodies including cell removal; still uses original bounding-volume vtables |
-| U9b | `AttachmentPoint/Observer`, `Cell`, `Portal` families, `Mirror`, `ReferencePoint`, `Location`, `Corona`, `Function`, bone/skeleton modifiers | 209 exports | Cell visibility is local; four portal RVA bridges remain |
+| U8 | `Camera`, `ViewPort`, `DebugViewPort` | 159 exports | Both viewports and all portal/warp constructors are local. |
+| U9a | `Particle`, `ParticleAlias`, `ParticleStructure`, `ViewPortParticle`, `ITree<Particle>` | 149/149 | Embedded volumes use local vtables. |
+| U9b | attachment, cell, portal, location, corona and modifier families | 209 exports | Cell and portal traversal, stencil operations and cameras are local. |
 | U9b2 | bone/skeleton modifiers: `BoneModifier`, `BoneBlender`, `SkeletonModifier` | 64/64 | Local including the influence loop, insertion and particle switches; host list from RenderSystem |
 | U10 | render primitives: `RenderPrimitive`, `Render2DPrimitive`, `Render3DPrimitive`, `RenderBox`, `RenderSphere`, `RenderPlane`, `RenderLines`, `RenderTube`, ... | 166/230 | ✅ 2026-11-24; geometry build/collision paths forward to U5/U6 |
 | U11 | `BackgroundLoadingThread`, `BackgroundResource`, `Facility`, `JetGetPluginsRender3DCore`, exported singletons/statics | 49/167 | 🟡 background threads/resources done; plugin entry/statics later |
-
-The order inside U5/U6 can change once RenderSystem's material and geometry contracts are frozen; RenderSystem is
-already 2687/2687 local but still needs its original for private helpers, RTTI and shared state, so anything in
-Render3DCore that calls a RenderSystem private helper by RVA must wait for that helper's cutover.
 
 ## U0/U1a: what is ours now
 
@@ -209,13 +205,12 @@ Transformation/Primitive3D/ViewPoint/ViewPort/LightLoader 74, tails3 26, final 1
 SetTexture/DuplicateTexture/IsLoaded and the four OrientedBox helpers). New tests: u5b_last 160,
 simple_rem 29,200, tails3 76,066, final15 10,712; every diff_r3d_* green.
 
-`check_exports --forbid-dll` still reports 25 static imports and many dynamic RVA/vtable lookups
-into `Render3DCore_7c_orig.dll`; that cutover is the remaining work (notes/agents/static_cutover.md,
-notes/agents/dynamic_cutover.md).
+At that milestone the module still used static imports and private lookups in the original. The
+[cutover record](agents/cutover.md) tracks their removal.
 
 ## U9b cutover batch 12 (2026-12-29)
 
 `Cell::Cull` and `Cell::AddAllToVisible` now walk partial and fully visible subtrees locally, with no
 `Cell::stats` mirror. `Particle`, `ViewPortParticle` and `ParticleAlias` use the display frame through
-`ViewPoint::CurrentFrame`. The remaining U9b RVA bridges are `PhysicalPortal::Traverse`, `Enter`, `Leave`
-and `VirtualPortal::CreateCamera`. The three portal/warp camera constructors remain separate dependencies.
+`ViewPoint::CurrentFrame`. The subsequent runtime cutover moved the remaining portal calls and camera
+constructors, plus the hidden geometry helpers, materials, dispatch tables and plugin registration.

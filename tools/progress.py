@@ -48,7 +48,7 @@ EMOJI = {"Engine core": "🔧", "Input": "🎮", "Graphics": "🎨", "User inter
          "Game": "🚂", "Not seen loaded": "💤"}
 STATUS_ICON = {"done": "✅", "done*": "✅", "partial": "🟡", "not started": "⬜"}
 FOLDER = {n: FOLDERS[label] for label, _, g, names in GROUPS if g == "jet" for n in names}
-ORIGINAL_REQUIRED = {"Render3DCore_7c", "RenderOpenGL_7c"}
+ORIGINAL_REQUIRED = {"RenderOpenGL_7c"}
 
 
 def map_path(group, fname):
@@ -189,9 +189,9 @@ def block():
         "|---|---:|---:|---:|---|",
         *rows,
         "",
-        "Local exports do not guarantee a standalone module. Render3DCore_7c still uses the original DLL for "
-        "[portal and camera operations, shared data and virtual tables](notes/agents/cutover.md). "
-        "RenderOpenGL_7c has a local display but its backend is incomplete. Both count as partial.",
+        "Local exports do not guarantee a standalone module. [Render3DCore_7c](notes/agents/cutover.md) "
+        "runs without its original DLL on the Win32 test bench. RenderOpenGL_7c still counts as partial "
+        "because its display backend is incomplete.",
         "",
         "</details>",
         END,

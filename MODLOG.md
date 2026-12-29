@@ -4086,3 +4086,21 @@ Win32 Release, isolated build 61388 fixture: `diff_r3d_u9b_rem`, `u9a`, `u9b`, `
 All six Cell visibility mutations were detected. Export and thunk checks passed for all 2,500 entries.
 The six affected exported vtables matched; the same 39 other tables differed as in batch 11.
 No in-game run. The README now counts Render3DCore as partial until its runtime dependencies are removed.
+
+## 2026-12-29 — Render3DCore_7c: standalone Win32 runtime
+
+Removed the remaining calls and data lookups in the original Render3DCore module. This includes
+portal traversal and cameras, Particle volumes, material caches and stages, MultiPass tables and
+programs, plugin factories, solid collisions and the oriented-box fitter. The `animatedLit` shader
+is now staged once from the user's build 61388 fixture with `tools/extract_animated_lit.py`.
+
+The background delete queue now reuses `FastDynamicArray`: a recycled second block could retain
+its old count and write beyond its 13 entries. The test drains and refills 14 and 27 entries.
+The child ViewPoint test checks the untouched pixel-size field on identically seeded storage rather
+than comparing unrelated heap bytes.
+
+Win32 Release: 31 affected differential executables, 2,730,867 checks, zero mismatches (10,208
+NaN-payload-only differences). The two [standalone runs](notes/agents/cutover.md) passed 299 checks
+without the renamed original. All 2,500 exports and thunk checks passed, no import of the original,
+and all three portal mutations were caught. The vtable comparison still flags the same 39 names.
+This does not validate an in-game route or x64; the x86-only math is tracked in `PORT_PLAN.md`.
