@@ -129,14 +129,10 @@ bool ViewPortParticle::CheckVisible(const ViewPoint& view)
 {
     const unsigned int mask = *reinterpret_cast<unsigned int*>(
         reinterpret_cast<char*>(*reinterpret_cast<void* const*>(reinterpret_cast<char const*>(&view) + 0x18)) + 0x50);
-    if ((renderFlags & mask) != 0 && (flags & 2) != 0) {
-        void* const bv = boundingVolume;
-        using FnIsWithin = bool(__cdecl*)(void*, const ViewPoint*);
-        if (reinterpret_cast<FnIsWithin>((*reinterpret_cast<void***>(bv))[8 / 4])(bv, &view)) {
-            SetVisited();
-            SetLastCulledFrame(view.CurrentFrame());
-            return true;
-        }
+    if ((renderFlags & mask) != 0 && (flags & 2) != 0 && boundingVolume->IsWithinView(view)) {
+        SetVisited();
+        SetLastCulledFrame(view.CurrentFrame());
+        return true;
     }
     return false;
 }

@@ -10,36 +10,15 @@
 #include <jet/Geometry.h>
 #include "SimpleRemain.h"
 
-#include <windows.h>
-#include <tlhelp32.h>
-
 #include <cstring>
 #include <cstdio>
-#include <cwchar>
 #include <new>
-#include <typeinfo>
 
 namespace Jet {
 
 namespace {
 
 using namespace SolidsDetail;
-
-HMODULE OrigModule()
-{
-    static HMODULE module = [] {
-        HMODULE m = GetModuleHandleA("Render3DCore_7c_orig.dll");
-        return m ? m : LoadLibraryA("Render3DCore_7c_orig.dll");
-    }();
-    return module;
-}
-
-template <class F>
-F OrigProc(const char* name)
-{
-    HMODULE m = OrigModule();
-    return m ? reinterpret_cast<F>(GetProcAddress(m, name)) : nullptr;
-}
 
 float X87CopyRet(float x)
 {
@@ -599,64 +578,6 @@ RenderingCacheManager* CacheManager(RenderKernel* kernel)
     return reinterpret_cast<RenderingCacheManager*>(reinterpret_cast<unsigned char*>(kernel) + 0x6c);
 }
 
-// The retail hit tests cast the camera's scene (an Element*) to Particle with msvcr80's __RTDynamicCast
-// against the module's own RTTI descriptors (Element 0x100c1260, Particle 0x100c127c). The runtime compares
-// the descriptors it walks against the two passed pointers, so the pair has to come from the module that
-// built the object: this module's pair for our objects and the renamed original's pair for its own (the
-// differential fixture drives both). An object from any other module (trainz.exe) fails both attempts, which
-// is what the retail body does with its own pair.
-using DynamicCastFn = void* (__cdecl*)(void*, long, void*, void*, int);
-
-DynamicCastFn LegacyDynamicCast()
-{
-    // the retail body calls msvcr80's walker; our own CRT's copy is the fallback outside the game process
-    static DynamicCastFn cast = []() -> DynamicCastFn {
-        HMODULE crt = GetModuleHandleA("msvcr80.dll");
-        if (crt == nullptr) {
-            // SxS can load the legacy CRT in a different activation context
-            const HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, GetCurrentProcessId());
-            if (snapshot != INVALID_HANDLE_VALUE) {
-                MODULEENTRY32W entry{};
-                entry.dwSize = sizeof entry;
-                for (BOOL ok = Module32FirstW(snapshot, &entry); ok; ok = Module32NextW(snapshot, &entry)) {
-                    if (_wcsicmp(entry.szModule, L"msvcr80.dll") == 0) {
-                        crt = entry.hModule;
-                        break;
-                    }
-                }
-                CloseHandle(snapshot);
-            }
-        }
-        if (crt)
-            if (FARPROC fn = GetProcAddress(crt, "__RTDynamicCast")) return reinterpret_cast<DynamicCastFn>(fn);
-        if (HMODULE ours = GetModuleHandleA("vcruntime140.dll"))
-            if (FARPROC fn = GetProcAddress(ours, "__RTDynamicCast")) return reinterpret_cast<DynamicCastFn>(fn);
-        return nullptr;
-    }();
-    return cast;
-}
-
-void* CastToParticle(Element* element, void* elementDesc, void* particleDesc)
-{
-    if (element == nullptr || elementDesc == nullptr) return nullptr;
-    DynamicCastFn cast = LegacyDynamicCast();
-    return cast ? cast(element, 0, elementDesc, particleDesc, 0) : nullptr;
-}
-
-Particle* AsParticle(Element* element)
-{
-    if (element == nullptr) return nullptr;
-    void* ourElement = const_cast<void*>(static_cast<const void*>(&typeid(Element)));
-    void* ourParticle = const_cast<void*>(static_cast<const void*>(&typeid(Particle)));
-    if (void* p = CastToParticle(element, ourElement, ourParticle)) return static_cast<Particle*>(p);
-    HMODULE orig = OrigModule();
-    if (orig == nullptr) return nullptr;
-    // the original's Element/Particle TypeDescriptors (image RVAs 0xc1260 / 0xc127c, not exported)
-    auto* origElement = reinterpret_cast<void*>(reinterpret_cast<char*>(orig) + 0xc1260);
-    auto* origParticle = reinterpret_cast<void*>(reinterpret_cast<char*>(orig) + 0xc127c);
-    return static_cast<Particle*>(CastToParticle(element, origElement, origParticle));
-}
-
 }  // namespace
 
 // 0x10073550: cache begin, then the clipped viewport record, the depth/alpha defaults and the 3D projection.
@@ -739,7 +660,7 @@ void __cdecl ViewPort::Render()
     reinterpret_cast<ViewPoint*>(viewPoint)->Render(*this);
 }
 
-// 0x10073b40: ray-cast the camera's scene root when the near distance is zero (or a NaN) and return the hit.
+// 0x10073b40: ray-cast the camera's scene root unless the near distance is exactly zero.
 Element* __cdecl ViewPort::GetElementAt(const Vector2& point)
 {
     Camera* cam = camera;
@@ -748,7 +669,7 @@ Element* __cdecl ViewPort::GetElementAt(const Vector2& point)
     // near distance is unordered and continues, like every other compare in these bodies)
     const float nearDistance = *reinterpret_cast<const float*>(reinterpret_cast<const char*>(cam) + 0x140);
     if (nearDistance == 0.0f) return nullptr;
-    Particle* root = AsParticle(cam->GetScene());
+    Particle* root = dynamic_cast<Particle*>(cam->GetScene());
     if (root == nullptr) return nullptr;
     const Ray ray = cam->GetRay(point.x, point.y);
     CollisionResult result{nullptr, {}, 100000.0f};
@@ -760,7 +681,7 @@ Element* __cdecl ViewPort::GetElementAt(const Vector2& point)
 void __cdecl ViewPort::GetAllWithin(const Vector2& a, const Vector2& b, ElementPtrList& elements)
 {
     Camera* cam = camera;
-    Particle* root = cam ? AsParticle(cam->GetScene()) : nullptr;
+    Particle* root = cam ? dynamic_cast<Particle*>(cam->GetScene()) : nullptr;
     if (root == nullptr) return;
     PlaneList planes;
     cam->GetClippingPlanes(a.x, a.y, b.x, b.y, planes);

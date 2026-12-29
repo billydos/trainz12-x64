@@ -3,8 +3,8 @@
 //
 // Both modules work on the same object addresses (the buffers are reused between the two runs), so the raw object
 // bytes, including the self pointers in the embedded bounding volume and the child/sibling links, can be compared
-// directly. The only excluded bytes are the object's own vftable pointer. Every method is called through
-// GetProcAddress on identical inputs; the awkward rounds include signed zero, infinities and quiet/signalling NaNs.
+// directly. Each vftable must match its module's export. The awkward rounds include signed zero, infinities
+// and quiet/signalling NaNs.
 //
 // usage: diff_r3d_u9a.exe <dir with Render3DCore_7c.dll, Render3DCore_7c_orig.dll and the Jet modules> [rounds]
 #include <windows.h>
@@ -189,28 +189,35 @@ static bool SameBytes(const void* a, const void* b, size_t n)
     return std::memcmp(a, b, n) == 0;
 }
 
-static bool IsImagePointer(int side, uint32_t v)
-{
-    const uintptr_t base = reinterpret_cast<uintptr_t>(mod[side]);
-    const IMAGE_DOS_HEADER* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
-    if (dos->e_magic != IMAGE_DOS_SIGNATURE) return false;
-    const IMAGE_NT_HEADERS* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + dos->e_lfanew);
-    return v >= base && v < base + nt->OptionalHeader.SizeOfImage;
-}
+struct Tables {
+    void* particle;
+    void* viewport;
+    void* box;
+    void* base;
+    void* sphere;
+};
+static Tables tables[2];
 
-// compare an object; words that point into either module (the object's vftable and the embedded volume's sphere
-// vftable) are module specific, everything else is compared raw
-static void CheckObj(const void* a, const void* b, size_t size, const char* what)
+static void CheckObj(const unsigned char* x, const unsigned char* y, size_t size, const char* what, bool destroyed = false)
 {
-    const unsigned char* x = static_cast<const unsigned char*>(a);
-    const unsigned char* y = static_cast<const unsigned char*>(b);
+    for (int s = 0; s < 2; ++s) {
+        const unsigned char* p = s ? y : x;
+        const Tables& t = tables[s];
+        if (!destroyed) {
+            const void* expected = size == kViewSize ? t.viewport : t.particle;
+            Check(SameBytes(p, &expected, 4), "particle vftable");
+        }
+        Check(SameBytes(p + 0x50, destroyed ? &t.base : &t.box, 4), "embedded volume vftable");
+        Check(SameBytes(p + 0x58, &t.sphere, 4), "embedded sphere vftable");
+    }
+    // The final Element vftable is imported from the same RenderSystem by both DLLs.
     bool ok = true;
     for (size_t i = 0; i + 4 <= size; i += 4) {
+        if ((!destroyed && i == 0) || i == 0x50 || i == 0x58) continue;
         uint32_t u, v;
         std::memcpy(&u, x + i, 4);
         std::memcpy(&v, y + i, 4);
         if (u == v) continue;
-        if (IsImagePointer(0, u) && IsImagePointer(1, v)) continue;
         std::printf("%s first diff +0x%x ours=%08x orig=%08x\n", what, static_cast<unsigned>(i), u, v);
         ok = false;
         break;
@@ -234,7 +241,6 @@ static void CheckBytes(const void* a, const void* b, size_t n, const char* what)
         std::memcpy(&u, x + i, 4);
         std::memcpy(&v, y + i, 4);
         if (u == v) continue;
-        if (IsImagePointer(0, u) && IsImagePointer(1, v)) continue;
         if (IsNaNBits(u) && IsNaNBits(v)) continue;
         std::printf("%s first diff +0x%x ours=%08x orig=%08x\n", what, static_cast<unsigned>(i), u, v);
         ok = false;
@@ -452,6 +458,9 @@ static Api a[2];
 static void LoadApi(int s)
 {
     Api& q = a[s];
+    tables[s] = {Proc<void*>(s, "??_7Particle@Jet@@6B@"), Proc<void*>(s, "??_7ViewPortParticle@Jet@@6B@"),
+                 Proc<void*>(s, "??_7ParticleAxisAlignedBoundingBox@Jet@@6B@"),
+                 Proc<void*>(s, "??_7ParticleBoundingVolume@Jet@@6B@"), Proc<void*>(s, "??_7Sphere@Jet@@6B@")};
     q.ctor0 = Proc<void(__thiscall*)(void*)>(s, "??0Particle@Jet@@QAE@XZ");
     q.ctorCopy = Proc<void(__thiscall*)(void*, const void*)>(s, "??0Particle@Jet@@QAE@ABV01@@Z");
     q.assign = Proc<void*(__thiscall*)(void*, const void*)>(s, "??4Particle@Jet@@QAEAAV01@ABV01@@Z");
@@ -687,6 +696,7 @@ static void RunBounds(int s, bool awkward)
     obox = *a[s].getOrientedBox(o, true);
     a[s].getGlobalSphere(o, &global, true);
     center = *a[s].getGlobalSphereCenter(o, true);
+    Check(sphere.vtable == tables[s].sphere && global.vtable == tables[s].sphere, "bounding sphere vftables");
 
     unsigned char out[0x100];
     std::memset(out, 0, sizeof out);
@@ -906,6 +916,13 @@ static void RunCopyAssign(int s, bool awkward)
     a[s].setOrientation(src, sc.rot);
     a[s].setEnabled(src, true);
     a[s].setCullSizeCheck(src, true);
+    std::memcpy(nodes[0] + 0xf0, &sc.ob, sizeof sc.ob);
+    if (awkward) {
+        // The setters would already quiet these. The copy constructor moves position but assignment loads it via x87.
+        const uint32_t signalling = 0x7fa12345u;
+        std::memcpy(nodes[0] + 0x2c, &signalling, 4);
+        std::memcpy(nodes[0] + 0x38, &signalling, 4);
+    }
 
     a[s].ctorCopy(dst, src);
     a[s].setName(other, Name(2));
@@ -935,6 +952,7 @@ static void RunViewPort(int s, bool awkward)
     }
     const unsigned long flags = a[s].vpGetRenderFlags(o);
     Check(flags == 1, "render flags default");
+    a[s].vpDtor(o);
 }
 
 static void RunWithin(int s, bool awkward)
@@ -1015,6 +1033,16 @@ static void RunWithin(int s, bool awkward)
     a[s].dtor(c3);
 }
 
+static void CheckClonedBox(int s, const void* host, const void* source)
+{
+    auto* p = static_cast<const unsigned char*>(host);
+    auto* box = *reinterpret_cast<const unsigned char* const*>(p + 0x4c);
+    Check(box && box != p + 0x50 && SameBytes(box, &tables[s].box, 4) &&
+              SameBytes(box + 8, &tables[s].sphere, 4) && SameBytes(box + 0x98, &host, 4) &&
+              SameBytes(box + 0xa0, static_cast<const unsigned char*>(source) + 0xf0, sizeof(OBox)),
+          "independent bounding box, host and local shape");
+}
+
 static void RunClone(int s, bool awkward)
 {
     ZeroObjects(4);
@@ -1040,6 +1068,7 @@ static void RunClone(int s, bool awkward)
     // Add(hostName, child) must attach to the named descendant, not to the root
     a[s].setName(target, Name(4));
     const bool namedAdd = a[s].addNamed2(src, Name(2), target);
+    reinterpret_cast<OBox*>(nodes[0] + 0xf0)->extents = {2, 3, 4};
 
     void* clone = a[s].createInstance(src);
     unsigned char out[0x200];
@@ -1048,6 +1077,7 @@ static void RunClone(int s, bool awkward)
     const bool have = clone != nullptr;
     std::memcpy(out + at, &have, 1); at += 4;
     if (clone) {
+        CheckClonedBox(s, clone, src);
         const unsigned char* b = static_cast<unsigned char*>(clone);
         std::memcpy(out + at, b + 0x24, 4); at += 4;   // cell node (null)
         std::memcpy(out + at, b + 0x28, 4); at += 4;   // name node
@@ -1073,7 +1103,8 @@ static void RunClone(int s, bool awkward)
         std::memcpy(out + at, childNames, sizeof childNames); at += sizeof childNames;
         const int id = a[s].getID(clone);
         std::memcpy(out + at, &id, 4); at += 4;
-        a[s].dtor(clone);  // heap object: the children clones are heap too
+        using Delete = void(__thiscall*)(void*, int);
+        reinterpret_cast<Delete>((*reinterpret_cast<void***>(clone))[0])(clone, 1);
     }
 
     // the named add changed the target's parent to c1
@@ -1143,18 +1174,24 @@ static void RunClasses(int s, bool awkward)
     a[s].setName(vp2, Name(2));
     a[s].vpSetRenderFlags(vp1, 0x2u);
     a[s].vpSetRenderFlags(vp2, 0x8u);
+    reinterpret_cast<OBox*>(nodes[0] + 0xf0)->extents = {1, 2, 3};
+    reinterpret_cast<OBox*>(nodes[1] + 0xf0)->extents = {4, 5, 6};
 
     a[s].aliasCtor(alias, vp1);
+    CheckClonedBox(s, alias, vp1);
     const void* aliasTo1 = a[s].aliasGetAliasTo(alias);
     const int aliasId = a[s].aliasGetID(alias);
     const unsigned long aliasFlags = a[s].vpGetRenderFlags(alias);
     const unsigned vp1Count = *reinterpret_cast<unsigned*>(static_cast<unsigned char*>(vp1) + 0x130);
     void* vp1Alias = *reinterpret_cast<void**>(*reinterpret_cast<void**>(static_cast<unsigned char*>(vp1) + 0x138));
     a[s].aliasSetAliasTo(alias, vp2);
+    CheckClonedBox(s, alias, vp2);
     const unsigned vp1CountAfter = *reinterpret_cast<unsigned*>(static_cast<unsigned char*>(vp1) + 0x130);
     const unsigned vp2CountAfter = *reinterpret_cast<unsigned*>(static_cast<unsigned char*>(vp2) + 0x130);
     const void* aliasTo2 = a[s].aliasGetAliasTo(alias);
     a[s].aliasDtor(alias);
+    Check(!*reinterpret_cast<void**>(nodes[2] + 0x4c) && SameBytes(nodes[2] + 0x50, &tables[s].base, 4),
+          "alias destructor releases external volume and destroys embedded box");
     const unsigned vp2CountFinal = *reinterpret_cast<unsigned*>(static_cast<unsigned char*>(vp2) + 0x130);
 
     // ViewPortParticle copy and assignment
@@ -1469,6 +1506,13 @@ static void RunVtable(int s)
     ZeroObjects();
     a[s].ctor0(nodes[0]);
     void** vt = *reinterpret_cast<void***>(nodes[0]);
+    void** box = *reinterpret_cast<void***>(nodes[0] + 0x50);
+    Check(box == tables[s].box, "particle bounding box table");
+    Check(box[2] == Proc<void*>(s, "?IsWithinView@ParticleAxisAlignedBoundingBox@Jet@@UBA_NABVViewPoint@2@@Z"),
+          "bounding box visibility slot");
+    Check(box[13] == Proc<void*>(s, "?CreateInstance@ParticleAxisAlignedBoundingBox@Jet@@UBAPAVParticleBoundingVolume@2@"
+                                    "PAVParticle@2@@Z"),
+          "bounding box clone slot");
     const char* slots[48] = {
         "??1Particle@Jet@@UAE@XZ",
         nullptr, nullptr,
@@ -1559,12 +1603,15 @@ int main(int argc, char** argv)
     }
     for (int s = 0; s < 2; ++s) LoadApi(s);
 
+    Check(tables[0].box != tables[1].box && tables[0].base != tables[1].base && tables[0].sphere != tables[1].sphere,
+          "bounding volume tables are not forwarded");
+
     for (int r = 0; r < rounds; ++r) {
         const bool awkward = (r % 7) == 6;
         MakeScenario(awkward);
         for (int s = 0; s < 2; ++s) RunCtor(s, awkward);
         CheckObj(snapOurs, snapOrig, kObjSize, "ctor");
-        CheckObj(snapOurs + sizeof buffer, snapOrig + sizeof buffer, kObjSize, "dtor");
+        CheckObj(snapOurs + sizeof buffer, snapOrig + sizeof buffer, kObjSize, "dtor", true);
 
         for (int s = 0; s < 2; ++s) RunMethods(s, awkward);
         CheckObj(snapOurs, snapOrig, kObjSize, "setters");
@@ -1612,7 +1659,6 @@ int main(int argc, char** argv)
 
         for (int s = 0; s < 2; ++s) RunViewPort(s, awkward);
         CheckObj(snapOurs, snapOrig, kViewSize, "viewport particle");
-        for (int s = 0; s < 2; ++s) a[s].vpDtor(nodes[0]);
     }
 
     for (int s = 0; s < 2; ++s) RunVtable(s);

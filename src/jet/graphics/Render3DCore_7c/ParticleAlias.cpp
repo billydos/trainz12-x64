@@ -88,12 +88,7 @@ void ParticleAlias::AssumeIdentity(ViewPortParticle* target)
     if (!target) return;
 
     renderFlags = target->GetRenderFlags();
-
-    void* const bv = *reinterpret_cast<void**>(reinterpret_cast<char*>(target) + 0x4c);
-    using FnCreate = void*(__cdecl*)(void*, Particle*);
-    void* const volume = reinterpret_cast<FnCreate>((*reinterpret_cast<void***>(bv))[0x34 / 4])(bv, this);
-    SetBoundingVolume(reinterpret_cast<ParticleBoundingVolume*>(volume));
-
+    SetBoundingVolume(target->boundingVolume->CreateInstance(this));
     target->AddAlias(this);
 }
 
@@ -107,18 +102,12 @@ void ParticleAlias::InitInstance(ParticleAlias& instance) const
 // 0x50370 ParticleAlias::CheckVisible(const ViewPoint&)
 bool ParticleAlias::CheckVisible(const ViewPoint& view)
 {
-    if (aliasTarget && !aliasTarget->IsVisited() && (flags & 2) != 0) {
-        void* const bv = boundingVolume;
-        using FnIsWithin = bool(__cdecl*)(void*, const ViewPoint*);
-        if (reinterpret_cast<FnIsWithin>((*reinterpret_cast<void***>(bv))[8 / 4])(bv, &view)) {
-            SetVisited();
-            SetLastCulledFrame(view.CurrentFrame());
-            aliasTarget->SetVisited();
-            aliasTarget->SetLastCulledFrame(view.CurrentFrame());
-            return true;
-        }
-    }
-    return false;
+    if (!aliasTarget || aliasTarget->IsVisited() || !(flags & 2) || !boundingVolume->IsWithinView(view)) return false;
+    SetVisited();
+    SetLastCulledFrame(view.CurrentFrame());
+    aliasTarget->SetVisited();
+    aliasTarget->SetLastCulledFrame(view.CurrentFrame());
+    return true;
 }
 
 // 0x50400 ParticleAlias::Cull(ViewPoint&, const Matrix4&)

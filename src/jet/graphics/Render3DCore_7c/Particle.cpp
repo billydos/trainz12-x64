@@ -2,14 +2,12 @@
 //
 // The object is 0x12c bytes; see Render3DCoreParticle.h for the offsets. Most members are __cdecl (this on the stack),
 // constructors/assignment are __thiscall and the virtuals are __cdecl as their U** names and the call sites show.
-// The embedded bounding volume uses U3's constructors and the original's vtables. Float expressions keep
-// the assembly's operand order (SSE for vector maths, x87 for copies that quiet a signalling NaN).
+// Float expressions keep the assembly's operand order (SSE for vector maths, x87 for copies that quiet a
+// signalling NaN).
 #include <jet/Render3DCoreBounds.h>
 #include <jet/Render3DCoreLines.h>
 #include <jet/Render3DCoreScene.h>
 #include "SimpleRemain.h"
-
-#include <windows.h>
 
 #include <cstddef>
 #include <cstring>
@@ -68,47 +66,21 @@ float fneg(float x)
     return fsub(0.0f, x);
 }
 
-// a float through fld/fstp: a signalling NaN gets its quiet bit, no other bit changes
-float X87Copy(float f)
+using BoundsDetail::CopyX87;
+
+void CopyX87(Vector3& dst, const Vector3& src)
 {
-    unsigned int u;
-    std::memcpy(&u, &f, 4);
-    if ((u & 0x7f800000u) == 0x7f800000u && (u & 0x007fffffu) && !(u & 0x00400000u))
-        u |= 0x00400000u;
-    std::memcpy(&f, &u, 4);
-    return f;
+    CopyX87(dst.x, src.x);
+    CopyX87(dst.y, src.y);
+    CopyX87(dst.z, src.z);
 }
 
-void CopyX87(float& d, float s)
+void CopyX87(Quaternion& dst, const Quaternion& src)
 {
-    d = X87Copy(s);
-}
-
-HMODULE OrigModule()
-{
-    static HMODULE module = [] {
-        HMODULE m = GetModuleHandleA("Render3DCore_7c_orig.dll");
-        return m ? m : LoadLibraryA("Render3DCore_7c_orig.dll");
-    }();
-    return module;
-}
-
-// ---- the embedded ParticleBoundingVolume (U3) ---------------------------------------------------------------
-
-// The bounding volume is U3's class; its constructors, assignment and change notifications are local bodies.
-void BvConstruct(void* bv, Particle* host)
-{
-    ::new (bv) ParticleBoundingVolume(host);
-}
-
-void BvConstructCopy(void* bv, const void* source)
-{
-    ::new (bv) ParticleBoundingVolume(*static_cast<const ParticleBoundingVolume*>(source));
-}
-
-void BvAssign(void* bv, const void* source)
-{
-    *static_cast<ParticleBoundingVolume*>(bv) = *static_cast<const ParticleBoundingVolume*>(source);
+    CopyX87(dst.x, src.x);
+    CopyX87(dst.y, src.y);
+    CopyX87(dst.z, src.z);
+    CopyX87(dst.w, src.w);
 }
 
 void BvRecalculateGlobalPosition(void* bv)
@@ -141,24 +113,6 @@ void BvSetPositionOrientationChanged(void* bv, const Vector3& oldPosition, const
 {
     static_cast<ParticleBoundingVolume*>(bv)->SetPositionOrientationChanged(oldPosition, newPosition, oldOrientation,
                                                                              newOrientation);
-}
-
-void* AabbVftable()
-{
-    static void* table = [] {
-        HMODULE m = OrigModule();
-        return m ? GetProcAddress(m, "??_7ParticleAxisAlignedBoundingBox@Jet@@6B@") : nullptr;
-    }();
-    return table;
-}
-
-void* BvBaseVftable()
-{
-    static void* table = [] {
-        HMODULE m = OrigModule();
-        return m ? GetProcAddress(m, "??_7ParticleBoundingVolume@Jet@@6B@") : nullptr;
-    }();
-    return table;
 }
 
 // the bounding volume's virtual slots are __cdecl with `this` as the first argument
@@ -195,24 +149,6 @@ void BvRecalculateOrientedBoxVolume(void* bv)
 {
     using Fn = void(__cdecl*)(void*);
     reinterpret_cast<Fn>(BvTable(bv)[0x48 / 4])(bv);
-}
-
-void* BvCreateInstance(void* bv, Particle* host)
-{
-    using Fn = void*(__cdecl*)(void*, Particle*);
-    return reinterpret_cast<Fn>(BvTable(bv)[0x34 / 4])(bv, host);
-}
-
-void BvDelete(void* bv)
-{
-    using Fn = void(__thiscall*)(void*, int);
-    reinterpret_cast<Fn>(BvTable(bv)[0])(bv, 1);
-}
-
-bool BvIsWithinView(void* bv, const ViewPoint& view)
-{
-    using Fn = bool(__cdecl*)(void*, const ViewPoint*);
-    return reinterpret_cast<Fn>(BvTable(bv)[8 / 4])(bv, &view);
 }
 
 // U1c's OrientedBox owns both transforms. The local bodies differ from the original only in NaN payload bits.
@@ -391,41 +327,23 @@ float* BvOrientation(void* bv)
 }  // namespace
 
 // ==== 0x1004def0 Particle::Particle()
-Particle::Particle()
+Particle::Particle() : cellNode(nullptr), embeddedVolume(this)
 {
-    // the base constructors zero visited/lastCulledFrame and the six tree links; the original writes them again
-    cellNode = nullptr;
-    name = PString();
     flags |= 3;  // the original only ORs the two low bits, whatever the padding held
-
-    BvConstruct(volumeStore, this);
-    *reinterpret_cast<void**>(volumeStore) = AabbVftable();
-
-    AxisAlignedBox empty;
-    empty.min = Vector3{0.0f, 0.0f, 0.0f};
-    empty.max = Vector3{0.0f, 0.0f, 0.0f};
-    new (&orientedBox) OrientedBox(empty);
-
-    *reinterpret_cast<int*>(volumeStore + 0x9c) = 1;
     orientation = Quaternion{0.0f, 0.0f, 0.0f, 1.0f};
     position = Vector3{0.0f, 0.0f, 0.0f};
-    boundingVolume = reinterpret_cast<ParticleBoundingVolume*>(volumeStore);
+    boundingVolume = &embeddedVolume;
 }
 
 // ==== 0x10006d80 Particle::Particle(const Particle&)
-Particle::Particle(const Particle& o) : Element(o), ITree<Particle>()
+Particle::Particle(const Particle& o)
+    : Element(o), ITree<Particle>(), cellNode(o.cellNode), name(o.name), position(o.position),
+      boundingVolume(o.boundingVolume), embeddedVolume(o.embeddedVolume)
 {
-    cellNode = o.cellNode;
-    name = o.name;
-    position = o.position;
-    orientation = o.orientation;
+    // The box and active pointer retain the source host. Only the quaternion goes through x87 here.
+    CopyX87(orientation, o.orientation);
     flags = static_cast<unsigned char>((flags ^ ((flags ^ o.flags) & 1)));
     flags = static_cast<unsigned char>((o.flags ^ flags) & 2 ^ flags);
-    boundingVolume = o.boundingVolume;  // the original copies the source pointer, it is not re-pointed here
-
-    BvConstructCopy(volumeStore, o.volumeStore);
-    *reinterpret_cast<void**>(volumeStore) = AabbVftable();
-    new (&orientedBox) OrientedBox(o.orientedBox);
 }
 
 // ==== 0x4dfb0 Particle::~Particle()
@@ -435,14 +353,10 @@ Particle::~Particle()
 
     if (_parent) _parent->Remove(this);
 
-    ParticleBoundingVolume* const embedded = reinterpret_cast<ParticleBoundingVolume*>(volumeStore);
-    if (boundingVolume != embedded) {
-        if (boundingVolume) BvDelete(boundingVolume);
+    if (boundingVolume != &embeddedVolume) {
+        delete boundingVolume;
         boundingVolume = nullptr;
     }
-    *reinterpret_cast<void**>(volumeStore) = BvBaseVftable();
-
-    ITree<Particle>::DeleteAll();  // anything left (normally nothing) goes through the virtual destructor
 }
 
 // ==== 0x6ec0 Particle::operator=(const Particle&)
@@ -457,13 +371,12 @@ Particle& Particle::operator=(const Particle& o)
     _prev = o._prev;
     cellNode = o.cellNode;
     name = o.name;
-    position = o.position;
-    orientation = o.orientation;
+    CopyX87(position, o.position);
+    CopyX87(orientation, o.orientation);
     flags = static_cast<unsigned char>((flags ^ ((flags ^ o.flags) & 1)));
     flags = static_cast<unsigned char>((o.flags ^ flags) & 2 ^ flags);
     boundingVolume = o.boundingVolume;
-    BvAssign(volumeStore, o.volumeStore);
-    orientedBox = o.orientedBox;
+    embeddedVolume = o.embeddedVolume;
     return *this;
 }
 
@@ -539,9 +452,7 @@ const Vector3& Particle::GetPosition() const
 void Particle::SetPosition(const Vector3& value)
 {
     BvSetPositionChanged(boundingVolume, position, value);
-    CopyX87(position.x, value.x);
-    CopyX87(position.y, value.y);
-    CopyX87(position.z, value.z);
+    CopyX87(position, value);
 }
 
 // 0x7190 Particle::GetPositionXY() const
@@ -576,23 +487,15 @@ const Quaternion& Particle::GetOrientation() const
 void Particle::SetOrientation(const Quaternion& value)
 {
     BvSetOrientationChanged(boundingVolume, orientation, value);
-    CopyX87(orientation.x, value.x);
-    CopyX87(orientation.y, value.y);
-    CopyX87(orientation.z, value.z);
-    CopyX87(orientation.w, value.w);
+    CopyX87(orientation, value);
 }
 
 // 0x7260 Particle::SetReferenceFrame(const Vector3&, const Quaternion&)
 void Particle::SetReferenceFrame(const Vector3& pos, const Quaternion& rot)
 {
     BvSetPositionOrientationChanged(boundingVolume, position, pos, orientation, rot);
-    CopyX87(position.x, pos.x);
-    CopyX87(position.y, pos.y);
-    CopyX87(position.z, pos.z);
-    CopyX87(orientation.x, rot.x);
-    CopyX87(orientation.y, rot.y);
-    CopyX87(orientation.z, rot.z);
-    CopyX87(orientation.w, rot.w);
+    CopyX87(position, pos);
+    CopyX87(orientation, rot);
 }
 
 // 0x72c0 Particle::SetRawOrientation(const Quaternion&)
@@ -773,15 +676,13 @@ Sphere Particle::GetGlobalBoundingSphere(bool recalculate) const
     result.center.x = *reinterpret_cast<float*>(static_cast<char*>(bv) + 0x0c);
     result.center.y = *reinterpret_cast<float*>(static_cast<char*>(bv) + 0x10);
     result.center.z = *reinterpret_cast<float*>(static_cast<char*>(bv) + 0x14);
-    result.radius = X87Copy(*reinterpret_cast<float*>(static_cast<char*>(bv) + 0x18));
+    CopyX87(result.radius, static_cast<ParticleBoundingVolume*>(bv)->sphere.radius);
 
     bv = boundingVolume;
     if (recalculate && (*reinterpret_cast<unsigned char*>(static_cast<char*>(bv) + 4) & 3))
         BvRecalculateSphereGlobalCenter(bv);
 
-    CopyX87(result.center.x, *reinterpret_cast<float*>(static_cast<char*>(bv) + 0x1c));
-    CopyX87(result.center.y, *reinterpret_cast<float*>(static_cast<char*>(bv) + 0x20));
-    CopyX87(result.center.z, *reinterpret_cast<float*>(static_cast<char*>(bv) + 0x24));
+    CopyX87(result.center, static_cast<ParticleBoundingVolume*>(bv)->globalSphereCenter);
     return result;
 }
 
@@ -792,14 +693,12 @@ void Particle::GetGlobalBoundingSphere(Sphere& result, bool recalculate) const
     if (recalculate && (*reinterpret_cast<unsigned char*>(static_cast<char*>(bv) + 4) & 2))
         BvRecalculateSphereVolume(bv);
 
-    result.radius = X87Copy(*reinterpret_cast<float*>(static_cast<char*>(bv) + 0x18));
+    CopyX87(result.radius, static_cast<ParticleBoundingVolume*>(bv)->sphere.radius);
     bv = boundingVolume;
     if (recalculate && (*reinterpret_cast<unsigned char*>(static_cast<char*>(bv) + 4) & 3))
         BvRecalculateSphereGlobalCenter(bv);
 
-    CopyX87(result.center.x, *reinterpret_cast<float*>(static_cast<char*>(bv) + 0x1c));
-    CopyX87(result.center.y, *reinterpret_cast<float*>(static_cast<char*>(bv) + 0x20));
-    CopyX87(result.center.z, *reinterpret_cast<float*>(static_cast<char*>(bv) + 0x24));
+    CopyX87(result.center, static_cast<ParticleBoundingVolume*>(bv)->globalSphereCenter);
 }
 
 // 0x7770 Particle::GetGlobalBoundingSphereCenter(bool) const
@@ -893,12 +792,9 @@ const ParticleBoundingVolume* Particle::GetBoundingVolume() const
 // 0x7b00 Particle::SetBoundingVolume(ParticleBoundingVolume*)
 bool Particle::SetBoundingVolume(ParticleBoundingVolume* volume)
 {
-    if (!volume) return false;
-    if (*reinterpret_cast<Particle**>(reinterpret_cast<char*>(volume) + 0x98) != this) return false;
-
-    ParticleBoundingVolume* const embedded = reinterpret_cast<ParticleBoundingVolume*>(volumeStore);
-    if (boundingVolume != embedded) {
-        if (boundingVolume) BvDelete(boundingVolume);
+    if (!volume || volume->host != this) return false;
+    if (boundingVolume != &embeddedVolume) {
+        delete boundingVolume;
         boundingVolume = nullptr;
     }
     boundingVolume = volume;
@@ -923,12 +819,10 @@ void Particle::SetParent(Particle* parent)
 // 0x4e0c0 Particle::CheckVisible(const ViewPoint&)
 bool Particle::CheckVisible(const ViewPoint& view)
 {
-    if (flags & 2) {
-        if (BvIsWithinView(boundingVolume, view)) {
-            SetVisited();
-            SetLastCulledFrame(view.CurrentFrame());
-            return true;
-        }
+    if ((flags & 2) && boundingVolume->IsWithinView(view)) {
+        SetVisited();
+        SetLastCulledFrame(view.CurrentFrame());
+        return true;
     }
     return false;
 }
@@ -1636,16 +1530,10 @@ void Particle::InitInstance(Particle& instance) const
     instance.flags = static_cast<unsigned char>((flags ^ instance.flags) & 2 ^ instance.flags);
 
     instance.name = name;
-    CopyX87(instance.orientation.x, orientation.x);
-    CopyX87(instance.orientation.y, orientation.y);
-    CopyX87(instance.orientation.z, orientation.z);
-    CopyX87(instance.orientation.w, orientation.w);
-    CopyX87(instance.position.x, position.x);
-    CopyX87(instance.position.y, position.y);
-    CopyX87(instance.position.z, position.z);
+    CopyX87(instance.orientation, orientation);
+    CopyX87(instance.position, position);
 
-    void* const newVolume = BvCreateInstance(boundingVolume, &instance);
-    instance.SetBoundingVolume(reinterpret_cast<ParticleBoundingVolume*>(newVolume));
+    instance.SetBoundingVolume(boundingVolume->CreateInstance(&instance));
 
     for (Particle* child = _head; child; child = child->_next) {
         Particle* const clone = child->CreateInstance();

@@ -5,20 +5,19 @@
 //   +0x00 vftable (Element), +0x04 visited, +0x08 lastCulledFrame,
 //   +0x0c ITree<Particle> {count, parent, head, tail, next, prev},
 //   +0x24 cell node, +0x28 name, +0x2c position, +0x38 orientation, +0x48 flag byte,
-//   +0x4c bounding volume pointer, +0x50 embedded ParticleAxisAlignedBoundingBox (0xa0),
-//   +0xf0 OrientedBox (0x3c).
+//   +0x4c active bounding volume pointer, +0x50 embedded ParticleAxisAlignedBoundingBox (0xdc)
+//   including its local OrientedBox at +0xf0.
 // Virtual member functions of the original are __cdecl (this is on the stack as the first argument); constructors,
 // the assignment and the private helpers are __thiscall, as their mangled names say.
 //
-// The bounding volume and cell are other units (U3, U9 scene); their objects are addressed through the local
-// classes now: the embedded volume is constructed by U3's ParticleBoundingVolume constructors and the cell by the
-// private CellAxisAlignedBoundingBox in Cell.cpp. Everything marked "U9 scene" moves with that unit.
+// The active volume can be the embedded box or a separate allocation (e.g. Cell's private volume).
 #pragma once
 
 #include <jet/DynamicArray.h>
 #include <jet/FastDynamicArray.h>
 #include <jet/Math.h>
 #include <jet/PString.h>
+#include <jet/Render3DCoreBounds.h>
 #include <jet/Render3DCoreOrientedBox.h>
 #include <jet/Render3DCorePlane.h>
 #include <jet/Render3DCoreSolids.h>
@@ -29,7 +28,6 @@ namespace Jet {
 class Facility;
 class Particle;
 class ParticleAlias;
-class ParticleBoundingVolume;
 class ParticleStructure;
 class ViewPortParticle;
 class AttachmentPoint;
@@ -305,8 +303,7 @@ private:
     unsigned char flags;                      // +0x48: bit 0 cull size check, bit 1 enabled
     unsigned char padding49[3];
     ParticleBoundingVolume* boundingVolume;   // +0x4c
-    unsigned char volumeStore[0xa0];          // +0x50: embedded ParticleAxisAlignedBoundingBox
-    OrientedBox orientedBox;                  // +0xf0
+    ParticleAxisAlignedBoundingBox embeddedVolume;  // +0x50
 };
 JET_LAYOUT32(sizeof(Particle) == 0x12c);
 

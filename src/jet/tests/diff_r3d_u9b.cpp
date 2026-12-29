@@ -3,9 +3,9 @@
 // one process.
 //
 // Both modules run the same scenario on the same static object buffers, so raw bytes (including the self pointers
-// inside the particle bounding volume) can be compared. Only each object's own vftable word and the heap addresses
-// of Cell's node/volume are excluded; Cell's node and volume are compared field by field instead. Awkward rounds use
-// signed zero, infinities and quiet/signalling NaNs (x87 copies quiet a signalling NaN, as the original does).
+// inside the particle bounding volume) can be compared. Vftables are checked against each DLL's exports and
+// private slots; heap-owned boxes and Cell nodes are compared by value. Awkward rounds use signed zero,
+// infinities and quiet/signalling NaNs (x87 copies quiet a signalling NaN, as the original does).
 //
 // usage: diff_r3d_u9b.exe <dir with Render3DCore_7c.dll, Render3DCore_7c_orig.dll and the Jet modules> [rounds]
 #include <windows.h>
@@ -143,7 +143,7 @@ static bool IsImagePointer(int side, uint32_t v)
     return v >= base && v < base + nt->OptionalHeader.SizeOfImage;
 }
 
-static bool ModuleSpecificByteAt(const unsigned char* a, const unsigned char* b, size_t i, size_t n)
+static bool NaNByteAt(const unsigned char* a, const unsigned char* b, size_t i, size_t n)
 {
     for (size_t k = 0; k < 4 && k <= i; ++k) {
         const size_t off = i - k;
@@ -151,7 +151,6 @@ static bool ModuleSpecificByteAt(const unsigned char* a, const unsigned char* b,
         uint32_t u, v;
         std::memcpy(&u, a + off, 4);
         std::memcpy(&v, b + off, 4);
-        if (IsImagePointer(0, u) && IsImagePointer(1, v)) return true;
         const bool un = (u & 0x7f800000u) == 0x7f800000u && (u & 0x007fffffu) != 0;
         const bool vn = (v & 0x7f800000u) == 0x7f800000u && (v & 0x007fffffu) != 0;
         if (un && vn) return true;
@@ -163,7 +162,7 @@ static bool SameBytesMasked(const unsigned char* a, const unsigned char* b, size
 {
     for (size_t i = 0; i < n; ++i) {
         if (a[i] == b[i]) continue;
-        if (ModuleSpecificByteAt(a, b, i, n)) continue;
+        if (NaNByteAt(a, b, i, n)) continue;
         return false;
     }
     return true;
@@ -173,7 +172,7 @@ static void PrintFirstDiff(const unsigned char* a, const unsigned char* b, size_
 {
     for (size_t i = 0; i < n; ++i) {
         if (a[i] == b[i]) continue;
-        if (ModuleSpecificByteAt(a, b, i, n)) continue;
+        if (NaNByteAt(a, b, i, n)) continue;
         std::printf("%s first diff +0x%x ours=%02x orig=%02x\n", what, static_cast<unsigned>(i), a[i], b[i]);
         return;
     }
@@ -217,6 +216,14 @@ static PS TextName(const char* text)
 // ---- module API ----------------------------------------------------------------------------------------------
 
 struct Api {
+    void** boxTable;
+    void* sphereTable;
+    void* pTable;
+    void* apTable;
+    void* portalTable;
+    void* ppTable;
+    void* vpTable;
+    void* mirrorTable;
     void(__thiscall* pCtor0)(void*);
     void(__thiscall* pDtor)(void*);
     void(__cdecl* pSetName)(void*, const PS&);
@@ -353,6 +360,14 @@ static Api a[2];
 static void LoadApi(int s)
 {
     Api& q = a[s];
+    q.boxTable = Proc<void**>(s, "??_7ParticleAxisAlignedBoundingBox@Jet@@6B@");
+    q.sphereTable = Proc<void*>(s, "??_7Sphere@Jet@@6B@");
+    q.pTable = Proc<void*>(s, "??_7Particle@Jet@@6B@");
+    q.apTable = Proc<void*>(s, "??_7AttachmentPoint@Jet@@6B@");
+    q.portalTable = Proc<void*>(s, "??_7Portal@Jet@@6B@");
+    q.ppTable = Proc<void*>(s, "??_7PhysicalPortal@Jet@@6B@");
+    q.vpTable = Proc<void*>(s, "??_7VirtualPortal@Jet@@6B@");
+    q.mirrorTable = Proc<void*>(s, "??_7Mirror@Jet@@6B@");
     q.pCtor0 = Proc<void(__thiscall*)(void*)>(s, "??0Particle@Jet@@QAE@XZ");
     q.pDtor = Proc<void(__thiscall*)(void*)>(s, "??1Particle@Jet@@UAE@XZ");
     q.pSetName = Proc<void(__cdecl*)(void*, const PS&)>(s, "?SetName@Particle@Jet@@UAAXABVPString@2@@Z");
@@ -545,9 +560,27 @@ static void EmitPtr(const void* p)
     Emit(&p, 4);
 }
 
-static void EmitObj(const void* p, size_t size)
+static void EmitBox(const unsigned char* box)
 {
-    Emit(static_cast<const unsigned char*>(p) + 4, size - 4);
+    Check(*reinterpret_cast<void* const*>(box) == a[side].boxTable, "particle bounding box vftable");
+    Check(*reinterpret_cast<void* const*>(box + 8) == a[side].sphereTable, "bounding sphere vftable");
+    Emit(box + 4, 4);
+    Emit(box + 0xc, 0xdc - 0xc);
+}
+
+static void EmitObj(const unsigned char* p, size_t size, const void* table, bool cloned = false)
+{
+    Check(*reinterpret_cast<void* const*>(p) == table, "scene object vftable");
+    Emit(p + 4, 0x4c - 4);
+    if (cloned) {
+        auto* box = *reinterpret_cast<const unsigned char* const*>(p + 0x4c);
+        Check(box && box != p + 0x50 && *reinterpret_cast<void* const*>(box + 0x98) == p, "clone owns its volume");
+        if (box) EmitBox(box);
+    } else {
+        Emit(p + 0x4c, 4);
+    }
+    EmitBox(p + 0x50);
+    Emit(p + 0x12c, size - 0x12c);
 }
 
 static unsigned char o0[0x200], o1[0x200], o2[0x200], o3[0x200], o4[0x200];
@@ -617,9 +650,9 @@ static void RunAttachment(int s)
     a[s].apCtor0(o0);
     a[s].apCtorNH(o1, Name(1), Name(5));
     a[s].apCtorNHPR(o2, Name(2), Name(6), sc.pos, sc.rot);
-    EmitObj(o0, 0x134);
-    EmitObj(o1, 0x134);
-    EmitObj(o2, 0x134);
+    EmitObj(o0, 0x134, a[s].apTable);
+    EmitObj(o1, 0x134, a[s].apTable);
+    EmitObj(o2, 0x134, a[s].apTable);
     Emit(a[s].apGetHostName(o1), 4);
     Emit(a[s].apGetHostName(o2), 4);
     EmitInt(a[s].apGetID(o2));
@@ -649,8 +682,8 @@ static void RunAttachment(int s)
     a[s].apCtorCopy(o1, o0);
     a[s].apCtor0(o2);
     a[s].apAssign(o2, o0);
-    EmitObj(o1, 0x134);
-    EmitObj(o2, 0x134);
+    EmitObj(o1, 0x134, a[s].apTable);
+    EmitObj(o2, 0x134, a[s].apTable);
     // a[s].apDtor(o2);
     // a[s].apDtor(o1);
     a[s].apDtor(o0);
@@ -674,11 +707,11 @@ static void RunAttachment(int s)
     a[s].apInsertAfter(o0, &inserted, target, o3);
     target.node = o2;
     a[s].apInsertBefore(o0, &inserted, target, o4);
-    EmitObj(o0, 0x134);
-    EmitObj(o1, 0x12c);
-    EmitObj(o2, 0x12c);
-    EmitObj(o3, 0x12c);
-    EmitObj(o4, 0x12c);
+    EmitObj(o0, 0x134, a[s].apTable);
+    EmitObj(o1, 0x12c, a[s].pTable);
+    EmitObj(o2, 0x12c, a[s].pTable);
+    EmitObj(o3, 0x12c, a[s].pTable);
+    EmitObj(o4, 0x12c, a[s].pTable);
     Emit(&inserted.node, 4);
     void* const popped = a[s].apPop(o0);
     Emit(&popped, 4);
@@ -690,11 +723,11 @@ static void RunAttachment(int s)
     Emit(&inserted.node, 4);
     void* const removedLast = a[s].apRemove(o0);
     Emit(&removedLast, 4);
-    EmitObj(o0, 0x134);
+    EmitObj(o0, 0x134, a[s].apTable);
     // named add: an empty name adds under the root
     a[s].apAddNamed(o0, Name(0), o4);
-    EmitObj(o0, 0x134);
-    EmitObj(o4, 0x12c);
+    EmitObj(o0, 0x134, a[s].apTable);
+    EmitObj(o4, 0x12c, a[s].pTable);
     a[s].apDtor(o0);
     a[s].pDtor(o1);
     a[s].pDtor(o2);
@@ -748,7 +781,7 @@ static void RunAttachment(int s)
     Emit(&obsPoint2, 4);
     a[s].apCtor0(o2);
     a[s].apInitInstance(o0, o2);
-    EmitObj(o2, 0x134);
+    EmitObj(o2, 0x134, a[s].apTable, true);
     a[s].apDtor(o2);
     a[s].obsDtor(o1);
     a[s].apDtor(o0);
@@ -782,8 +815,8 @@ static void RunAttachment(int s)
     EmitBool(namedAdd);
     const void* const targetParent = *reinterpret_cast<void**>(o2 + 0x10);
     Emit(&targetParent, 4);
-    EmitObj(o3, 0x134);
-    EmitObj(o4, 0x12c);
+    EmitObj(o3, 0x134, a[s].apTable);
+    EmitObj(o4, 0x12c, a[s].pTable);
     // a null PString name adds directly under the root
     a[s].pRemoveChild(o4, o2);
     PS nullName;
@@ -892,7 +925,7 @@ static void RunPortal(int s)
     Seed(o0, sizeof o0);
     Seed(o1, sizeof o1);
     a[s].portalCtor0(o0);
-    EmitObj(o0, 0x134);
+    EmitObj(o0, 0x134, a[s].portalTable);
     EmitInt(static_cast<int>(a[s].portalGetTotal() - total0));
     EmitInt(a[s].portalGetID(o0));
     EmitBool(a[s].portalIsOfType(o0, 13));
@@ -916,9 +949,9 @@ static void RunPortal(int s)
     EmitInt(static_cast<int>(after));
 
     a[s].portalCtorCopy(o1, o0);
-    EmitObj(o1, 0x134);
+    EmitObj(o1, 0x134, a[s].portalTable);
     a[s].portalAssign(o1, o0);
-    EmitObj(o1, 0x134);
+    EmitObj(o1, 0x134, a[s].portalTable);
     // a[s].portalDtor(o1);
     a[s].portalDtor(o0);
     EmitInt(static_cast<int>(a[s].portalGetTotal() - total0));
@@ -930,7 +963,7 @@ static void RunPhysicalPortal(int s)
     Seed(o0, sizeof o0);
     Seed(o1, sizeof o1);
     a[s].ppCtor(o0, o4, sc.size);
-    EmitObj(o0, 0x148);
+    EmitObj(o0, 0x148, a[s].ppTable);
     Emit(a[s].ppGetSize(o0), 8);
     EmitPtr(a[s].ppGetDest(o0));
     EmitPtr(a[s].ppGetDestConst(o0));
@@ -943,9 +976,9 @@ static void RunPhysicalPortal(int s)
     EmitBool(a[s].ppIsOfType(o0, 1));
     EmitBool(a[s].ppIsOfType(o0, 15));
     a[s].ppCtorCopy(o1, o0);
-    EmitObj(o1, 0x148);
+    EmitObj(o1, 0x148, a[s].ppTable);
     a[s].ppAssign(o1, o0);
-    EmitObj(o1, 0x148);
+    EmitObj(o1, 0x148, a[s].ppTable);
     // a[s].ppDtor(o1);
     a[s].ppDtor(o0);
     EmitInt(static_cast<int>(a[s].portalGetTotal() - total0));
@@ -959,27 +992,27 @@ static void RunVirtualMirror(int s)
     Seed(o2, sizeof o2);
     a[s].pCtor0(o2);  // stand-in reference particle
     a[s].vpCtor(o0, o4, sc.size);
-    EmitObj(o0, 0x18c);
+    EmitObj(o0, 0x18c, a[s].vpTable);
     a[s].vpSetRef(o0, o2);
     EmitPtr(a[s].vpGetRef(o0));
     EmitPtr(a[s].vpGetRefConst(o0));
     a[s].vpSetWarp(o0, sc.mat);
-    EmitObj(o0, 0x18c);
+    EmitObj(o0, 0x18c, a[s].vpTable);
     EmitInt(a[s].vpGetID(o0));
     EmitBool(a[s].vpIsOfType(o0, 15));
     EmitBool(a[s].vpIsOfType(o0, 1));
     EmitBool(a[s].vpIsOfType(o0, 16));
     a[s].vpCtorCopy(o1, o0);
-    EmitObj(o1, 0x18c);
+    EmitObj(o1, 0x18c, a[s].vpTable);
     a[s].vpAssign(o1, o0);
-    EmitObj(o1, 0x18c);
+    EmitObj(o1, 0x18c, a[s].vpTable);
     // a[s].vpDtor(o1);
     a[s].vpDtor(o0);
 
     Seed(o1, sizeof o1);
     Seed(o3, sizeof o3);
     a[s].mCtor(o1, o4, sc.size);
-    EmitObj(o1, 0x18c);
+    EmitObj(o1, 0x18c, a[s].mirrorTable);
     a[s].mSetRef(o1, o2);
     EmitPtr(a[s].mGetRef(o1));
     EmitPtr(a[s].mGetRefConst(o1));
@@ -988,9 +1021,9 @@ static void RunVirtualMirror(int s)
     EmitBool(a[s].mIsOfType(o1, 13));
     EmitBool(a[s].mIsOfType(o1, 1));
     a[s].mCtorCopy(o3, o1);
-    EmitObj(o3, 0x18c);
+    EmitObj(o3, 0x18c, a[s].mirrorTable);
     a[s].mAssign(o3, o1);
-    EmitObj(o3, 0x18c);
+    EmitObj(o3, 0x18c, a[s].mirrorTable);
     // a[s].mDtor(o3);
     a[s].mDtor(o1);
     a[s].pDtor(o2);
@@ -1002,6 +1035,7 @@ static void EmitCellState(void* cell)
     unsigned char* const c = static_cast<unsigned char*>(cell);
     void* const node = *reinterpret_cast<void**>(c + 0x12c);
     void* const bv = *reinterpret_cast<void**>(c + 0x4c);
+    EmitBox(c + 0x50);
     EmitBool(node != nullptr);
     EmitBool(bv != nullptr);
     EmitBool(bv == c + 0x50);
@@ -1018,7 +1052,14 @@ static void EmitCellState(void* cell)
     Emit(c + 0x138, 0x20);  // ring count/capacity/data/read/write + array count/capacity/data
     if (bv) {
         unsigned char* const b = static_cast<unsigned char*>(bv);
-        Emit(b, 4);  // the module-independent CellAxisAlignedBoundingBox vtab (both constructors are the original's)
+        // Cell's private box inherits every non-deleting slot except the node-extents calculation.
+        void** const vt = *reinterpret_cast<void***>(b);
+        void** const box = a[side].boxTable;
+        Check(IsImagePointer(side, reinterpret_cast<uint32_t>(vt)) &&
+                  std::memcmp(vt + 1, box + 1, 16 * sizeof(void*)) == 0 && vt[18] == box[18] &&
+                  vt[17] != box[17] && IsImagePointer(side, reinterpret_cast<uint32_t>(vt[17])),
+              "Cell private bounding box slots");
+        Check(*reinterpret_cast<void**>(b + 8) == a[side].sphereTable, "Cell bounding sphere vftable");
         Emit(b + 4, 4);
         EmitBool(*reinterpret_cast<void**>(b + 0x98) == cell);
         Emit(b + 0x9c, 4);
