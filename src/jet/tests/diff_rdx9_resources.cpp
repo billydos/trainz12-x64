@@ -1,5 +1,6 @@
 #define CINTERFACE
 #include "../graphics/RenderDirectX9_7c/DisplayResources.h"
+#include "rdx9_private.h"
 
 #include <algorithm>
 #include <array>
@@ -155,7 +156,7 @@ void Snapshot(const DX9TextureRegistry& registry, const Owners& owners)
     }
 }
 
-void Run(bool original)
+void Run(bool original, const char* directory)
 {
     const auto table = reinterpret_cast<void* const*>(retail + 0x14dfc);
     auto create = original ? reinterpret_cast<decltype(&DX9CreateTexture)>(table[38]) : DX9CreateTexture;
@@ -176,6 +177,8 @@ void Run(bool original)
     if (original) {
         using InitializeFormats = void(__cdecl*)(Display*, const void*);
         reinterpret_cast<InitializeFormats>(table[143])(display, nullptr);
+    } else {
+        Require(InitializeLocalDX9Formats(directory, display), "local InitializeFormats (matching linker map)");
     }
     trace.clear();
     allocations = calls = failAt = 0;
@@ -238,9 +241,9 @@ int main(int argc, char** argv)
     const auto table = reinterpret_cast<void* const*>(retail + 0x14dfc);
     Require(table[38] == retail + 0x6a40 && table[143] == retail + 0x95b0, "61388 display table");
     PrepareDevice();
-    Run(true);
+    Run(true, argv[1]);
     const auto expected = trace;
-    Run(false);
+    Run(false, argv[1]);
     if (trace != expected) {
         const auto diff = std::mismatch(trace.begin(), trace.end(), expected.begin(), expected.end());
         std::printf("mismatch at word %zu, lengths %zu/%zu\n", size_t(diff.first - trace.begin()),

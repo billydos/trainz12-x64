@@ -1,4 +1,7 @@
 #include "../graphics/RenderDirectX9_7c/DisplayResources.h"
+#include "../graphics/RenderDirectX9_7c/DisplayCaps.h"
+#include <jet/VCall.h>
+#include "rdx9_private.h"
 
 #include <array>
 #include <cstdio>
@@ -6,9 +9,6 @@
 
 namespace {
 using namespace Jet;
-
-const DisplayFormat* __cdecl Native(const Display*, const DisplayFormat*) { return nullptr; }
-float __cdecl MaxAnisotropy(const Display*) { return 1.0f; }
 
 unsigned Pixel(unsigned face, unsigned level, int column, int row)
 {
@@ -37,21 +37,30 @@ bool CheckPixels(const DisplayTexture& texture, unsigned faces)
     return true;
 }
 
-bool Exercise(IDirect3DDevice9* device, bool cube)
+bool Exercise(IDirect3D9* api, IDirect3DDevice9* device, bool cube)
 {
-    void* slots[39]{};
-    slots[9] = reinterpret_cast<void*>(Native);
-    slots[10] = reinterpret_cast<void*>(MaxAnisotropy);
-    slots[38] = reinterpret_cast<void*>(DX9CreateTexture);
+    void* slots[154]{};
+    const auto install = reinterpret_cast<void(__cdecl*)(void**)>(DX9Private(".", "?DX9InstallDisplaySlots@Jet@@"));
+    if (!install) return false;
+    install(slots);
     std::array<uintptr_t, 0x4690 / sizeof(uintptr_t)> storage{};
     storage[0] = reinterpret_cast<uintptr_t>(slots);
+    storage[0xf04 / sizeof(uintptr_t)] = reinterpret_cast<uintptr_t>(api);
     storage[0xf08 / sizeof(uintptr_t)] = reinterpret_cast<uintptr_t>(device);
     storage[0x468c / sizeof(uintptr_t)] = reinterpret_cast<uintptr_t>(device);
-    std::unique_ptr<DisplayTexture> texture(DX9CreateTexture(reinterpret_cast<Display*>(storage.data())));
+    auto* display = reinterpret_cast<Display*>(storage.data());
+    Options options;
+    if (!DX9InitializeCaps(display, &options)) return false;
+    if (!VCall<bool>(display, 0x260, false) || (cube && !VCall<bool>(display, 0x1c, 27))) return false;
+    VCall<void>(display, 0x23c, &options);
+    VCall<void>(display, 0x2c, 2.0f);
+    const float maximum = VCall<float>(display, 0x28);
+    std::unique_ptr<DisplayTexture> texture(DX9CreateTexture(display));
     DisplayFormat format(DFORMAT_DEFAULT);
     const unsigned faces = cube ? 6 : 1;
-    if (!texture->Create({8, 8}, format, static_cast<TextureDimension>(cube), 2, {}, faces, 1.0f,
-                         {}, {}, {}, {}, {}, {}, {}) || texture->GetNumMipLevels() != 2) return false;
+    if (!texture->Create({8, 8}, format, static_cast<TextureDimension>(cube), 2, {}, faces, 4.0f,
+                         {}, {}, {}, {}, {}, {}, {}) || texture->GetNumMipLevels() != 2 ||
+        texture->GetAnisotropy() != maximum) return false;
     for (unsigned face = 0; face < faces; ++face) {
         for (unsigned level : {0u, 1u}) {
             const int size = 8 >> level;
@@ -87,8 +96,8 @@ int main()
     IDirect3DDevice9* device = nullptr;
     const HRESULT status = api ? api->CreateDevice(D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, window,
         D3DCREATE_SOFTWARE_VERTEXPROCESSING, &params, &device) : E_FAIL;
-    const bool texture = SUCCEEDED(status) && Exercise(device, false);
-    const bool cube = SUCCEEDED(status) && Exercise(device, true);
+    const bool texture = SUCCEEDED(status) && Exercise(api, device, false);
+    const bool cube = SUCCEEDED(status) && Exercise(api, device, true);
     const auto refs = device ? device->Release() : 0;
     if (api) api->Release();
     DestroyWindow(window);

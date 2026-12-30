@@ -1,5 +1,8 @@
 #include "RenderDirectX9.h"
 #include "DisplayResources.h"
+#include "DisplayFormats.h"
+#include "DisplayCaps.h"
+#include "DisplayFrame.h"
 
 #include "../../core/KernelStandard_7c/X87.h"
 #include <jet/RenderSystem.h>
@@ -10,8 +13,20 @@
 
 namespace Jet {
 
-bool __cdecl Convert(const DisplayFormat& from, const DisplayFormat& to, void*& data, int& pitch,
-                     int& left, int& top, int width, int height);
+void __cdecl DX9InstallDisplaySlots(void** slots)
+{
+    slots[7] = reinterpret_cast<void*>(DX9CheckExtension);
+    slots[8] = reinterpret_cast<void*>(DX9SupportsCompression);
+    slots[9] = reinterpret_cast<void*>(DX9ConversionTarget);
+    slots[10] = reinterpret_cast<void*>(DX9MaxAnisotropy);
+    slots[11] = reinterpret_cast<void*>(DX9SetMaxAnisotropy);
+    slots[17] = reinterpret_cast<void*>(DX9BeginFrame);
+    slots[18] = reinterpret_cast<void*>(DX9EndFrame);
+    slots[38] = reinterpret_cast<void*>(DX9CreateTexture);
+    slots[143] = reinterpret_cast<void*>(DX9InitializeFormats);
+    slots[152] = reinterpret_cast<void*>(DX9CheckDevice);
+    slots[153] = reinterpret_cast<void*>(DX9LoseDevice);
+}
 
 namespace {
 
@@ -24,43 +39,6 @@ Value& DisplayField(Display* display, std::size_t offset)
 D3DTEXTUREADDRESS borderAddress = D3DTADDRESS_BORDER;
 D3DTEXTUREFILTERTYPE linearMipFilter = D3DTEXF_LINEAR;
 D3DTEXTUREFILTERTYPE qualityMipFilter = D3DTEXF_GAUSSIANQUAD;
-
-template <D3DFORMAT Format, int PixelBytes, int BlockBytes = 0>
-DirectXFormat* NativeFormat()
-{
-    static DirectXFormat entry{BlockBytes ? 3 : 1, BlockBytes, Format, PixelBytes, nullptr, {}};
-    return &entry;
-}
-
-DirectXFormat* NativeFormat(unsigned id)
-{
-    switch (id) {
-    case 1: return NativeFormat<D3DFMT_A8R8G8B8, 4>();
-    case 2: return NativeFormat<D3DFMT_A8B8G8R8, 4>();
-    case 3: return NativeFormat<D3DFMT_X8R8G8B8, 4>();
-    case 4: return NativeFormat<D3DFMT_X8B8G8R8, 4>();
-    case 5: return NativeFormat<D3DFMT_R8G8B8, 3>();
-    case 7: return NativeFormat<D3DFMT_A4R4G4B4, 2>();
-    case 8: return NativeFormat<D3DFMT_R5G6B5, 2>();
-    case 9: return NativeFormat<D3DFMT_X1R5G5B5, 2>();
-    case 10: return NativeFormat<D3DFMT_DXT1, 3, 8>();
-    case 11: return NativeFormat<D3DFMT_DXT3, 4, 16>();
-    case 12: return NativeFormat<D3DFMT_DXT5, 4, 16>();
-    case 13: return NativeFormat<D3DFMT_L8, 1>();
-    case 14: return NativeFormat<D3DFMT_L16, 2>();
-    case 15: return NativeFormat<D3DFMT_A8L8, 2>();
-    case 16: return NativeFormat<D3DFMT_A8, 1>();
-    case 17: return NativeFormat<D3DFMT_D16, 2>();
-    case 18: return NativeFormat<D3DFMT_D24X8, 4>();
-    case 19: return NativeFormat<D3DFMT_D32, 4>();
-    default: return nullptr;
-    }
-}
-
-const DisplayFormat* ConversionTarget(Display* display, const DisplayFormat& format)
-{
-    return VCall<const DisplayFormat*>(display, 9 * sizeof(void*), &format);
-}
 
 bool ValidDimension(int value)
 {
@@ -292,8 +270,8 @@ bool __cdecl DisplayTextureDirectX9::Create(const Size& dimensions, const Displa
     size = dimensions;
     const TextureTarget renderType = target.GetRenderType();
     formatId = static_cast<DFormatId>(format.id);
-    const auto* alternate = ConversionTarget(display, format);
-    const auto* native = NativeFormat(alternate ? alternate->id : format.id);
+    const auto* native = DX9ResolveFormat(format);
+    if (!native) return fail();
     DWORD usage = 0;
     D3DPOOL pool = D3DPOOL_MANAGED;
     if (renderType != 0) {
@@ -353,11 +331,7 @@ bool __cdecl DisplayTextureDirectX9::Create(const Size& dimensions, const Displa
 DirectXFormat* __cdecl DisplayTextureDirectX9::CheckFormat(DisplayFormat& format, void*& data, int& pitch,
                                                           int& left, int& top, int width, int height)
 {
-    const auto* alternate = ConversionTarget(display, format);
-    if (!alternate) return NativeFormat(format.id);
-    auto* native = NativeFormat(alternate->id);
-    if (!native || !Convert(format, *alternate, data, pitch, left, top, width, height)) return nullptr;
-    return native;
+    return DX9CheckFormat(format, data, pitch, left, top, width, height);
 }
 
 void __cdecl DisplayTextureDirectX9::Destroy()

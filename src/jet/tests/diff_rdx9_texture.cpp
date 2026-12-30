@@ -2,6 +2,7 @@
 #include <d3d9.h>
 
 #include "LocalVtable.h"
+#include "rdx9_private.h"
 
 #include <algorithm>
 #include <array>
@@ -781,6 +782,7 @@ int main(int argc, char** argv)
         return 2;
     }
     PrepareDevice(argc > 2 && std::strcmp(argv[2], "autogen") == 0);
+    Require(InitializeLocalDX9Formats(argv[1], display), "local InitializeFormats (matching linker map)");
     Compare("descriptor", Descriptor);
     Compare("texture lifetime", Lifetime);
     std::memset(display + 0xf18 / 4, 0, sizeof(deviceCaps));
