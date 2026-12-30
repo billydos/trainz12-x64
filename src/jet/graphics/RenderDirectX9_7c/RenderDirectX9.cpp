@@ -28,10 +28,9 @@ TextureRegistry& RegisteredTextures(Display* display)
     return DisplayField<TextureRegistry>(display, 0x1be4);
 }
 
-const D3DCAPS9& DeviceCaps(Display* display)
-{
-    return DisplayField<D3DCAPS9>(display, 0xf18);
-}
+D3DTEXTUREADDRESS borderAddress = D3DTADDRESS_BORDER;
+D3DTEXTUREFILTERTYPE linearMipFilter = D3DTEXF_LINEAR;
+D3DTEXTUREFILTERTYPE qualityMipFilter = D3DTEXF_GAUSSIANQUAD;
 
 template <D3DFORMAT Format, int PixelBytes, int BlockBytes = 0>
 DirectXFormat* NativeFormat()
@@ -75,17 +74,8 @@ bool ValidDimension(int value)
     return value >= 0 && (value & (value - 1)) == 0;
 }
 
-bool FitsMip(const Size& size, unsigned level, const Rect& area)
+bool FitsMip(const Size& extent, const Rect& area)
 {
-#if defined(_WIN64)
-    const Size extent = DisplayTexture::GetMipLevelSize(size, level);
-#else
-    using MipSize = Size*(__cdecl*)(Size*, const Size&, unsigned);
-    static const auto getSize = reinterpret_cast<MipSize>(GetProcAddress(
-        GetModuleHandleA("RenderSystem_7c.dll"), "?GetMipLevelSize@DisplayTexture@Jet@@SA?AUSize@2@ABU32@I@Z"));
-    Size extent;
-    getSize(&extent, size, level);
-#endif
     return area.x + area.w <= extent.w && area.y + area.h <= extent.h;
 }
 
@@ -96,25 +86,6 @@ FARPROC D3DXProc(const char* name)
 }
 
 constexpr DWORD filterNone = 1;
-
-HRESULT CopySurface(IDirect3DSurface9* destination, const RECT* to, IDirect3DSurface9* source, const RECT* from)
-{
-    using LoadSurface = HRESULT(WINAPI*)(IDirect3DSurface9*, const PALETTEENTRY*, const RECT*, IDirect3DSurface9*,
-                                        const PALETTEENTRY*, const RECT*, DWORD, D3DCOLOR);
-    static const auto load = reinterpret_cast<LoadSurface>(D3DXProc("D3DXLoadSurfaceFromSurface"));
-    if (!load) return E_FAIL;
-    return load(destination, nullptr, to, source, nullptr, from, filterNone, 0);
-}
-
-D3DTEXTUREFILTERTYPE AutoFilter(char hint, const D3DCAPS9& caps)
-{
-    if (hint == 2 || !(caps.Caps2 & D3DCAPS2_CANAUTOGENMIPMAP)) return D3DTEXF_POINT;
-    if (hint == 3) {
-        if (caps.TextureFilterCaps & D3DPTFILTERCAPS_MINFGAUSSIANQUAD) return D3DTEXF_GAUSSIANQUAD;
-        if (caps.TextureFilterCaps & D3DPTFILTERCAPS_MINFPYRAMIDALQUAD) return D3DTEXF_PYRAMIDALQUAD;
-    }
-    return (caps.TextureFilterCaps & D3DPTFILTERCAPS_MINFLINEAR) ? D3DTEXF_LINEAR : D3DTEXF_POINT;
-}
 
 float AnisotropyToken()
 {
@@ -134,10 +105,10 @@ D3DTEXTUREFILTERTYPE Filter(TextureFilter filter)
     return static_cast<D3DTEXTUREFILTERTYPE>(0x80 + static_cast<int>(filter) - 2);
 }
 
-D3DTEXTUREADDRESS Address(TextureWrap wrap, const D3DCAPS9& caps)
+D3DTEXTUREADDRESS Address(TextureWrap wrap)
 {
     if (wrap == 2) return D3DTADDRESS_WRAP;
-    if (wrap == 0 && (caps.TextureAddressCaps & D3DPTADDRESSCAPS_BORDER)) return D3DTADDRESS_BORDER;
+    if (wrap == 0) return borderAddress;
     return D3DTADDRESS_CLAMP;
 }
 
@@ -233,6 +204,61 @@ void __cdecl DisplayDescriptorDirectX9::Destroy()
     ReleaseBuffer(direct3D);
 }
 
+int DisplayTextureDirectX9::mipCubeMapSupport = -1;
+int DisplayTextureDirectX9::mipVolumeMapSupport = -1;
+bool DisplayTextureDirectX9::canAutoMip = false;
+
+Size DisplayTextureDirectX9::MipExtent(unsigned level) const
+{
+#if defined(_WIN64)
+    return GetMipLevelSize(size, level);
+#else
+    using MipSize = Size*(__cdecl*)(Size*, const Size&, unsigned);
+    static const auto getSize = reinterpret_cast<MipSize>(GetProcAddress(
+        GetModuleHandleA("RenderSystem_7c.dll"), "?GetMipLevelSize@DisplayTexture@Jet@@SA?AUSize@2@ABU32@I@Z"));
+    Size extent;
+    getSize(&extent, size, level);
+    return extent;
+#endif
+}
+
+HRESULT DisplayTextureDirectX9::CopySurface(IDirect3DSurface9* destination, const RECT* to, IDirect3DSurface9* source, const RECT* from)
+{
+    using LoadSurface = HRESULT(WINAPI*)(IDirect3DSurface9*, const PALETTEENTRY*, const RECT*, IDirect3DSurface9*,
+                                        const PALETTEENTRY*, const RECT*, DWORD, D3DCOLOR);
+    static const auto load = reinterpret_cast<LoadSurface>(D3DXProc("D3DXLoadSurfaceFromSurface"));
+    if (!load) return E_FAIL;
+    return load(destination, nullptr, to, source, nullptr, from, filterNone, 0);
+}
+
+DisplayTextureDirectX9::DisplayTextureDirectX9(Display* owner)
+    : DisplayTexture(owner), unit(0), texture(nullptr), cube(nullptr), volume(nullptr), depthTexture(nullptr),
+      firstLevel(-1), registered(false), minFilter(D3DTEXF_POINT), mipFilter(D3DTEXF_POINT),
+      magFilter(D3DTEXF_POINT), addressU(D3DTADDRESS_CLAMP), addressV(D3DTADDRESS_CLAMP)
+{
+    if (mipCubeMapSupport != -1 && mipVolumeMapSupport != -1) return;
+    D3DCAPS9 caps{};
+    GetDevice()->GetDeviceCaps(&caps);
+    mipCubeMapSupport = (caps.TextureCaps & D3DPTEXTURECAPS_MIPCUBEMAP) != 0;
+    mipVolumeMapSupport = (caps.TextureCaps & D3DPTEXTURECAPS_MIPVOLUMEMAP) != 0;
+    if (!(caps.TextureAddressCaps & D3DPTADDRESSCAPS_BORDER)) borderAddress = D3DTADDRESS_CLAMP;
+    canAutoMip = (caps.Caps2 & D3DCAPS2_CANAUTOGENMIPMAP) != 0;
+    if (!canAutoMip || !(caps.TextureFilterCaps & D3DPTFILTERCAPS_MINFLINEAR))
+        linearMipFilter = D3DTEXF_POINT;
+    if (!canAutoMip)
+        qualityMipFilter = D3DTEXF_POINT;
+    else if (!(caps.TextureFilterCaps & D3DPTFILTERCAPS_MINFGAUSSIANQUAD))
+        qualityMipFilter = (caps.TextureFilterCaps & D3DPTFILTERCAPS_MINFPYRAMIDALQUAD)
+                               ? D3DTEXF_PYRAMIDALQUAD : linearMipFilter;
+}
+
+DisplayTextureDirectX9::DisplayTextureDirectX9(const DisplayTextureDirectX9& other) = default;
+
+DisplayTextureDirectX9::~DisplayTextureDirectX9()
+{
+    DisplayTextureDirectX9::Destroy();
+}
+
 DisplayTextureDirectX9& DisplayTextureDirectX9::operator=(const DisplayTextureDirectX9& other)
 {
     DisplayTexture::operator=(other);
@@ -284,18 +310,16 @@ bool __cdecl DisplayTextureDirectX9::Create(const Size& dimensions, const Displa
         construct = storage ? ::new (storage) RenderTextureConstruct(target) : nullptr;
         firstLevel = 0;
     }
-    const auto& caps = DeviceCaps(display);
-    if ((kind == 1 && !(caps.TextureCaps & D3DPTEXTURECAPS_MIPCUBEMAP)) ||
-        (kind == 2 && !(caps.TextureCaps & D3DPTEXTURECAPS_MIPVOLUMEMAP)) || hint == 1 || mips <= 1)
+    if ((kind == 1 && !mipCubeMapSupport) || (kind == 2 && !mipVolumeMapSupport) || hint == 1 || mips <= 1)
         mips = 1;
     mipLevels = mips;
     minFilter = Filter(min);
     mipFilter = mips > 1 ? Filter(mip) : D3DTEXF_NONE;
     flags = static_cast<unsigned char>((flags & ~2) | (mips > 1 ? 2 : 0));
     magFilter = Filter(mag);
-    addressU = Address(wrapS, caps);
-    addressV = Address(wrapT, caps);
-    if (automatic != 0 && mips > 1 && (caps.Caps2 & D3DCAPS2_CANAUTOGENMIPMAP)) {
+    addressU = Address(wrapS);
+    addressV = Address(wrapT);
+    if (automatic != 0 && mips > 1 && canAutoMip) {
         usage |= D3DUSAGE_AUTOGENMIPMAP;
         autoMip = static_cast<char>(automatic);
         mips = 1;
@@ -312,7 +336,7 @@ bool __cdecl DisplayTextureDirectX9::Create(const Size& dimensions, const Displa
     }
     if (!texture && !cube && !volume) return fail();
     if (autoMip) {
-        const auto filter = AutoFilter(autoMip, caps);
+        const auto filter = autoMip == 3 ? qualityMipFilter : autoMip == 2 ? D3DTEXF_POINT : linearMipFilter;
         if (texture) texture->SetAutoGenFilterType(filter);
         if (cube) cube->SetAutoGenFilterType(filter);
         if (volume) volume->SetAutoGenFilterType(filter);
@@ -382,7 +406,7 @@ bool __cdecl DisplayTextureDirectX9::SubLoad(unsigned level, const Rect& area, D
 {
     if (!CheckInitialized("SubLoad")) return false;
     if (level >= mipLevels) return true;
-    if (!FitsMip(size, level, area)) return false;
+    if (!FitsMip(MipExtent(level), area)) return false;
     return UploadBitmap(level, face, &area, format, bitmap);
 }
 
@@ -416,7 +440,7 @@ bool DisplayTextureDirectX9::UploadBitmap(unsigned level, unsigned face, const R
 bool __cdecl DisplayTextureDirectX9::SubloadFromFrame(unsigned level, const Point& at, const Rect& area,
                                                      unsigned face)
 {
-    if (!CheckInitialized("SubloadFromFrame") || !FitsMip(size, level, area)) return false;
+    if (!CheckInitialized("SubloadFromFrame") || !FitsMip(MipExtent(level), area)) return false;
     IDirect3DSurface9* surface;
     if (!FetchSurface(dimension, level, face, surface)) return false;
     int width = area.w, height = area.h;
@@ -496,8 +520,8 @@ bool __cdecl DisplayTextureDirectX9::Bind(unsigned stage, bool keep, float level
     const auto newMip = (flags & 2) ? (mip == 2 ? mipFilter : Filter(mip)) : D3DTEXF_NONE;
     const auto newMin = min == 2 ? minFilter : Filter(min);
     const auto newMag = mag == 2 ? magFilter : Filter(mag);
-    const auto newAddressU = Address(wrapS, DeviceCaps(display));
-    const auto newAddressV = Address(wrapT, DeviceCaps(display));
+    const auto newAddressU = Address(wrapS);
+    const auto newAddressV = Address(wrapT);
     if (requestedAnisotropy == AnisotropyToken())
         requestedAnisotropy = TextureResource::GetDefaultAnisotropyFilterLevel();
     if (level < 0.0f)
@@ -523,6 +547,46 @@ bool __cdecl DisplayTextureDirectX9::Bind(unsigned stage, bool keep, float level
         anisotropy = oldLevel;
     }
     return result;
+}
+
+DisplayTexture* __cdecl DisplayTextureDirectX9::CreateInstance() const
+{
+    auto* instance = VCall<DisplayTextureDirectX9*>(display, 38 * sizeof(void*));
+    const DisplayFormat format(formatId);
+    const bool created = instance->Create(size, format, dimension, mipLevels, static_cast<TextureAutoMip>(autoMip),
+                                          depthLevels, anisotropy, {}, {}, {}, {}, static_cast<TextureWrap>(2),
+                                          static_cast<TextureWrap>(2), construct ? *construct : RenderTextureConstruct{});
+    if (!created) {
+        delete instance;
+        return nullptr;
+    }
+    X87Copy(instance->requestedAnisotropy, requestedAnisotropy);
+    X87Copy(instance->anisotropy, anisotropy);
+    instance->minFilter = minFilter;
+    instance->magFilter = magFilter;
+    instance->mipFilter = mipFilter;
+    instance->addressU = addressU;
+    instance->addressV = addressV;
+    instance->firstLevel = firstLevel;
+    if (construct && construct->GetRenderType() != 0) return instance;
+
+    const unsigned levels = autoMip ? 1 : mipLevels;
+    const unsigned faces = dimension == 1 ? 6 : dimension == 0 || dimension == 3 ? 1 : 0;
+    for (unsigned level = 0; level < levels; ++level) {
+        for (unsigned face = 0; face < faces; ++face) {
+            IDirect3DSurface9* input;
+            IDirect3DSurface9* output;
+            if (!FetchSurface(dimension, level, face, input)) break;
+            if (!instance->FetchSurface(dimension, level, face, output)) {
+                input->Release();
+                break;
+            }
+            CopySurface(output, nullptr, input, nullptr);
+            input->Release();
+            output->Release();
+        }
+    }
+    return instance;
 }
 
 DFormatId __cdecl DisplayTextureDirectX9::GetJetFormat() const { return formatId; }

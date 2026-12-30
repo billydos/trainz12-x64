@@ -49,6 +49,7 @@ JET_LAYOUT32(sizeof(TextureCreationData) == 0x20);
 
 class DisplayTextureDirectX9 : public DisplayTexture {
 public:
+    JET_HEAP_OBJECT
     explicit DisplayTextureDirectX9(Display* display);
     DisplayTextureDirectX9(const DisplayTextureDirectX9& other);
     ~DisplayTextureDirectX9() override;
@@ -82,6 +83,10 @@ public:
     bool __cdecl ReCreateD3DTextureBuffer(const TextureCreationData& data);
 
 protected:
+    static int mipCubeMapSupport;
+    static int mipVolumeMapSupport;
+    static bool canAutoMip;
+
     DisplayDirectX9* __cdecl GetDisplayDX9() const;
     IDirect3DDevice9* __cdecl GetDevice() const;
     void __cdecl InitInstance(DisplayTextureDirectX9& to) const;
@@ -91,6 +96,9 @@ protected:
                         int width, int height, int pitch);
 
 private:
+    static HRESULT CopySurface(IDirect3DSurface9* destination, const RECT* to,
+                               IDirect3DSurface9* source, const RECT* from);
+    Size MipExtent(unsigned level) const;
     bool FetchSurface(TextureDimension kind, unsigned level, unsigned face, IDirect3DSurface9*& surface) const;
     bool UploadBitmap(unsigned level, unsigned face, const Rect* area, DisplayFormat& format, const Bitmap& bitmap);
 

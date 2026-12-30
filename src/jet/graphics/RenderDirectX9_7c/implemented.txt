@@ -5,7 +5,16 @@
 ??_7DisplayDescriptorDirectX9@Jet@@6B@
 ?Destroy@DisplayDescriptorDirectX9@Jet@@QAAXXZ
 ?Initialize@DisplayDescriptorDirectX9@Jet@@QAAXPAVDisplayDirectX9@2@@Z
+??0DisplayTextureDirectX9@Jet@@QAE@ABV01@@Z
+??0DisplayTextureDirectX9@Jet@@QAE@PAVDisplay@1@@Z
+??1DisplayTextureDirectX9@Jet@@UAE@XZ
 ??4DisplayTextureDirectX9@Jet@@QAEAAV01@ABV01@@Z
+??_7DisplayTextureDirectX9@Jet@@6B@
+?CreateInstance@DisplayTextureDirectX9@Jet@@UBAPAVDisplayTexture@2@XZ
+?GetBitmap@DisplayTextureDirectX9@Jet@@UBEPAVBitmap@2@IIAAVDisplayFormat@2@W4DFormatId@2@@Z
+?canAutoMip@DisplayTextureDirectX9@Jet@@1_NA
+?mipCubeMapSupport@DisplayTextureDirectX9@Jet@@1HA
+?mipVolumeMapSupport@DisplayTextureDirectX9@Jet@@1HA
 ?Bind@DisplayTextureDirectX9@Jet@@UAA_NI_NMW4TextureWrap@2@1W4TextureFilter@2@22@Z
 ?Bind@DisplayTextureDirectX9@Jet@@UBA_NI@Z
 ?CheckFormat@DisplayTextureDirectX9@Jet@@IAAPAVDirectXFormat@2@AAVDisplayFormat@2@AAPAXAAH22HH@Z
