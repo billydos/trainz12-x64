@@ -1,6 +1,8 @@
 #include "../graphics/Render3DExtension_7c/FlyThrough.h"
 
 #include <jet/Config.h>
+#include <jet/Render3DCorePrimitives.h>
+#include <jet/VCall.h>
 
 #define NOMINMAX
 #include <windows.h>
@@ -517,6 +519,32 @@ int Step(Flight& original, Flight& local, float elapsed, bool expected)
     return cursor;
 }
 
+void CheckDebugPaths(Flight& original, Flight& local)
+{
+    using namespace Jet;
+    OS os("fly", "", nullptr, nullptr);
+    os.GetOptions()->ProcessRaw("-NullRender");
+    const auto render = GetModuleHandleA("RenderSystem_7c.dll");
+    alignas(void*) unsigned char storage[0xe8]{};
+    using Make = RenderKernel*(__thiscall*)(void*, SceneGraph*, float);
+    auto* kernel = Proc<Make>(render, "??0RenderKernel@Jet@@QAE@PAVSceneGraph@1@M@Z")(storage, nullptr, 0);
+    Check(VCall<bool>(kernel, 0x14, &os, nullptr), "debug renderer");
+    for (auto* flight : {&original, &local}) {
+        Particle parent;
+        Proc<Method<void, Particle*, RenderKernel*>>(flight->module,
+            "?TestRender@FlyThrough@Jet@@QAAXPAVParticle@2@PAVRenderKernel@2@@Z")(flight->self, &parent, kernel);
+        Check(parent.Count() == 4, "path and aim attached for both routes");
+        unsigned i = 0;
+        for (auto it = parent.First(); it != parent.End(); ++it, ++i) {
+            auto* line = static_cast<RenderSpline*>(*it);
+            const auto& c = line->GetColor();
+            Check(c.r == 1 - i % 2 && c.g == 0 && c.b == i % 2 && c.a == 1, "debug path and aim colours");
+        }
+        parent.DeleteAll();
+    }
+    Proc<void(__thiscall*)(RenderKernel*)>(render, "??1RenderKernel@Jet@@UAE@XZ")(kernel);
+}
+
 }
 
 int main(int argc, char** argv)
@@ -546,6 +574,7 @@ int main(int argc, char** argv)
         CheckConfig(local, {}, {});
         original.Prepare(core);
         local.Prepare(core);
+        CheckDebugPaths(original, local);
         Step(original, local, -0.125f, true);
         for (auto* flight : {&original, &local})
             flight->reset(flight->self);

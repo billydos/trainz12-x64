@@ -1,5 +1,6 @@
 // Run next to plugins.ini and either the retail or standalone Win32 DLLs.
 #include <jet/Plugin.h>
+#include <jet/Render3DCoreMaterials.h>
 #include <jet/VCall.h>
 #include <windows.h>
 #include <cstdio>
@@ -86,6 +87,10 @@ int main()
     }
     auto* haze = Find("C58F5BDE-D667-43f9-8ACE-86BF5B3EEA08", "haze");
     Require(haze->GetId() == UId("F1ACDB98-FDF1-459b-BBD4-B4BD2FD43486"), "haze factory id");
+    auto* material = static_cast<MaterialPlugin*>(haze)->CreateInstance(nullptr, nullptr);
+    Require(material && material->GetID() == haze->GetId() && material->GetType() == PString("haze"),
+            "registered haze material type and back pointer");
+    material->ReleaseReference();
     haze->ReleaseReference();
     for (auto name : {"RenderDirectX9_7c_orig.dll", "Render3DFoundation_7c_orig.dll", "Render3DExtension_7c_orig.dll"})
         Require(!GetModuleHandleA(name), name);
