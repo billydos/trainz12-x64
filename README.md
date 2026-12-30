@@ -145,6 +145,7 @@ into the same directory as the export tables. The DLL itself is not a build or r
 
 ```
 python -I tools/extract_animated_lit.py "<game-bin>/Render3DCore_7c.dll" "<EXPORTS>/AnimatedLit.inc"
+python -I tools/extract_graphics_programs.py "<game-bin>" "<EXPORTS>"
 ```
 
 ```
