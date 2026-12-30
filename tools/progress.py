@@ -110,7 +110,8 @@ def refresh_totals(exports_dir):
 
 def plan_steps():
     text = (ROOT / "PORT_PLAN.md").read_text(encoding="utf-8")
-    steps = re.findall(r"^(\d+b?)\. (.*)$", text.split("## Next steps", 1)[1], re.M)
+    section = text.split("## Next steps", 1)[1].split("\n## ", 1)[0]
+    steps = re.findall(r"^(\d+b?)\. (.*)$", section, re.M)
     return sum(s.startswith("~~") for _, s in steps), len(steps)
 
 
