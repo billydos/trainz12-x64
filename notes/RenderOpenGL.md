@@ -63,16 +63,44 @@ values and actual blend state transitions with both versions of RenderSystem.
 **Elevated Railroad:** with local RenderSystem, Render3DCore, WaterSystem and OpenGL,
 the train moved, stopped and exited without saving. No renamed originals were present.
 The first buffer fix alone left a rejected command 513 and 16,596 unknown vertex-format
-reports. Both were absent with CgFX. The final run reached 12 km/h, stopped at 33 m,
-and exited cleanly (Trainz and TADDaemon 0, no matching exception dump).
+reports. Both were absent with CgFX. The first CgFX run used for comparison
+reached 12 km/h and stopped at 33 m.
 
-**Visual parity is still open.** Ground tiles are white and the train is mottled. In a
-paired control changing only the backend from the pre-Cg run to retail OpenGL, the
-ground, trees and train were textured at the starting camera. That control then faulted
-in `atioglxx.dll+0x15d1348`; this identifies the faulting instruction, not the cause.
-Compare texture stage/combiner and vertex program state before accepting the renderer.
-All 51 exports are local. Both exported tables pass the name check; the RTTI sweep still
-flags 57/65 tables. The three Cg tables now match by this check.
+**Visual parity is still open.** The original control showed textured ground, trees
+and train, then faulted inside `atioglxx.dll`. A second dump with local GL exposed
+the same malformed [water quad call](WaterSystem.md#2026-12-30-water-draw-abi) on
+both stacks. After correcting that call, the scene loaded but flickered grey while
+the HUD stayed visible. The previously missing render-target switch let water
+passes clear and redraw the main surface.
+
+The WGL test now uses `+0x10c` to get built-in vertex types, a two-stage PCTT fan
+and indexed draw, normalized GeoStT1 attributes, SPCT streams with a zero dirty
+flag, and a repeated pass. `+0xf4` takes the index count **before** the dirty flag.
+The client UV selector is independent of the active texture. Stages are compiled
+into display lists and restore the active texture after playback. Light updates
+temporarily load the view matrix and `+0x94` restores the model-view matrix.
+
+At `+0x1d0`, switch the WGL drawable and the Jet state at `+0x54` together.
+Dedicated buffers share texture names, not array, matrix or light state.
+The hardware test clears two 8x8 targets and reads all pixels back after returning
+to the window. It also checks the window pixel, subsequent reuse, the four low
+colour-mask bits and independent depth write/test. This does not cover every
+shared-context configuration, depth texture, fullscreen mode or device loss.
+
+The first PBuffer drive reached the exit dialog but failed on teardown. A target
+can have a Jet context without ever becoming active. Its arrays are still null;
+retail checks each before `Alloc::Delete` (`+0xe5a0`). The WGL test now destroys
+an unused target and checks texture deletion and the original current context.
+
+The corrected Win32 Release run reached 13 km/h and stopped at 33 m. Trainz and
+TADDaemon exited with code 0; no matching exception or unknown graphics commands.
+The grey overlay did not recur in the six QuickDrive samples or in motion. The
+train roof, trees and depot are visible rather than mottled or black. **Ground
+tiles are still white.** Compare terrain materials and shader inputs next; do
+not use the driver exit or the restored train as evidence of terrain parity.
+
+All 51 exports are local. Both exported tables pass the name check; the RTTI sweep
+still flags 57/65 tables. The three Cg tables match by this check.
 
 ## Earlier display reconstruction
 

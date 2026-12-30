@@ -164,22 +164,21 @@ Keep the retail control separate and do not resolve retail entry points in the D
 
 - The GL loader is the largest single function; a missed pointer is a null call
   much later. Resolve all pointers at context creation and log missing ones.
-- PBuffer/WGL context paths are Windows-specific; test both windowed and
-  fullscreen, and the hidden `NVOpenGLPbuffer` helpers.
+- Windowed WGL, direct and copy-backed colour targets have hardware checks.
+  Exercise shared contexts, depth textures, fullscreen and loss/recreation separately.
 - Static format tables must be extracted, not guessed.
 - Vtable slots are `__cdecl` in this codebase; do not introduce thiscall
   adapters.
 - Keep class vtables atomic: never mix a local vtable with forwarded methods of
   the same class.
-- Cg import libs are not in the tree yet; generate them before M6.
-- The white menu background is not yet explained. Once M4 runs, trace
-  `DisplayOpenGLXTerm` clear/viewport/draw calls; if the white area remains,
-  compare against the retail control under the same API trace.
+- Generate `cg.lib` and `cgGL.lib` locally; do not check in game files or effects.
 
 ## Next actions
 
-1. Use the [textured menu check](RenderOpenGL.md#win32-status-2026-12-30) with local
-   RenderSystem as a control. If white, compare the TextureManager and Display texture
-   factory paths before changing draw code.
-2. Verify private buffer and shader dispatch against retail and extend the WGL tests.
-3. Check a real 3D scene, driving and shutdown. A successful menu is not M6 acceptance.
+1. Compare terrain draws against the original backend at the same Elevated Railroad
+   starting camera. Check the selected material, shader inputs, stage constants, sampler
+   units and blend state. White tiles are still visible with verified UV and colour arrays.
+2. Compare distant trees, lighting and fog independently of the train material. Use
+   the [WGL checks](RenderOpenGL.md#win32-status-2026-12-30) before launching Driver.
+3. Keep the menu, water passes, moving train and shutdown as separate gates.
+   The window disappearing does not prove a clean exit; check the primary dump too.

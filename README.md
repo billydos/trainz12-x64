@@ -91,7 +91,7 @@ Plan steps finished: 9 of 11 (`PORT_PLAN.md`). After the 32-bit replacement come
 | Lexer_7c | 18 KB | 233 | 0/185 | ⬜ not started |
 | DSMoviePlayer_7c | 58 KB | 728 | 0/1 | ⬜ not started |
 
-Local exports do not guarantee a standalone module. [Render3DCore_7c](notes/agents/cutover.md) runs without its original DLL on the Win32 test bench. Local OpenGL can run Elevated Railroad, but terrain and rolling stock still differ from retail. DirectX 9 still needs its original display plugin. See the [graphics checks](notes/Graphics.md).
+Local exports do not guarantee a standalone module. [Render3DCore_7c](notes/agents/cutover.md) runs without its original DLL on the Win32 test bench. Local OpenGL runs Elevated Railroad with a textured train and depot, but terrain tiles remain white. DirectX 9 still needs its original display plugin. See the [graphics checks](notes/Graphics.md).
 
 </details>
 <!-- progress:end -->

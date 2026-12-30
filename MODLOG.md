@@ -4283,3 +4283,23 @@ numbered audit checklists.
   control faulted in `atioglxx.dll` after showing the scene. The lab now rejects a
   matching first-fault minidump independently of the final process exit code.
 - No export ownership changes: graphics stays at four complete modules out of eight.
+
+### OpenGL offscreen passes, water draw ABI and crash capture (61388)
+
+- [Lab](notes/agents/cutover.md#repeatable-game-checks): save the verified primary
+  exception dump per run before declining the exact child reporter's **Don't Send**
+  dialog. The first PBuffer teardown fault exercised both steps in Driver; the
+  saved file matched the original SHA-256 and the run correctly failed.
+- [WaterSystem](notes/WaterSystem.md#2026-12-30-water-draw-abi): fix the malformed
+  PT, PCT and PCTT quad calls common to the local and retail GL crash stacks.
+  Restore frame interpolation and light-pass state. U7 (83), U8a (1,222) and
+  standalone U5 (13) passed with both RenderSystems.
+- [OpenGL](notes/RenderOpenGL.md#win32-status-2026-12-30): texture stages, client
+  arrays, multi-stream and repeated draws, material/light transforms, colour masks
+  and WGL render targets. Release only allocated arrays on unused targets. All four
+  WGL combinations of local/retail RenderSystem and Cg passed. Export, import and
+  thunk checks passed; the known vtable reports for both DLLs are unchanged.
+- Final Elevated Railroad drive: 13 km/h, stopped at 33 m, exit without saving,
+  both processes 0, no primary exception, 1,903 PresentMon events. No grey flicker
+  in the sampled frames. Train and building textures improved, white ground tiles
+  remain. No change to export ownership or graphics completion.
