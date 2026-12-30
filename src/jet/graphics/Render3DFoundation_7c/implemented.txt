@@ -72,3 +72,4 @@
 ?InitializeBoneStructure@InfluenceMesh@Jet@@UAAXIPBUInfluenceDefinition@2@_N@Z
 ?SetRootBone@InfluenceMesh@Jet@@QAAXI@Z
 ?UpdateInfluences@InfluenceMesh@Jet@@MAAXIPAV?$AutoReference@VGeometryChunk@Jet@@@2@II@Z
+JetGetPluginsRender3DFoundation
