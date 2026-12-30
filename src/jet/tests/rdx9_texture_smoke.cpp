@@ -1,4 +1,4 @@
-#include "../graphics/RenderDirectX9_7c/RenderDirectX9.h"
+#include "../graphics/RenderDirectX9_7c/DisplayResources.h"
 
 #include <array>
 #include <cstdio>
@@ -9,7 +9,6 @@ using namespace Jet;
 
 const DisplayFormat* __cdecl Native(const Display*, const DisplayFormat*) { return nullptr; }
 float __cdecl MaxAnisotropy(const Display*) { return 1.0f; }
-DisplayTexture* __cdecl MakeTexture(Display* display) { return new DisplayTextureDirectX9(display); }
 
 unsigned Pixel(unsigned face, unsigned level, int column, int row)
 {
@@ -43,12 +42,12 @@ bool Exercise(IDirect3DDevice9* device, bool cube)
     void* slots[39]{};
     slots[9] = reinterpret_cast<void*>(Native);
     slots[10] = reinterpret_cast<void*>(MaxAnisotropy);
-    slots[38] = reinterpret_cast<void*>(MakeTexture);
+    slots[38] = reinterpret_cast<void*>(DX9CreateTexture);
     std::array<uintptr_t, 0x4690 / sizeof(uintptr_t)> storage{};
     storage[0] = reinterpret_cast<uintptr_t>(slots);
     storage[0xf08 / sizeof(uintptr_t)] = reinterpret_cast<uintptr_t>(device);
     storage[0x468c / sizeof(uintptr_t)] = reinterpret_cast<uintptr_t>(device);
-    std::unique_ptr<DisplayTexture> texture(MakeTexture(reinterpret_cast<Display*>(storage.data())));
+    std::unique_ptr<DisplayTexture> texture(DX9CreateTexture(reinterpret_cast<Display*>(storage.data())));
     DisplayFormat format(DFORMAT_DEFAULT);
     const unsigned faces = cube ? 6 : 1;
     if (!texture->Create({8, 8}, format, static_cast<TextureDimension>(cube), 2, {}, faces, 1.0f,

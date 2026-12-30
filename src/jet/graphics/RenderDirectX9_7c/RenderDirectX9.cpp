@@ -1,4 +1,5 @@
 #include "RenderDirectX9.h"
+#include "DisplayResources.h"
 
 #include "../../core/KernelStandard_7c/X87.h"
 #include <jet/RenderSystem.h>
@@ -14,18 +15,10 @@ bool __cdecl Convert(const DisplayFormat& from, const DisplayFormat& to, void*& 
 
 namespace {
 
-using TextureRegistry = FastDynamicArray<TextureCreationData, 10>;
-JET_LAYOUT32(sizeof(TextureRegistry::Chunk) == 0x14c);
-
 template <class Value>
 Value& DisplayField(Display* display, std::size_t offset)
 {
     return *reinterpret_cast<Value*>(reinterpret_cast<unsigned char*>(display) + offset);
-}
-
-TextureRegistry& RegisteredTextures(Display* display)
-{
-    return DisplayField<TextureRegistry>(display, 0x1be4);
 }
 
 D3DTEXTUREADDRESS borderAddress = D3DTADDRESS_BORDER;
@@ -343,7 +336,7 @@ bool __cdecl DisplayTextureDirectX9::Create(const Size& dimensions, const Displa
         if (depthTexture) depthTexture->SetAutoGenFilterType(filter);
     }
     if (pool != D3DPOOL_MANAGED) {
-        RegisteredTextures(display).Add({dimensions, mips, depth, usage, native->format, pool, this});
+        DX9RegisteredTextures(display).Add({dimensions, mips, depth, usage, native->format, pool, this});
         registered = true;
     }
     const unsigned pixels = static_cast<unsigned>(dimensions.w) * dimensions.h;
@@ -381,7 +374,7 @@ void __cdecl DisplayTextureDirectX9::Destroy()
     unit = 0;
     firstLevel = -1;
     if (!registered) return;
-    auto& textures = RegisteredTextures(display);
+    auto& textures = DX9RegisteredTextures(display);
     for (auto entry = textures.First(); entry != textures.End(); ++entry) {
         if ((*entry).texture == this) {
             textures.Remove(entry);
