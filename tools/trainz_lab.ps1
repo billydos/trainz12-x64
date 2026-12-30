@@ -64,11 +64,11 @@ if (Get-ChildItem $bin -Force -Filter '*_orig*.dll') { throw 'Renamed original i
 $version = (Get-Item $exe).VersionInfo
 if ($version.FilePrivatePart -ne 61388) { throw "Unexpected build: $($version.FileVersion)" }
 $renderer = "Render${Backend}_7c.dll"
-$core = 'Render3DCore_7c.dll'
-$water = 'WaterSystem_7c.dll'
-$tni = 'trainznativeinterface.dll'
+$sharedModules = @('RenderSystem_7c.dll','Render3DCore_7c.dll','Render3DFoundation_7c.dll','trainznativeinterface.dll')
+$requiredModules = $sharedModules + @('Render2DCore_7c.dll','WaterSystem_7c.dll',$renderer)
 $hashes = [ordered]@{}
-foreach ($file in 'trainz.exe','TADDaemon.exe',$core,$water,$tni,$renderer) {
+foreach ($file in @('trainz.exe','TADDaemon.exe') + $requiredModules) {
+    Assert-Local "$bin\$file"
     $hashes[$file] = (Get-FileHash -LiteralPath "$bin\$file" -Algorithm SHA256).Hash
 }
 function Save-Modules($Process, [string[]]$Required) {
@@ -136,9 +136,9 @@ try {
                 "TADDaemon PID=$($daemon.Id)"
             }
         }
-        if ($daemon -and !$dbModules) { $dbModules = Save-Modules $daemon @($core,$tni) }
+        if ($daemon -and !$dbModules) { $dbModules = Save-Modules $daemon $sharedModules }
         if (!$gameModules) {
-            $gameModules = Save-Modules $trainz @($renderer,$core,$water,$tni)
+            $gameModules = Save-Modules $trainz $requiredModules
             if ($gameModules) { "Observed $renderer in PID $($trainz.Id)" }
         }
     } until ($trainz.WaitForExit(1000))

@@ -199,7 +199,9 @@ not while driving, loading or answering a dialog, request normal shutdown:
 
 Both actions check the recorded PID, process creation time and executable. No synthetic input,
 forced exit, save or automatic timeout. The first shell writes the hashes and PID to `start.json`,
-module snapshots, fresh logs and `result.json` in the run directory. Module evidence is sampled,
+module snapshots, fresh logs and `result.json` in the run directory. Both process snapshots
+must show the lab's RenderSystem, Render3DCore, Render3DFoundation and TNI; the game must also
+show Render2DCore, WaterSystem and the selected backend. Module evidence is sampled,
 not a continuous load trace. `verified` covers observed module paths, shutdown and any **requested**
 presentation check, not scene correctness. Read the actual frame and the exit codes separately.
 PresentMon is PID-filtered and limited to 20 minutes, independently of load time. If ETW access
