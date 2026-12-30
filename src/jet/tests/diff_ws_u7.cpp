@@ -2,7 +2,7 @@
 //
 // The RenderSystem base methods and the plugin-type reference-count thunks are patched to fake implementations
 // in both modules, so each side sees identical base behaviour. The factories' own vtables, allocation trace,
-// object bytes and virtual calls are compared. CreateInstance stays the original slot in this batch.
+// object bytes and virtual calls are compared. diff_ws_u8a exercises the unpatched factories.
 //
 // usage: diff_ws_u7.exe <dir with WaterSystem_7c.dll, WaterSystem_7c_orig.dll and the Jet modules>
 #include <windows.h>
@@ -110,17 +110,19 @@ static void* Slot(T fn)
 static char Tag(void* p) { return static_cast<char>(At<unsigned char>(p, 0x20)); }
 
 struct BaseFake {
-    void __thiscall Ctor(const void*, const void*)
+    BaseFake* __thiscall Ctor(const void*, const void*)
     {
         std::memset(static_cast<unsigned char*>(static_cast<void*>(this)) + 4, 0, 0x1c);
         At<unsigned>(this, 4) = 0x11111111;
         Log("  base ctor %c\n", Tag(this));
+        return this;
     }
-    void __thiscall Copy(const BaseFake& other)
+    BaseFake* __thiscall Copy(const BaseFake& other)
     {
         std::memcpy(static_cast<unsigned char*>(static_cast<void*>(this)) + 4,
                     static_cast<const unsigned char*>(static_cast<const void*>(&other)) + 4, 0x1c);
         Log("  base copy %c\n", Tag(this));
+        return this;
     }
     BaseFake& __thiscall Assign(const BaseFake& other)
     {
@@ -274,20 +276,23 @@ static void RunSide(int s, void (*run)(int))
     cur = -1;
 }
 
-static void CheckVtable(const char* name, bool localDtor)
+static void CheckVtable(const char* type)
 {
-    void** ours = reinterpret_cast<void**>(GetProcAddress(mod[0], name));
-    void** orig = reinterpret_cast<void**>(GetProcAddress(mod[1], name));
-    Check(ours && orig, name);
-    if (!ours || !orig) return;
-    // Slots 0, 1 and 3 are the imported base methods. The original points them at IAT thunks in its own
-    // module; ours point at the resolved imports, so only non-null is checked. The local build has no RTTI
-    // locator for the hand-written factory classes (U7a's mirror used the original's).
-    Check(ours[0] && ours[1] && ours[3], "imported vtable slots");
-    if (localDtor)
-        Check(ours[2] != orig[2] && ours[4] != orig[4], "local dtor and IsSupported slots");
-    else
-        Check(ours[2] == orig[2] && ours[4] != orig[4], "original dtor, local IsSupported slot");
+    const std::string name = "??_7" + std::string(type) + "@Jet@@6B@";
+    for (int s : {0, 1}) {
+        auto** vt = Fn<void**>(s, name.c_str());
+        Check(vt != nullptr, name.c_str());
+        if (!vt) continue;
+        auto* locator = static_cast<unsigned*>(vt[-1]);
+        const auto* descriptor = locator ? At<const char*>(locator, 12) : nullptr;
+        Check(descriptor && locator[0] == 0 && locator[1] == 0 && locator[2] == 0 &&
+                  ".?AV" + std::string(type) + "@Jet@@" == descriptor + 8, "factory RTTI");
+        for (void* entry : {vt[2], vt[4], vt[5]}) {
+            HMODULE owner = nullptr;
+            Check(GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                     static_cast<const char*>(entry), &owner) && owner == mod[s], "local factory code");
+        }
+    }
 }
 
 static void Compare(const char* name)
@@ -391,8 +396,6 @@ int main(int argc, char** argv)
     }
     const std::string dir = argv[1];
     SetDllDirectoryA(dir.c_str());
-    // the mirror initialiser in our DLL reads the original's vtables, so load the original first
-    LoadLibraryA((dir + "\\RenderSystem_7c_orig.dll").c_str());
     mod[1] = LoadLibraryA((dir + "\\WaterSystem_7c_orig.dll").c_str());
     const DWORD err1 = GetLastError();
     mod[0] = LoadLibraryA((dir + "\\WaterSystem_7c.dll").c_str());
@@ -408,10 +411,10 @@ int main(int argc, char** argv)
     RealNew = reinterpret_cast<NewFn>(GetProcAddress(ks, "?New@Alloc@Jet@@SAPAXI@Z"));
     RealDelete = reinterpret_cast<DeleteFn>(GetProcAddress(ks, "?Delete@Alloc@Jet@@SAXPAX@Z"));
 
-    CheckVtable("??_7WaterBumpMaterialPlugin@Jet@@6B@", true);
-    CheckVtable("??_7WaterMaterialFresWavePlugin@Jet@@6B@", true);
-    CheckVtable("??_7WaterMaterialOneTexPlugin@Jet@@6B@", true);
-    CheckVtable("??_7WaterOceanMaterialPlugin@Jet@@6B@", true);
+    CheckVtable("WaterBumpMaterialPlugin");
+    CheckVtable("WaterMaterialFresWavePlugin");
+    CheckVtable("WaterMaterialOneTexPlugin");
+    CheckVtable("WaterOceanMaterialPlugin");
     CheckWaterMaterialState();
 
     for (int s = 0; s < 2; ++s) {

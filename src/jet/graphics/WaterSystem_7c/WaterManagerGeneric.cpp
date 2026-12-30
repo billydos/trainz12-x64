@@ -165,7 +165,7 @@ WaterManagerGeneric::~WaterManagerGeneric()
     if (material)
         material->ReleaseReference();
     DeleteAllocObject(textureAnimation);
-    Alloc::Delete(frameAnimation);
+    DeleteAllocObject(frameAnimation);
     if (cubeMapTexture)
         cubeMapTexture->ReleaseReference();
 }

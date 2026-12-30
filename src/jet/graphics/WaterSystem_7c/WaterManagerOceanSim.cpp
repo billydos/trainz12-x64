@@ -104,8 +104,8 @@ WaterManagerOceanSim::~WaterManagerOceanSim()
     if (material)
         material->ReleaseReference();
     DeleteAllocObject(textureAnimation);
-    Alloc::Delete(surfaceFrameAnimation);
-    Alloc::Delete(detailFrameAnimation);
+    DeleteAllocObject(surfaceFrameAnimation);
+    DeleteAllocObject(detailFrameAnimation);
     DeleteAllocObject(geometryAnimation);
     if (cubeMapTexture)
         cubeMapTexture->ReleaseReference();

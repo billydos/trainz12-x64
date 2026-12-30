@@ -131,5 +131,5 @@
 ?Update@WaterOceanMaterial@Jet@@UAEXM@Z
 ?uid@WaterOceanMaterial@Jet@@2VUId@2@B
 # U7b factory CreateInstance (local bodies; the FresWave/OneTex ones stay their own unit)
-?CreateInstance@WaterBumpMaterialPlugin@Jet@@UBAPAVMaterial@2@PAVMaterialManager@2@PAVRenderKernel@2@@Z=?Create@WsBumpFactoryCreate@@QBAPAVMaterial@Jet@@PAVMaterialManager@3@PAVRenderKernel@3@@Z
-?CreateInstance@WaterOceanMaterialPlugin@Jet@@UBAPAVMaterial@2@PAVMaterialManager@2@PAVRenderKernel@2@@Z=?Create@WsOceanFactoryCreate@@QBAPAVMaterial@Jet@@PAVMaterialManager@3@PAVRenderKernel@3@@Z
+?CreateInstance@WaterBumpMaterialPlugin@Jet@@UBAPAVMaterial@2@PAVMaterialManager@2@PAVRenderKernel@2@@Z
+?CreateInstance@WaterOceanMaterialPlugin@Jet@@UBAPAVMaterial@2@PAVMaterialManager@2@PAVRenderKernel@2@@Z

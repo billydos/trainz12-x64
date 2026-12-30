@@ -83,21 +83,6 @@ void SetViewModeParams(Display* display, const WsViewModeParams& params)
     reinterpret_cast<Fn>(WsSetViewModeParamsImport)(display, params);
 }
 
-// ---- the original's inlined Matrix4 helpers (FUN_10005180 and FUN_10005550) -------------------------------
-
-// dest = a * b (row-major, the rows of a dotted with the columns of b). b may not alias dest.
-void MultiplyMatrix(const Matrix4& a, Matrix4& b)
-{
-    Matrix4 r;
-    for (int row = 0; row < 4; ++row) {
-        for (int col = 0; col < 4; ++col) {
-            r.m[row * 4 + col] = a.m[row * 4 + 0] * b.m[0 * 4 + col] + a.m[row * 4 + 1] * b.m[1 * 4 + col]
-                                 + a.m[row * 4 + 2] * b.m[2 * 4 + col] + a.m[row * 4 + 3] * b.m[3 * 4 + col];
-        }
-    }
-    b = r;
-}
-
 void TransposeMatrix(Matrix4& m)
 {
     for (int row = 0; row < 4; ++row) {
@@ -109,10 +94,6 @@ void TransposeMatrix(Matrix4& m)
     }
 }
 
-void CopyMatrix(Matrix4& dest, const Matrix4& source)
-{
-    std::memcpy(dest.m, source.m, sizeof dest.m);
-}
 
 // The two texture-stage constructors the factory uses: each static TextureArgs the original builds in its
 // initializer functions. Sizes are 8-byte aligned as the original's statics are.
@@ -121,10 +102,6 @@ struct WsTextureArgs {
 };
 
 WsTextureArgs g_stageArgs[20];
-
-// one Display texture-stage node: {next, prev, ?} as the display builds it (opaque to the material)
-using CreateStageFn = void*(__cdecl*)(const void*, int, const TextureArgs*, const TextureArgs*);
-using DestroyStageFn = void(__cdecl*)(const void*, void*);
 
 // The original's initializer table (0x1001a970..0x1001b1a0), in address order. Each entry is the TextureArgs
 // constructor call: stage, multiplier, mode, function, four TexArg operands.
@@ -178,19 +155,9 @@ void BuildStageArgs()
     g_stageArgsReady = true;
 }
 
-// six vertex program names / three pixel program names the original interns
-const PString& NameVsWave() { static const PString s("vsWaterMatWave"); return s; }
-const PString& NameVsWaveAnim() { static const PString s("vsWaterMatWaveAnim"); return s; }
-const PString& NameVsWaveRefl() { static const PString s("vsWaterMatWaveRefl"); return s; }
-const PString& NameVsWaveAnimRefl() { static const PString s("vsWaterMatWaveAnimRefl"); return s; }
-const PString& NameVsAnimRefl() { static const PString s("vsWaterMatAnimRefl"); return s; }
-const PString& NameVsRefl() { static const PString s("vsWaterMatRefl"); return s; }
 const PString& NameEmpty() { static const PString s; return s; }
-const PString& NamePsWaveAnim() { static const PString s("psWaterMatWaveAnim"); return s; }
-const PString& NamePsWaveRefl() { static const PString s("psWaterMatWaveRefl"); return s; }
-const PString& NamePsWaveAnimRefl() { static const PString s("psWaterMatWaveAnimRefl"); return s; }
 
-// the display state offsets the original reads raw (fog mode +0x78, fog color +0xa4, fog density +0x8c)
+// The display state offsets the original reads raw (fog mode +0x78, ambient +0xa4, fog density +0x8c).
 unsigned char* DisplayState(Display* display)
 {
     return *reinterpret_cast<unsigned char**>(reinterpret_cast<unsigned char*>(display) + 0x54);
@@ -522,8 +489,8 @@ WaterMaterialFresWave::WaterMaterialFresWave(MaterialManager* manager, void** st
     , reflectionTexture(nullptr)
     , reflectionCamera(nullptr)
     , detailTarget(nullptr)
-    , waterColorTarget(nullptr)
     , lightAnimTarget(nullptr)
+    , waterColorTarget(nullptr)
     , vertexTypePA2A4T(nullptr)
     , vertexTypePTT(nullptr)
     , textureAnimation(nullptr)
@@ -564,8 +531,8 @@ WaterMaterialFresWave::~WaterMaterialFresWave()
     if (vertexTypePA2A4T) vertexTypePA2A4T->ReleaseReference();
     if (vertexTypePTT) vertexTypePTT->ReleaseReference();
     if (detailTarget) delete detailTarget;
-    if (waterColorTarget) delete waterColorTarget;
     if (lightAnimTarget) delete lightAnimTarget;
+    if (waterColorTarget) delete waterColorTarget;
     if (reflectionTexture) reflectionTexture->ReleaseReference();
     if (detailTexture) detailTexture->ReleaseReference();
 }
@@ -820,7 +787,6 @@ void WaterMaterialFresWave::InitVertexProgramms()
 {
     if (reflectionType == 0) {
         currentVertexProgram = (flags & 0x20) ? vertexProgramWaveAnim : vertexProgramWave;
-        currentReflectionProgram = nullptr;
         currentCombiner = combiners[0];
     } else if (reflectionType == 1 || reflectionType == 2) {
         const bool detail = (flags & 0x20) != 0;
@@ -831,64 +797,63 @@ void WaterMaterialFresWave::InitVertexProgramms()
         return;
     }
 
-    if (flags & 4) {
-        auto constants = [this](VertexProgram* program, int* out) {
-            if (!program) return;
-            out[0] = program->GetLocalConstantNumber(PString("lightDir"));
-            out[1] = program->GetLocalConstantNumber(PString("time"));
-            out[2] = program->GetLocalConstantNumber(PString("tanu"));
-            out[3] = program->GetLocalConstantNumber(PString("tanv"));
-            out[4] = program->GetLocalConstantNumber(PString("scroll"));
-            out[5] = program->GetLocalConstantNumber(PString("scale"));
-            out[6] = program->GetLocalConstantNumber(PString("localToCube"));
-            out[7] = program->GetLocalConstantNumber(PString("eyeToCube"));
-            out[8] = program->GetLocalConstantNumber(PString("locCamPos"));
-            out[9] = program->GetLocalConstantNumber(PString("localCamPos"));
-            out[10] = program->GetLocalConstantNumber(PString("fresTerm"));
-            out[11] = program->GetLocalConstantNumber(PString("lightColor"));
-            out[12] = program->GetLocalConstantNumber(PString("ambColor"));
-            out[13] = program->GetLocalConstantNumber(PString("waterColor"));
-            out[14] = program->GetLocalConstantNumber(PString("refractVec"));
-        };
-        constants(currentVertexProgram, vertexProgramConstants);
-        constants(currentReflectionProgram, reflectionProgramConstants);
-    }
+    if (!(flags & 4)) return;
+    auto constants = [](VertexProgram* program, int* out, bool wave) {
+        if (!program) return;
+        auto lookup = [&](const char* name) { *out++ = program->GetLocalConstantNumber(PString(name)); };
+        lookup("lightDir");
+        if (wave) {
+            lookup("time");
+            lookup("tanu");
+            lookup("tanv");
+        }
+        lookup("scroll");
+        lookup("scale");
+        lookup("localToCube");
+        lookup("eyeToCube");
+        lookup("locCamPos");
+        lookup("fresTerm");
+        lookup("lightColor");
+        lookup("ambColor");
+        lookup("waterColor");
+        lookup("refractVec");
+        lookup("fogDensity");
+    };
+    constants(currentVertexProgram, vertexProgramConstants, true);
+    constants(currentReflectionProgram, reflectionProgramConstants, false);
 }
 
 // 0x1000d9c0
 void __cdecl WaterMaterialFresWave::InitInstance(WaterMaterialFresWave& instance) const
 {
     WaterMaterial::InitInstance(instance);
-    instance.detailTexture = detailTexture;
     if (detailTexture) detailTexture->AddReference();
-    if (instance.detailTexture && instance.detailTexture != detailTexture) {
-        // (the destination's old pointer is released by the base copy's state; the original releases it here)
-    }
-    instance.reflectionTexture = reflectionTexture;
+    if (instance.detailTexture) instance.detailTexture->ReleaseReference();
+    instance.detailTexture = detailTexture;
     if (reflectionTexture) reflectionTexture->AddReference();
+    if (instance.reflectionTexture) instance.reflectionTexture->ReleaseReference();
+    instance.reflectionTexture = reflectionTexture;
     instance.reflectionCamera = reflectionCamera;
-    instance.vertexProgramWave = vertexProgramWave;
-    instance.vertexProgramWaveAnim = vertexProgramWaveAnim;
-    instance.vertexProgramWaveRefl = vertexProgramWaveRefl;
-    instance.vertexProgramWaveAnimRefl = vertexProgramWaveAnimRefl;
-    instance.vertexProgramAnimRefl = vertexProgramAnimRefl;
-    instance.vertexProgramRefl = vertexProgramRefl;
-    for (int i = 0; i < 6; ++i) {
-        VertexProgram* const program = (&vertexProgramWave)[i];
-        if (program) program->AddReference();
-    }
-    instance.detailTarget = detailTarget ? VCall<DisplayTexture*>(detailTarget, 0x28) : nullptr;
-    instance.waterColorTarget = waterColorTarget ? VCall<DisplayTexture*>(waterColorTarget, 0x28) : nullptr;
-    instance.lightAnimTarget = lightAnimTarget ? VCall<DisplayTexture*>(lightAnimTarget, 0x28) : nullptr;
+    auto retain = [](auto* resource) {
+        if (resource) resource->AddReference();
+        return resource;
+    };
+    instance.vertexProgramWave = retain(vertexProgramWave);
+    instance.vertexProgramWaveAnim = retain(vertexProgramWaveAnim);
+    instance.vertexProgramWaveRefl = retain(vertexProgramWaveRefl);
+    instance.vertexProgramWaveAnimRefl = retain(vertexProgramWaveAnimRefl);
+    instance.vertexProgramAnimRefl = retain(vertexProgramAnimRefl);
+    instance.vertexProgramRefl = retain(vertexProgramRefl);
+    for (int i = 0; i < 3; ++i) instance.combiners[i] = retain(combiners[i]);
     instance.currentVertexProgram = currentVertexProgram;
     instance.currentCombiner = currentCombiner;
     instance.currentReflectionProgram = currentReflectionProgram;
-    for (int i = 0; i < 3; ++i) instance.combiners[i] = combiners[i];
-    std::memcpy(instance.vertexProgramConstants, vertexProgramConstants, sizeof vertexProgramConstants);
-    std::memcpy(instance.reflectionProgramConstants, reflectionProgramConstants,
-                sizeof reflectionProgramConstants);
+    instance.detailTarget = detailTarget ? VCall<DisplayTexture*>(detailTarget, 0x28) : nullptr;
+    instance.lightAnimTarget = lightAnimTarget ? VCall<DisplayTexture*>(lightAnimTarget, 0x28) : nullptr;
+    instance.waterColorTarget = waterColorTarget ? VCall<DisplayTexture*>(waterColorTarget, 0x28) : nullptr;
     instance.textureAnimation = textureAnimation;
     instance.frameAnimation = frameAnimation;
+    instance.lastFrame = lastFrame;
     instance.textureStages = textureStages;
     instance.refractiveTerm = refractiveTerm;
     instance.waterColor = waterColor;
@@ -919,35 +884,6 @@ void __cdecl WaterMaterialFresWave::InitInstance(WaterMaterialFresWave& instance
 // ---------------------------------------------------------------------------------------------------------------
 // creation
 
-// 0x10013800 / 0x1000eb90: the material's chunk, a GeometryChunkTemplate over the water vertex record.
-GeometryChunk* CreateWaterGeometryChunk(bool waveVertexProgram, unsigned int numVertices,
-                                        unsigned int numPrimitives, unsigned int numIndices,
-                                        unsigned int numFaceNormals, Material::GeometryType type,
-                                        GeometryChunkCreateHint* hint)
-{
-    const unsigned int flags = MakeGeometryChunkFlags(type, hint);
-    void* const memory = Alloc::New(0x60);
-    if (!memory) return nullptr;
-    if (waveVertexProgram) {
-        auto* chunk = ::new (memory) ChunkPA2A4T(numVertices, numPrimitives, numIndices, numFaceNormals, flags);
-        if (hint) {
-            if (*reinterpret_cast<const int*>(hint) == 1)
-                VCall<void>(chunk, 100, 0, 0xfffffffe, 1);
-            if (*reinterpret_cast<const int*>(reinterpret_cast<const unsigned char*>(hint) + 4) == 1)
-                VCall<void>(chunk, 0x74);
-        }
-        return chunk;
-    }
-    auto* chunk = ::new (memory) ChunkPNTT(numVertices, numPrimitives, numIndices, numFaceNormals, flags);
-    if (hint) {
-        if (*reinterpret_cast<const int*>(hint) == 1)
-            VCall<void>(chunk, 100, 0, 0xfffffffe, 1);
-        if (*reinterpret_cast<const int*>(reinterpret_cast<const unsigned char*>(hint) + 4) == 1)
-            VCall<void>(chunk, 0x74);
-    }
-    return chunk;
-}
-
 // OneTex's chunk: GeometryChunkTemplate<PackedVertexPNT, GeometryChunkSingleStream> (0x100138c0).
 GeometryChunk* CreateOneTexGeometryChunk(unsigned int numVertices, unsigned int numPrimitives,
                                          unsigned int numIndices, unsigned int numFaceNormals,
@@ -975,7 +911,7 @@ void* CreateWaterStageNode(Display* display, int flag, int firstArg, int secondA
     return VCall<void*>(display, 0x11c, flag, first, second);
 }
 
-// 0x1000eb90 inner: the wave (vertex-program) form
+// 0x1000eb90: the wave stream is recognized at draw time by its registered vertex type.
 GeometryChunk* __cdecl WaterMaterialFresWave::CreateGeometryChunk(unsigned int numVertices,
                                                                   unsigned int numPrimitives,
                                                                   unsigned int numIndices,
@@ -984,11 +920,16 @@ GeometryChunk* __cdecl WaterMaterialFresWave::CreateGeometryChunk(unsigned int n
                                                                   GeometryChunkCreateHint* hint,
                                                                   bool waveVertexProgram) const
 {
-    if (waveVertexProgram && (flags & 4)) {
-        if (!vertexTypePA2A4T) const_cast<WaterMaterialFresWave*>(this)->vertexTypePA2A4T = VertexType::GetVertexType(vertexName);
-    }
-    return CreateWaterGeometryChunk(waveVertexProgram && (flags & 4), numVertices, numPrimitives, numIndices,
-                                    numFaceNormals, type, hint);
+    const unsigned chunkFlags = MakeGeometryChunkFlags(type, hint);
+    const bool wave = waveVertexProgram && (flags & 4);
+    if (wave && !vertexTypePA2A4T)
+        const_cast<WaterMaterialFresWave*>(this)->vertexTypePA2A4T = VertexType::GetVertexType(vertexName);
+    void* memory = Alloc::New(0x60);
+    if (!memory) return nullptr;
+    if (!wave) return ::new (memory) ChunkPNTT(numVertices, numPrimitives, numIndices, numFaceNormals, chunkFlags);
+    auto* chunk = ::new (memory) ChunkPA2A4T(numVertices, numPrimitives, numIndices, numFaceNormals, chunkFlags);
+    chunk->SetVertexType(vertexTypePA2A4T, 0);
+    return chunk;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -1014,31 +955,214 @@ void __cdecl WaterMaterialFresWave::RenderChunk(Display* display, ViewPort* view
 void __cdecl WaterMaterialFresWave::Bind(Display*, ViewPort*, unsigned int) {}
 void __cdecl WaterMaterialFresWave::Unbind(Display*, ViewPort*, unsigned int) {}
 
+namespace {
+
+struct WaterLight {
+    Color diffuse;
+    Color ambient;
+    Vector3 direction;
+};
+
+DisplayLight* FirstLight(const DisplayLightPtrList* lights)
+{
+    return lights && !lights->IsEmpty() ? (*lights)[0] : nullptr;
+}
+
+WaterLight LocalLight(const WaterMaterial& material, const DisplayLightPtrList* lights,
+                      Display* display, Camera* camera, const Matrix4& modelView, bool fixed)
+{
+    DisplayLight* light = FirstLight(lights);
+    Color diffuse = light ? light->GetDiffuse() : material.lightColor;
+    Color ambient = light ? light->GetAmbient() : material.ambientColor;
+    if (light) {
+        const auto& global = display->GetGlobalAmbient();
+        ambient.r += global.r;
+        ambient.g += global.g;
+        ambient.b += global.b;
+        if (fixed) diffuse.a = 1;
+    }
+    ambient.a = 0;
+    const Vector3& dir = light ? light->GetLightDirection() : material.lightDir;
+    const auto* c = reinterpret_cast<const float*>(reinterpret_cast<const unsigned char*>(camera) + 0x238);
+    const float x = c[2] * dir.z + c[1] * dir.y + c[0] * dir.x;
+    const float y = fixed ? c[5] * dir.z + c[4] * dir.y + c[3] * dir.x
+                          : c[3] * dir.x + c[5] * dir.z + c[4] * dir.y;
+    const float z = fixed ? c[8] * dir.z + c[7] * dir.y + c[6] * dir.x
+                          : c[6] * dir.x + c[8] * dir.z + c[7] * dir.y;
+    auto dot = [&](const float* row) {
+        if (!fixed) return row[1] * y + row[2] * z + row[0] * x;
+        if (light) return row[0] * x + row[2] * z + row[1] * y;
+        return row[0] * x + row[1] * y + row[2] * z;
+    };
+    return {diffuse, ambient, {dot(modelView.m), dot(modelView.m + 4), dot(modelView.m + 8)}};
+}
+
+bool Changed(const Color& a, const Color& b)
+{
+    return std::fabs(a.r - b.r) > 0.01f || std::fabs(a.g - b.g) > 0.01f ||
+           std::fabs(a.b - b.b) > 0.01f || std::fabs(a.a - b.a) > 0.01f;
+}
+
+}  // namespace
+
 // 0x1000efb0
 void __cdecl WaterMaterialFresWave::RenderNumChunks(Display* display, ViewPort* view, GeometryChunk** chunks,
                                                     const DisplayLightPtrList** lights,
                                                     const Matrix4** modelViews, unsigned int numChunks,
                                                     int pass) const
 {
-    const bool reflectDetail = reflectionType != 0 && detailTexture != nullptr;
-    const int frame = *reinterpret_cast<int*>(reinterpret_cast<unsigned char*>(display) + 0x3c);
+    auto* self = const_cast<WaterMaterialFresWave*>(this);
+    const bool savedDepthWrite = display->GetDepthWriteMode();
+    const bool reflect = reflectionType != 0 && detailTexture;
+    const int frame = static_cast<int>(display->GetCurrentFrame());
+    const bool animate = (flags & 0x20) && textureAnimation;
+    const bool interpolate = animate && (flags & 1) && detailTarget;
     if (frame != lastFrame) {
-        const_cast<WaterMaterialFresWave*>(this)->lastFrame = frame;
-        if ((flags & 0x20) && textureAnimation && (flags & 1) && detailTarget)
-            CalculateDetailTexture(display);
-        if (!reflectDetail && reflectionTexture && lightAnimTarget) {
-            if (waterColorDirty || lightAnimTarget->GetDataLost()) CalculateWaterColorTexture(display);
+        if (interpolate) CalculateDetailTexture(display);
+        self->lastFrame = frame;
+        if (!reflect && reflectionTexture && waterColorTarget && (waterColorDirty || waterColorTarget->GetDataLost()))
+            CalculateWaterColorTexture(display);
+    }
+
+    display->SetDepthWriteMode(true);
+    const auto cull = static_cast<DCull>((Material::flags & 1) ? 0 : 1);
+    display->SetCullMode(cull);
+    DisplayTexture* detail = interpolate ? detailTarget : nullptr;
+    if (animate && !interpolate)
+        detail = textureAnimation->GetTexture(frameAnimation->GetCurrentFrame())->GetDisplayTexture();
+
+    Camera* camera = *reinterpret_cast<Camera**>(reinterpret_cast<unsigned char*>(view) + 0x20);
+    const bool projected = reflectionType != 1 && reflectionCamera;
+    Matrix4 world{}, rotation;
+    if (projected) {
+        world.m[2] = world.m[5] = world.m[8] = -1;
+        world.m[15] = 1;
+        rotation = *VCall<const Matrix4*>(reflectionCamera, 0x4c);
+    } else {
+        world.m[0] = world.m[6] = world.m[15] = 1;
+        world.m[9] = -1;
+        rotation = *GetViewTransform(camera);
+        TransposeMatrix(rotation);
+        rotation.m[3] = rotation.m[7] = rotation.m[11] = 0;
+        rotation.m[15] = 1;
+    }
+    rotation.m[12] = rotation.m[13] = rotation.m[14] = 0;
+    auto waveChunk = [&](unsigned i) { return &chunks[i]->GetVertexType(0) == vertexTypePA2A4T; };
+    unsigned rendered = 0;
+    if (flags & 4) {
+        bool programmable = reflect;
+        for (unsigned i = 0; !programmable && i < numChunks; ++i) programmable = waveChunk(i);
+        if (programmable) {
+            VCall<void>(display, 0xac, 1);
+            if (projected) {
+                Texture* target = *reinterpret_cast<Texture**>(reinterpret_cast<unsigned char*>(reflectionCamera) + 0x10c);
+                target->AddReference();
+                target->Bind(3);
+                target->ReleaseReference();
+            } else if (detailTexture) {
+                detailTexture->Bind(3);
+            }
+            for (unsigned i = 0; i < numChunks; ++i) {
+                const bool wave = waveChunk(i);
+                if (!wave && !reflect) continue;
+                VertexProgram* program = wave ? currentVertexProgram : currentReflectionProgram;
+                if (detail) detail->Bind(0);
+                VCall<void>(display, 0x54, modelViews[i]);
+                SetupVertexProgramConstants(program, currentCombiner, display, camera, lights[i],
+                                            modelViews[i], world, rotation, wave);
+                currentCombiner->Bind();
+                program->LoadConstantRegisters();
+                program->Activate(true);
+                chunks[i]->RenderGeometry(display, view, program, true, 0);
+                currentCombiner->End();
+                program->End();
+                ++rendered;
+            }
+            for (int stage = 3; stage > 0; --stage) VCall<void>(display, 0x12c, stage);
         }
     }
 
-    VCall<void>(display, 0xac, 1);  // SetTextureMode(1)
-    for (unsigned int i = 0; i < numChunks; ++i) {
-        GeometryChunk* const chunk = chunks[i];
-        if (!chunk) continue;
-        const VertexProgram* const program = reflectDetail ? currentVertexProgram : chunk->GetVertexProgram(0);
-        PrepareWaterChunk(this, display, view, chunk, program, lights[i], modelViews[i]);
-        chunk->RenderGeometry(display, view, program, true, 0);
+    if (rendered < numChunks) {
+        const bool lighting = display->GetLightingMode();
+        const bool textured = reflectionTexture && waterColorTarget;
+        Matrix4 scroll{{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, uvOffsetX, uvOffsetY, 0, 1}};
+        auto setupScroll = [&](int stage) {
+            display->SetTextureCoordGen(stage, static_cast<DTexGenMode>(1), 2);
+            VCall<void>(display, 0x74, stage, &scroll);
+        };
+        auto draw = [&](unsigned i) {
+            VCall<void>(display, 0x54, modelViews[i]);
+            chunks[i]->RenderGeometry(display, view, nullptr, true, 0);
+        };
+        if (flags & 0x20) {
+            setupScroll(0);
+            setupScroll(1);
+            display->SetLightingMode(false);
+            bool first = true;
+            for (unsigned i = 0; i < numChunks; ++i) {
+                if (waveChunk(i) || reflect) continue;
+                if (first) {
+                    first = false;
+                    const auto light = LocalLight(*this, lights[i], display, camera, *modelViews[i], true);
+                    const Vector3& d = light.direction;
+                    if (lightAnimFrame != lastFrame || Changed(lightAnimColor, light.diffuse) ||
+                        Changed(lightAnimColor2, light.ambient) || std::fabs(d.x - lightAnimDirection.x) > 0.01f ||
+                        std::fabs(d.y - lightAnimDirection.y) > 0.01f || std::fabs(d.z - lightAnimDirection.z) > 0.01f) {
+                        self->lightAnimColor = light.diffuse;
+                        self->lightAnimColor2 = light.ambient;
+                        self->lightAnimDirection = d;
+                        self->lightAnimFrame = lastFrame;
+                        CalculateLightAnimTexture(display);
+                        setupScroll(0);
+                        setupScroll(1);
+                        display->SetCullMode(cull);
+                    }
+                    if (waterColorTarget) waterColorTarget->Bind(0);
+                    lightAnimTarget->Bind(1);
+                    if (!textured) VCall<void>(display, 0x130, 0, &waterColor);
+                    VCall<void>(display, 0x128, textureStages[textured ? 7 : 6]);
+                    VCall<void>(display, 0x130, 1, &waterColor);
+                    VCall<void>(display, 0x128, textureStages[8]);
+                }
+                draw(i);
+            }
+            VCall<void>(display, 0x78, 0);
+            VCall<void>(display, 0x78, 1);
+            display->SetTextureCoordGen(0, static_cast<DTexGenMode>(0), 2);
+            display->SetTextureCoordGen(1, static_cast<DTexGenMode>(0), 2);
+            VCall<void>(display, 0x12c, 1);
+        } else {
+            DisplayMaterial material;
+            if (textured) {
+                material.ambient = {1, 1, 1, 1};
+                material.diffuse = {1, 1, 1, waterColor.a};
+                waterColorTarget->Bind(0);
+                setupScroll(0);
+            } else {
+                material.ambient = material.diffuse = waterColor;
+                VCall<void>(display, 0xac, 0);
+            }
+            VCall<void>(display, 0xcc, &material);
+            for (unsigned i = 0; i < numChunks; ++i) {
+                if (waveChunk(i) || reflect) continue;
+                auto* light = FirstLight(lights[i]);
+                display->SetLightingMode(light != nullptr);
+                if (light) {
+                    VCall<void>(display, 0x90, 1, modelViews[i]);
+                    display->SetLightState(0, *light, true);
+                    VCall<void>(display, 0x94);
+                }
+                draw(i);
+            }
+            VCall<void>(display, 0x78, 0);
+            display->SetTextureCoordGen(0, static_cast<DTexGenMode>(0), 2);
+            VCall<void>(display, 0xac, 1);
+        }
+        display->SetLightingMode(lighting);
     }
+    VCall<void>(display, 0x12c, 0);
+    display->SetCullMode(static_cast<DCull>(1));
+    display->SetDepthWriteMode(savedDepthWrite);
 }
 
 // 0x100091d0: unlike OneTex, FresWave only renders through its chunk passes.
@@ -1080,10 +1204,7 @@ bool WaterMaterialFresWave::Initialize(const ResourceDatabase* database, const W
     flags = static_cast<unsigned char>((flags ^ ((animStages ? 1 : 0) << 4 ^ flags) & 0x10));
 
     const bool detailTextureStage = textureStages && textureStages[0];
-    const unsigned char withoutBit0 = static_cast<unsigned char>(flags & ~1);
-    flags = static_cast<unsigned char>(withoutBit0 | (detailTextureStage ? 1 : 0));
-    flags = static_cast<unsigned char>((flags | (detailTextureStage ? 0x20 : 0)) & 0xff);
-    if (!( (flags & 0x20) && (flags & 0x10) )) flags = static_cast<unsigned char>(flags & ~0x20);
+    flags = static_cast<unsigned char>((flags & ~0x21) | (detailTextureStage ? 1 : 0) | (animStages ? 0x20 : 0));
 
     if (!VertexProgram::SupportedByPlatform(display, 1.0f) || !TextureCombiner::SupportedByPlatform(display, 1.0f))
         flags = static_cast<unsigned char>(flags & ~4);
@@ -1093,88 +1214,48 @@ bool WaterMaterialFresWave::Initialize(const ResourceDatabase* database, const W
         if (!programManager) return false;
         const DFogMode savedFog = *reinterpret_cast<DFogMode*>(DisplayState(display) + 0x78);
         display->SetFogMode(static_cast<DFogMode>(3));
-        struct Programs {
-            VertexProgram*& slot;
-            const PString& name;
-            VertexTypeID type;
-        } programs[] = {{vertexProgramWave, NameVsWave(), static_cast<VertexTypeID>(0)},
-                        {vertexProgramWaveAnim, NameVsWaveAnim(), static_cast<VertexTypeID>(99)},
-                        {vertexProgramWaveRefl, NameVsWaveRefl(), static_cast<VertexTypeID>(99)},
-                        {vertexProgramWaveAnimRefl, NameVsWaveAnimRefl(), static_cast<VertexTypeID>(99)},
-                        {vertexProgramAnimRefl, NameVsAnimRefl(), static_cast<VertexTypeID>(99)},
-                        {vertexProgramRefl, NameVsRefl(), static_cast<VertexTypeID>(99)}};
-        for (const Programs& item : programs) {
-            VertexProgram* program = nullptr;
-            programManager->Create(kernel, program, item.type, true, item.name, NameEmpty(), nullptr, nullptr);
-            item.slot = program;
-            if (!program) flags = static_cast<unsigned char>(flags & ~4);
-        }
-        TextureCombinerManager* const combinerManager =
-            static_cast<TextureCombinerManager*>(VCall<void*>(display, 0x138));
-        if (combinerManager) {
-            combinerManager->Create(kernel, combiners[0], NamePsWaveAnim(), nullptr);
-            if (!combiners[0]) flags = static_cast<unsigned char>(flags & ~4);
-            combinerManager->Create(kernel, combiners[1], NamePsWaveRefl(), nullptr);
-            if (!combiners[1]) flags = static_cast<unsigned char>(flags & ~4);
-            combinerManager->Create(kernel, combiners[2], NamePsWaveAnimRefl(), nullptr);
-            if (!combiners[2]) flags = static_cast<unsigned char>(flags & ~4);
-        }
+        const PString* names[] = {&vsWaterMatWaveAnim, &vsWaterMatWaveRefl, &vsWaterMatWaveAnimRefl,
+                                  &vsWaterMatAnimRefl, &vsWaterMatRefl};
+        VertexProgram** programs[] = {&vertexProgramWaveAnim, &vertexProgramWaveRefl, &vertexProgramWaveAnimRefl,
+                                      &vertexProgramAnimRefl, &vertexProgramRefl};
+        if (programManager->Create(kernel, vertexProgramWave, static_cast<VertexType*>(nullptr), true,
+                                   vsWaterMatWave, NameEmpty(), nullptr, nullptr).code)
+            flags &= ~4;
+        for (int i = 0; i < 5; ++i)
+            if (programManager->Create(kernel, *programs[i], static_cast<VertexTypeID>(99), true,
+                                       *names[i], NameEmpty(), nullptr, nullptr).code)
+                flags &= ~4;
+        auto* combinerManager = VCall<TextureCombinerManager*>(display, 0x138);
+        const PString* pixelNames[] = {&psWaterMatWaveAnim, &psWaterMatWaveRefl, &psWaterMatWaveAnimRefl};
+        if (!combinerManager) flags &= ~4;
+        else for (int i = 0; i < 3; ++i)
+            if (combinerManager->Create(kernel, combiners[i], *pixelNames[i], nullptr).code) flags &= ~4;
         display->SetFogMode(savedFog);
     }
 
-    unsigned char* const pixels = static_cast<unsigned char*>(Alloc::New(0x10000));
-    const Size targetSize{0x80, 0x80};
-    if ((flags & 1) && (flags & 0x10)) {
-        DisplayFormat format(static_cast<DFormatId>(1));
-        DisplayTexture* const texture = VCall<DisplayTexture*>(display, 0x98);
-        detailTarget = texture;
-        RenderTextureConstruct construct(static_cast<TextureTarget>(3), false, true, false, nullptr);
-        if (!texture->Create(targetSize, format, static_cast<TextureDimension>(0), 1,
+    const Size size{128, 128};
+    unsigned char* pixels = nullptr;
+    auto createTarget = [&](DisplayTexture*& texture, int formatId, int target) {
+        DisplayFormat format(static_cast<DFormatId>(formatId));
+        texture = VCall<DisplayTexture*>(display, 0x98);
+        if (!texture) return false;
+        RenderTextureConstruct construct(static_cast<TextureTarget>(target), false, true, false, nullptr);
+        if (!texture->Create(size, format, static_cast<TextureDimension>(0), 1,
                              static_cast<TextureAutoMip>(0), 0, 1.0f, static_cast<TextureHint>(1),
                              static_cast<TextureFilter>(1), static_cast<TextureFilter>(1),
-                             static_cast<TextureFilter>(1), static_cast<TextureWrap>(0),
-                             static_cast<TextureWrap>(2), construct)) {
-            Alloc::Delete(pixels);
+                             static_cast<TextureFilter>(0), static_cast<TextureWrap>(2),
+                             static_cast<TextureWrap>(2), construct))
             return false;
-        }
-        Bitmap bitmap(targetSize, static_cast<Bitmap::Format>(2), pixels);
+        if (!pixels) pixels = static_cast<unsigned char*>(Alloc::New(0x10000));
+        Bitmap bitmap(size, static_cast<Bitmap::Format>(formatId == 1 ? 2 : 1), pixels);
         texture->Load(0, format, bitmap, 0);
-        (void)database;
-    }
-
-    DisplayFormat colorFormat(static_cast<DFormatId>(5));
-    if (flags & 0x10) {
-        DisplayTexture* const texture = VCall<DisplayTexture*>(display, 0x98);
-        waterColorTarget = texture;
-        RenderTextureConstruct construct(static_cast<TextureTarget>(1), false, true, false, nullptr);
-        if (!texture->Create(targetSize, colorFormat, static_cast<TextureDimension>(0), 1,
-                             static_cast<TextureAutoMip>(0), 0, 1.0f, static_cast<TextureHint>(1),
-                             static_cast<TextureFilter>(1), static_cast<TextureFilter>(1),
-                             static_cast<TextureFilter>(1), static_cast<TextureWrap>(0),
-                             static_cast<TextureWrap>(2), construct)) {
-            Alloc::Delete(pixels);
-            return false;
-        }
-        Bitmap bitmap(targetSize, static_cast<Bitmap::Format>(1), pixels);
-        texture->Load(0, colorFormat, bitmap, 0);
-    }
-    if (textureStages && textureStages[4]) {
-        DisplayTexture* const texture = VCall<DisplayTexture*>(display, 0x98);
-        lightAnimTarget = texture;
-        const Size lightSize{0x80, 0x80};
-        RenderTextureConstruct construct(static_cast<TextureTarget>(1), false, true, false, nullptr);
-        if (!texture->Create(lightSize, colorFormat, static_cast<TextureDimension>(0), 1,
-                             static_cast<TextureAutoMip>(0), 0, 1.0f, static_cast<TextureHint>(1),
-                             static_cast<TextureFilter>(1), static_cast<TextureFilter>(1),
-                             static_cast<TextureFilter>(1), static_cast<TextureWrap>(0),
-                             static_cast<TextureWrap>(2), construct)) {
-            Alloc::Delete(pixels);
-            return false;
-        }
-        Bitmap bitmap(lightSize, static_cast<Bitmap::Format>(1), pixels);
-        texture->Load(0, colorFormat, bitmap, 0);
-    }
+        return true;
+    };
+    const bool ready = (!(flags & 0x10) || ((!(flags & 1) || createTarget(detailTarget, 1, 3)) &&
+                                             createTarget(lightAnimTarget, 5, 1))) &&
+                       (!textureStages || !textureStages[4] || createTarget(waterColorTarget, 5, 1));
     if (pixels) Alloc::Delete(pixels);
+    if (!ready) return false;
     SetReflectionType(detail);
     return true;
 }
@@ -1184,103 +1265,66 @@ void __cdecl WaterMaterialFresWave::SetupVertexProgramConstants(VertexProgram* p
                                                                 Display* display, Camera* camera,
                                                                 const DisplayLightPtrList* lights,
                                                                 const Matrix4* modelView, const Matrix4& world,
-                                                                const Matrix4& view, bool reflection) const
+                                                                const Matrix4& view, bool wave) const
 {
-    // The original transforms the light direction through the camera matrix and then the model-view 3x3.
-    Vector3 light = lightDir;
-    Color lightColorValue = lightColor;
-    Color ambientColorValue = ambientColor;
-    if (!lights || lights->Count() == 0) {
-        if (camera) {
-            const float* const c = reinterpret_cast<const float*>(reinterpret_cast<const unsigned char*>(camera) + 0x238);
-            const float x = c[0] * light.x + c[1] * light.y + c[2] * light.z;
-            const float y = c[3] * light.x + c[4] * light.y + c[5] * light.z;
-            const float z = c[6] * light.x + c[7] * light.y + c[8] * light.z;
-            light = Vector3(x, y, z);
-        }
-    } else {
-        DisplayLight* const light0 = lights->First() != lights->End() ? *lights->First() : nullptr;
-        if (light0) {
-            lightColorValue = light0->GetDiffuse();
-            ambientColorValue = light0->GetAmbient();
-            light = VCall<Vector3>(light0, 0x14);
-        }
+    const auto light = LocalLight(*this, lights, display, camera, *modelView, false);
+    const auto& d = light.direction;
+    // 0x10940: both programs use the light register from the reflection block.
+    program->SetLocalConstant(reflectionProgramConstants[0], Vector4{d.x, d.y, d.z, 0});
+    const int* regs = wave ? vertexProgramConstants + 3 : reflectionProgramConstants;
+    if (regs[11] >= 0) {
+        const float fog = *reinterpret_cast<const float*>(DisplayState(display) + 0x8c);
+        program->SetLocalConstant(regs[11], Vector4{fog, fog, fog, fog});
     }
-
-    const Matrix4* const mv = modelView ? modelView : &world;
-    const float* m = mv->m;
-    const float lx = m[0] * light.x + m[1] * light.y + m[2] * light.z;
-    const float ly = m[4] * light.x + m[5] * light.y + m[6] * light.z;
-    const float lz = m[8] * light.x + m[9] * light.y + m[10] * light.z;
-
-    const float fog = *reinterpret_cast<const float*>(DisplayState(display) + 0x8c);
-    auto setConstant = [program](int reg, float x, float y, float z, float w) {
-        if (reg < 0 || !program) return;
-        const Vector4 value{x, y, z, w};
-        program->SetLocalConstant(reg, value);
-    };
-    auto setColor = [program](int reg, const Color& color) {
-        if (reg < 0 || !program) return;
-        program->SetLocalConstant(reg, color);
-    };
-
-    if (!reflection) {
-        setConstant(vertexProgramConstants[0], lx, ly, lz, 0.0f);
-        if (vertexProgramConstants[11] >= 0) setConstant(vertexProgramConstants[11], fog, fog, fog, fog);
-        if (flags & 0x20) {
-            setConstant(vertexProgramConstants[4], uvOffsetX, uvOffsetY, 0.0f, 0.0f);
-            if (combiner) {
-                combiner->SetConstantRegister(0, waterColor);
-                combiner->SetConstantRegister(1, lightColorValue);
-                combiner->SetConstantRegister(2, ambientColorValue);
-            }
-        } else {
-            setColor(vertexProgramConstants[10], lightColorValue);
-            setColor(vertexProgramConstants[11], ambientColorValue);
-            if (reflectionType == 0)
-                setColor(vertexProgramConstants[12], waterColor);
-            else if (combiner)
-                combiner->SetConstantRegister(0, waterColor);
+    if (wave) {
+        float s, c;
+#if defined(_M_IX86)
+        const float phase = time;
+        __asm {
+            fld phase
+            fsin
+            fstp s
+            fld phase
+            fcos
+            fstp c
         }
-        if (reflectionType == 0) return;
-        setConstant(vertexProgramConstants[5], 1.0f / scaleNormXY, 1.0f / scaleNormXY, 1.0f, 1.0f);
-        if (program) {
-            const float tanu[4] = {1.0f, 1.0f, 1.0f, 1.0f};
-            const float tanv[4] = {1.0f, 1.0f, 1.0f, 1.0f};
-            VCall<void>(program, 0x64, vertexProgramConstants[6], tanu, 3);
-            VCall<void>(program, 0x64, vertexProgramConstants[7], tanv, 3);
-        }
-        setConstant(vertexProgramConstants[10], lightColorValue.r, lightColorValue.g, lightColorValue.b, 1.0f);
-        setConstant(vertexProgramConstants[15], 1.0f, 1.0f, IsReflectEyeVector() ? -1.0f : 1.0f, 1.0f);
-        setConstant(vertexProgramConstants[9], refractiveTerm, 1.0f - refractiveTerm, 0.0f, 0.0f);
-    } else {
-        setConstant(reflectionProgramConstants[0], lx, ly, lz, 0.0f);
-        if (reflectionProgramConstants[11] >= 0)
-            setConstant(reflectionProgramConstants[11], fog, fog, fog, fog);
-        if (!(flags & 0x20)) {
-            setColor(reflectionProgramConstants[7], lightColorValue);
-            setColor(reflectionProgramConstants[8], ambientColorValue);
-            if (reflectionType == 0)
-                setColor(reflectionProgramConstants[9], waterColor);
-            else if (combiner)
-                combiner->SetConstantRegister(0, waterColor);
-        } else {
-            setConstant(reflectionProgramConstants[1], uvOffsetX, uvOffsetY, 0.0f, 0.0f);
-            if (combiner) {
-                combiner->SetConstantRegister(0, waterColor);
-                combiner->SetConstantRegister(1, lightColorValue);
-                combiner->SetConstantRegister(2, ambientColorValue);
-            }
-        }
-        if (reflectionType == 0) return;
-        setConstant(reflectionProgramConstants[5], 1.0f / scaleNormXY, 1.0f / scaleNormXY, 1.0f, 1.0f);
-        setConstant(reflectionProgramConstants[6], lightAnimDirection.x, lightAnimDirection.y,
-                    lightAnimDirection.z, 1.0f);
-        setConstant(reflectionProgramConstants[8], 1.0f, 1.0f, 1.0f, 1.0f);
-        setConstant(reflectionProgramConstants[9], refractiveTerm, 1.0f - refractiveTerm, 0.0f, 0.0f);
+#else
+        s = std::sin(time);
+        c = std::cos(time);
+#endif
+        program->SetLocalConstant(vertexProgramConstants[1], Vector4{s, c, s, c});
+        program->SetLocalConstant(vertexProgramConstants[2], Vector4{gridSpacing, 0, 0, 0});
+        program->SetLocalConstant(vertexProgramConstants[3], Vector4{0, gridSpacing, 0, 0});
     }
-    (void)view;
-    (void)reflectionAmount;
+    if (flags & 0x20) {
+        program->SetLocalConstant(regs[1], Vector4{uvOffsetX, uvOffsetY, 0, 0});
+        combiner->SetConstantRegister(0, waterColor);
+        combiner->SetConstantRegister(1, light.ambient);
+        combiner->SetConstantRegister(2, light.diffuse);
+    } else {
+        program->SetLocalConstant(regs[7], light.diffuse);
+        program->SetLocalConstant(regs[8], light.ambient);
+        if (reflectionType == 0) program->SetLocalConstant(regs[9], waterColor);
+        else combiner->SetConstantRegister(0, waterColor);
+    }
+    if (reflectionType == 0) return;
+
+    Matrix4 eye, local;
+    WsMultiplyMatrix(eye, view, world);
+    WsMultiplyMatrix(local, *modelView, eye);
+    TransposeMatrix(local);
+    const auto* m = modelView->m;
+    auto cameraPosition = [&](const float* row) {
+        return -m[13] * row[1] - m[14] * row[2] - m[12] * row[0];
+    };
+    const float inv = 1.0f / scaleNormXY;
+    program->SetLocalConstant(regs[2], Vector4{inv, inv, 1, 1});
+    VCall<void>(program, 0x64, regs[3], &local, 3);
+    // Both branches of 0x10110 upload the transposed local matrix to both registers.
+    VCall<void>(program, 0x64, regs[4], &local, 3);
+    program->SetLocalConstant(regs[5], Vector4{cameraPosition(m), cameraPosition(m + 4), cameraPosition(m + 8), 1});
+    program->SetLocalConstant(regs[10], Vector4{1, 1, IsReflectEyeVector() ? -1.0f : 1.0f, 1});
+    program->SetLocalConstant(regs[6], Vector4{refractiveTerm, 1 - refractiveTerm, 0, 0});
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -1352,7 +1396,7 @@ void WaterMaterialFresWave::CalculateDetailTexture(Display* display) const
 void WaterMaterialFresWave::CalculateWaterColorTexture(Display* display) const
 {
     Color const color{waterColor.r, waterColor.g, waterColor.b, 1.0f};
-    static PackedVertexPCT vertices[4];
+    PackedVertexPCT vertices[4];
     SetSquareColor(vertices, color);
     WsViewModeParams params;
     GetViewModeParams(display, params);
@@ -1389,7 +1433,7 @@ void WaterMaterialFresWave::CalculateWaterColorTexture(Display* display) const
 // 0x10011590
 void WaterMaterialFresWave::CalculateLightAnimTexture(Display* display) const
 {
-    static PackedVertexPCT vertices[4];
+    PackedVertexPCT vertices[4];
     SetSquareColor(vertices, lightAnimColor);
     WsViewModeParams params;
     GetViewModeParams(display, params);
@@ -1419,7 +1463,7 @@ void WaterMaterialFresWave::CalculateLightAnimTexture(Display* display) const
         Texture* frame = textureAnimation->GetTexture(frameAnimation->GetCurrentFrame());
         frame->GetDisplayTexture()->Bind(0);
     }
-    detailTarget->Bind(1);
+    if (detailTarget) detailTarget->Bind(1);
     VCall<void>(display, 0x50);
     const Color offset{-0.0f - lightAnimDirection.x, -0.0f - lightAnimDirection.y, -0.0f - lightAnimDirection.z, 0};
     VCall<void>(display, 0x134, 0, &offset);
@@ -1437,22 +1481,3 @@ void WaterMaterialFresWave::CalculateLightAnimTexture(Display* display) const
 }
 
 }  // namespace Jet
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

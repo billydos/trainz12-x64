@@ -86,7 +86,7 @@ protected:
     virtual void __cdecl SetupVertexProgramConstants(VertexProgram* vertexProgram, TextureCombiner* combiner,
                                                      Display* display, Camera* camera,
                                                      const DisplayLightPtrList* lights, const Matrix4* modelView,
-                                                     const Matrix4& world, const Matrix4& view, bool reflection) const;
+                                                     const Matrix4& world, const Matrix4& view, bool wave) const;
 
 protected:
     void __cdecl InitVertexProgramms();
@@ -114,8 +114,8 @@ public:
     Texture* reflectionTexture;                  // +0x188
     WaterReflectionCamera* reflectionCamera;      // +0x18c
     DisplayTexture* detailTarget;                // +0x190
-    DisplayTexture* waterColorTarget;            // +0x194
-    DisplayTexture* lightAnimTarget;             // +0x198
+    DisplayTexture* lightAnimTarget;             // +0x194
+    DisplayTexture* waterColorTarget;            // +0x198
     VertexType* vertexTypePA2A4T;                // +0x19c
     VertexType* vertexTypePTT;                   // +0x1a0
     WaterTextureAnimation* textureAnimation;     // +0x1a4
@@ -148,11 +148,7 @@ JET_LAYOUT32(offsetof(WaterMaterialFresWave, lightAnimColor) == 0x1e0);
 JET_LAYOUT32(offsetof(WaterMaterialFresWave, lightAnimDirection) == 0x200);
 JET_LAYOUT32(offsetof(WaterMaterialFresWave, lightAnimFrame) == 0x20c);
 
-// 0x10013800 / 0x1000eb90 helper: the chunk the water materials create (shared by FresWave and OneTex).
-GeometryChunk* CreateWaterGeometryChunk(bool waveVertexProgram, unsigned int numVertices,
-                                        unsigned int numPrimitives, unsigned int numIndices,
-                                        unsigned int numFaceNormals, Material::GeometryType type,
-                                        GeometryChunkCreateHint* hint);
+// 0x10013800: the OneTex chunk uses the PNT layout.
 GeometryChunk* CreateOneTexGeometryChunk(unsigned int numVertices, unsigned int numPrimitives,
                                          unsigned int numIndices, unsigned int numFaceNormals,
                                          Material::GeometryType type, GeometryChunkCreateHint* hint);
@@ -167,11 +163,3 @@ void SetWaterMaterialTextureDefinition(const Material* material, int type, const
 void* CreateWaterStageNode(Display* display, int flag, int firstArg, int secondArg);
 
 }  // namespace Jet
-
-
-
-
-
-
-
-

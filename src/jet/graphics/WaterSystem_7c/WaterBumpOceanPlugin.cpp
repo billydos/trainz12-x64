@@ -1,7 +1,4 @@
-// WaterSystem U7a/U8a: the four water material factories' lifetime, IsSupported and CreateInstance, and the
-// geometry chunks the bump/ocean materials hand out. The shared MaterialPlugin base stays the original's
-// (called through its imports); only the derived vptr and virtuals are local.
-#include "WaterMaterialInternal.h"
+// Geometry chunks supplied by the Bump and Ocean materials.
 
 #include <jet/Geometry.h>
 #include <jet/RenderSystem.h>
@@ -14,31 +11,6 @@
 
 namespace {
 
-using BaseCtor = void (__thiscall WsMaterialPluginAbi::*)(const Jet::PString&, const Jet::UId&);
-using BaseCopy = void (__thiscall WsMaterialPluginAbi::*)(const WsMaterialPluginAbi&);
-using BaseAssign = WsMaterialPluginAbi& (__thiscall WsMaterialPluginAbi::*)(const WsMaterialPluginAbi&);
-using BaseDtor = void (__thiscall WsMaterialPluginAbi::*)();
-using DeleteFn = void(__cdecl*)(void*);
-
-template <class Fn>
-void* SlotAddress(Fn fn)
-{
-    union { Fn member; void* code; } u;
-    u.member = fn;
-    return u.code;
-}
-
-// the factory pointer the original's PluginInstance::Assign stores at +8 (Material's PluginInstance part)
-void AssignFactory(Jet::Material* object, const void* factory)
-{
-    auto* const slot = reinterpret_cast<void**>(reinterpret_cast<unsigned char*>(object) + 8);
-    void* const old = *slot;
-    *slot = const_cast<void*>(factory);
-    if (*slot) Jet::VCall<void>(*slot, 0);  // PluginType::AddReference
-    if (old) Jet::VCall<void>(old, 4);      // PluginType::ReleaseReference
-}
-
-// ---------------------------------------------------------------------------------------------------------------
 // The geometry chunks the water materials create. The template keeps a CPU copy of the vertices; the rest of the
 // chunk is RenderSystem's GeometryChunkSingleStream. Only the virtuals the water path uses are overridden.
 
@@ -320,48 +292,3 @@ GeometryChunk* WsCreateOceanGeometryChunk(const WaterOceanMaterial& material, un
 }
 
 }  // namespace Jet
-
-// 0x10007340 / 0x10015ad0: allocate the concrete material and give it this factory
-class WsBumpFactoryCreate {
-public:
-    Jet::Material* __cdecl Create(Jet::MaterialManager* manager, Jet::RenderKernel*) const;
-};
-class WsOceanFactoryCreate {
-public:
-    Jet::Material* __cdecl Create(Jet::MaterialManager* manager, Jet::RenderKernel*) const;
-};
-
-Jet::Material* __cdecl WsBumpFactoryCreate::Create(Jet::MaterialManager* manager, Jet::RenderKernel*) const
-{
-    void* const memory = Jet::Alloc::New(0x138);
-    Jet::Material* material = nullptr;
-    if (memory) material = ::new (memory) Jet::WaterBumpMaterial(manager);
-    if (material) AssignFactory(material, this);
-    return material;
-}
-
-Jet::Material* __cdecl WsOceanFactoryCreate::Create(Jet::MaterialManager* manager, Jet::RenderKernel*) const
-{
-    void* const memory = Jet::Alloc::New(0x174);
-    Jet::Material* material = nullptr;
-    if (memory) material = ::new (memory) Jet::WaterOceanMaterial(manager);
-    if (material) AssignFactory(material, this);
-    return material;
-}
-
-namespace {
-struct FactoryVtable {
-    void* slots[6];
-};
-void SetFactorySlot5(void* table, void* fn)
-{
-    static_cast<FactoryVtable*>(table)->slots[5] = fn;
-}
-}  // namespace
-
-// Called by WaterMaterialStatics.cpp after the mirrors are copied.
-void WsInstallFactoryCreate()
-{
-    SetFactorySlot5(WsBumpVftable, SlotAddress(&WsBumpFactoryCreate::Create));
-    SetFactorySlot5(WsOceanVftable, SlotAddress(&WsOceanFactoryCreate::Create));
-}

@@ -249,4 +249,14 @@ U8a compares these calls against retail and exercises the local FresWave batch
 with two distinct matrices and no program. U8a/U7/standalone U5 passed
 1,291/83/13 checks with each RenderSystem. The table reports retain the same
 flagged slots; shared return aliases now include FresWave `RenderPrimitives`.
-Full FresWave reflection passes still lack differential coverage.
+
+### Win32 factory and reflection checks
+
+The manager factory at `0x15dc0` registers two vertex programs and four texture
+combiners. Stage the six private inputs with `tools/extract_graphics_programs.py`
+before building. U8a enters through `JetGetPluginsWaterSystem`, compares the
+factories, dispatches all five FresWave passes and checks both reflection matrices.
+The four material type getters return the corresponding undecorated type nodes;
+the live check compares the address and text rather than relying on folded names.
+Both dependency configurations passed 2,130 checks. This covers calls and state,
+not pixel equivalence of water on every device.

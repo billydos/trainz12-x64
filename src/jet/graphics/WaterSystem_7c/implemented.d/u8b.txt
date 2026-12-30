@@ -81,7 +81,7 @@
 ?Unbind@WaterMaterialOneTex@Jet@@UAAXPAVDisplay@2@PAVViewPort@2@I@Z
 ?uid@WaterMaterialOneTex@Jet@@2VUId@2@B
 
-# U8b: WaterMaterialFresWavePlugin (the seven TODO exports; IsSupported and the vtable stay U7a's)
+# U8b: WaterMaterialFresWavePlugin
 ??0WaterMaterialFresWavePlugin@Jet@@IAE@ABVPString@1@ABVUId@1@@Z
 ??0WaterMaterialFresWavePlugin@Jet@@QAE@ABV01@@Z
 ??0WaterMaterialFresWavePlugin@Jet@@QAE@XZ

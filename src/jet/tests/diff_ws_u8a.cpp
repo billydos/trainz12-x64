@@ -1,4 +1,4 @@
-// Differential test of WaterSystem_7c U7b/U8a: the WaterMaterial base, WaterBumpMaterial and WaterOceanMaterial.
+// WaterSystem_7c material factories, chunk ABI and draw passes against build 61388.
 // Loads the original and our module into one process, constructs one material of each class against the same fake
 // manager/rendering-cache manager, and compares object state, virtual calls, vertex types and chunk creation.
 //
@@ -19,6 +19,7 @@ static unsigned long long checks, bad;
 static int cur = -1;
 static std::map<const void*, std::string> names[2];
 static int allocCount[2];
+static std::vector<void*>* registering;
 
 using NewFn = void*(__cdecl*)(unsigned);
 using DeleteFn = void(__cdecl*)(void*);
@@ -29,6 +30,8 @@ static void* __cdecl HookNew(unsigned n)
 {
     void* p = RealNew(n);
     std::memset(p, 0xcd, n);
+    if (registering && (n == 0x20 || n == 0x50)) registering->push_back(p);
+    if (cur < 0) return p;
     char b[32];
     std::snprintf(b, sizeof b, "A%d", allocCount[cur]++);
     names[cur][p] = b;
@@ -201,6 +204,14 @@ static bool MaterialTables(int side, void* object, const std::string& type, unsi
     return validBase && shared;
 }
 
+static const char* PText(const void* pstring)
+{
+    if (!pstring) return "(null)";
+    const void* node = *static_cast<void* const*>(pstring);
+    if (!node) return "(empty)";
+    return reinterpret_cast<const char*>(static_cast<const unsigned char*>(node) + 0x18);
+}
+
 static bool MaterialSlots(int side, void* object, const std::string& type, unsigned size)
 {
     if (!MaterialTables(side, object, type, size)) return false;
@@ -218,6 +229,13 @@ static bool MaterialSlots(int side, void* object, const std::string& type, unsig
     const bool wave = type == "WaterMaterialFresWave";
     const bool one = type == "WaterMaterialOneTex";
     const auto& detail = wave ? type : base;
+    expect(0, type, "CreateInstance", "UBAPAVMaterial@2@XZ");
+    expect(3, type, "GetType", "UBAABVPString@2@XZ");
+    if (valid) {
+        const auto* name = reinterpret_cast<const void*(__cdecl*)(const void*)>(table[3])(object);
+        const std::string symbol = "?UNDECORATED_TYPE@" + type + "@Jet@@2VPString@2@B";
+        Check(name == Func<void*>(side, symbol.c_str()) && PText(name) == type, symbol.c_str());
+    }
     expect(5, base, "CreateGeometryChunk", "UBAPAVGeometryChunk@2@IIIIW4GeometryType@Material@2@PAVGeometryChunkCreateHint@2@@Z");
     expect(22, one ? "Material" : type, "IsLoaded", "UBA?AV?$ResultClass@$1?results@Material@Jet@@2QBUResultTable@2@BW4Results@Material@Jet@@@2@XZ");
     expect(23, type, "Initialize", "UAE_NPBVResourceDatabase@2@PBVWaterManagerConfig@2@PAVFrameAnimation@2@PAVWaterTextureAnimation@2@H@Z");
@@ -248,6 +266,86 @@ static bool MaterialSlots(int side, void* object, const std::string& type, unsig
     return valid;
 }
 
+// Observe the objects registered by the module entry, not copies constructed by this test.
+static std::map<void**, void*> factories[2];
+static std::vector<const char*> programs[2];
+
+static void RecordProgram(const void* name, const char* text, bool vertex)
+{
+    const char* expected[]{"vsWaterMat", "vsWaterTexInterp", "psWaterMatWaveAnim", "psWaterMatWaveAnimRefl",
+                           "psWaterMatWaveRefl", "psWaterMatInterp"};
+    const auto index = programs[cur].size();
+    Check(index < 6 && vertex == (index < 2), "water program manager and order");
+    if (index >= 6) return;
+    const std::string symbol = "?" + std::string(expected[index]) + "@WaterMaterial@Jet@@2VPString@2@B";
+    auto* registered = Func<void**>(cur, symbol.c_str());
+    Check(registered && *registered == *static_cast<void* const*>(name), symbol.c_str());
+    programs[cur].push_back(text);
+}
+
+static void CheckPlugin(int side, void* factory, const std::string& type, bool animation)
+{
+    const std::string symbol = (animation ? "?ANIM_NAME@" : "?MANAGER_NAME@") + type + "@Jet@@2VPString@2@B";
+    auto* name = Func<void**>(side, symbol.c_str());
+    Check(name && *name == At<void*>(factory, 0x14), symbol.c_str());
+    auto** table = At<void**>(factory, 0);
+    Check(OwnedBy(side, table) && OwnedBy(side, table[3]), "local plugin factory");
+    void* library = HookNew(0xc);
+    At<int>(library, 8) = 1;
+    At<void*>(factory, 0x18) = library;
+    void* plugin = reinterpret_cast<void*(__cdecl*)(void*)>(table[3])(factory);
+    Check(plugin && At<void*>(plugin, 8) == factory && At<int>(library, 8) == 2, "plugin assignment");
+    if (!plugin) return;
+    auto** slots = At<void**>(plugin, 0);
+    const std::string primary = "??_7" + type + "@Jet@@6B" + (animation ? "WaterAnimation" : "WaterManager") + "@1@@";
+    Check(slots == Func<void**>(side, primary.c_str()), primary.c_str());
+    if (animation) {
+        Check(!reinterpret_cast<void*(__cdecl*)(void*, unsigned)>(slots[2])(plugin, 0), "PN has no XY frame");
+    } else {
+        Check(!reinterpret_cast<void*(__thiscall*)(void*)>(slots[7])(plugin), "no material before Initialize");
+        reinterpret_cast<void(__thiscall*)(void*, float)>(slots[4])(plugin, 2.5f);
+        Check(reinterpret_cast<float(__thiscall*)(void*)>(slots[5])(plugin) == 2.5f, "manager scale dispatch");
+        Check(reinterpret_cast<int(__thiscall*)(void*)>(slots[3])(plugin) == 1, "manager reflection without material");
+    }
+    const auto offset = At<unsigned*>(plugin, 4)[1] + 4;
+    auto* reference = static_cast<unsigned char*>(plugin) + offset;
+    const std::string secondary = "??_7" + type + "@Jet@@6BPluginInstance@1@@";
+    Check(At<void**>(reference, 0) == Func<void**>(side, secondary.c_str()), secondary.c_str());
+    reinterpret_cast<void(__cdecl*)(void*)>(At<void**>(reference, 0)[0])(reference);
+    Check(At<int>(library, 8) == 1, "plugin destruction releases library");
+}
+
+static void RegisterFactories()
+{
+    for (int side : {1, 0}) {
+        cur = side;
+        PatchImport(mod[side], "?RegisterBuiltInPrograms@VertexProgramManager@Jet@@SAXABVPString@2@PBD@Z",
+                    reinterpret_cast<void*>(+[](const void* n, const char* p) { RecordProgram(n, p, true); }));
+        PatchImport(mod[side], "?RegisterBuiltInPrograms@TextureCombinerManager@Jet@@SAXABVPString@2@PBD@Z",
+                    reinterpret_cast<void*>(+[](const void* n, const char* p) { RecordProgram(n, p, false); }));
+        auto entry = Func<void(__cdecl*)()>(side, "JetGetPluginsWaterSystem");
+        Check(OwnedBy(side, reinterpret_cast<void*>(entry)), "local JetGetPluginsWaterSystem");
+        if (!entry) continue;
+        std::vector<void*> objects;
+        registering = &objects;
+        entry();
+        registering = nullptr;
+        Check(objects.size() == 7, "four materials, animation and two managers");
+        if (objects.size() == 7) {
+            for (int i = 0; i < 4; ++i) factories[side][At<void**>(objects[i], 0)] = objects[i];
+            CheckPlugin(side, objects[4], "WaterAnimationPN", true);
+            CheckPlugin(side, objects[5], "WaterManagerOceanSim", false);
+            CheckPlugin(side, objects[6], "WaterManagerGeneric", false);
+        }
+        Check(programs[side].size() == 6, "six built-in water programs");
+    }
+    cur = -1;
+    if (programs[0].size() == 6 && programs[1].size() == 6)
+        for (int i = 0; i < 6; ++i)
+            Check(programs[0][i] && programs[1][i] && std::strcmp(programs[0][i], programs[1][i]) == 0,
+                  "water program text");
+}
+
 static void* FactoryMaterial(int side, const std::string& type, FakeEnvironment& env)
 {
     const std::string plugin = type + "Plugin";
@@ -255,14 +353,23 @@ static void* FactoryMaterial(int side, const std::string& type, FakeEnvironment&
     auto* create = Func<void*>(side, createName.c_str());
     auto** table = Func<void**>(side, ("??_7" + plugin + "@Jet@@6B@").c_str());
     Check(table && create && table[5] == create, createName.c_str());
-    using Ctor = void(__thiscall*)(void*);
-    auto ctor = Func<Ctor>(side, ("??0" + plugin + "@Jet@@QAE@XZ").c_str());
-    if (!ctor || !table || !create) return nullptr;
-    void* factory = HookNew(type == "WaterMaterialFresWave" ? 0x50 : 0x20);
-    ctor(factory);
+    void* factory = factories[side][table];
+    Check(factory != nullptr, plugin.c_str());
+    if (!factory || !table || !create) return nullptr;
     auto** live = At<void**>(factory, 0);
     Check(live == table && live[5] == create, "factory CreateInstance slot");
     if (live != table || live[5] != create) return nullptr;
+    auto* uid = Func<void*>(side, ("?uid@" + type + "@Jet@@2VUId@2@B").c_str());
+    Check(uid && !std::memcmp(&At<unsigned>(factory, 4), uid, 16), "factory UID");
+    Check(live[4] == Func<void*>(side, ("?IsSupported@" + plugin + "@Jet@@UAA_NPAVDisplay@2@AAVPString@2@@Z").c_str()),
+          "factory IsSupported slot");
+    alignas(void*) unsigned char display[0x220]{};
+    void* fallback = nullptr;
+    auto supported = reinterpret_cast<bool(__cdecl*)(void*, void*, void*)>(live[4]);
+    Check(supported(factory, display, &fallback) == (type == "WaterMaterialFresWave" || type == "WaterMaterialOneTex"),
+          "factory without program support");
+    display[0x211] = display[0x212] = 1;
+    Check(supported(factory, display, &fallback), "factory with program support");
     const bool add = MatchesImport(side, live[0], "Kernel_7c.dll", "?AddReference@PluginType@Jet@@UBAXXZ");
     Check(add, "factory AddReference slot");
     Check(MatchesImport(side, live[1], "Kernel_7c.dll", "?ReleaseReference@PluginType@Jet@@UBAXXZ"),
@@ -273,9 +380,52 @@ static void* FactoryMaterial(int side, const std::string& type, FakeEnvironment&
     void* library = HookNew(0xc);
     At<int>(library, 8) = 1;
     At<void*>(factory, 0x18) = library;
+    reinterpret_cast<void(__cdecl*)(void*)>(live[0])(factory);
+    Check(At<int>(library, 8) == 2, "factory retains library");
+    reinterpret_cast<void(__cdecl*)(void*)>(live[1])(factory);
+    Check(At<int>(library, 8) == 1, "factory releases library");
+    Check(!reinterpret_cast<void*(__cdecl*)(void*)>(live[3])(factory), "bare factory produces no material");
+    struct FactoryDisplay {
+        void** table;
+        void* registered;
+        int stages;
+    };
+    static void* displaySlots[0x120 / 4]{};
+    static FactoryDisplay displays[2]{{displaySlots}, {displaySlots}};
+    displaySlots[0x38 / 4] = reinterpret_cast<void*>(+[](FactoryDisplay* d, void* vertexType, int a, int b) {
+        Check(vertexType && !a && !b, "factory vertex registration");
+        d->registered = vertexType;
+    });
+    displaySlots[0x11c / 4] = reinterpret_cast<void*>(+[](FactoryDisplay* d, int index, void* color, void* alpha) -> void* {
+        Check(!index && color && alpha, "stage zero attempted before stage one");
+        ++d->stages;
+        return nullptr;
+    });
+    auto& active = At<void*>(env.kernel, 0x7c);
+    void* previous = active;
+    active = &displays[side];
     using Create = void*(__cdecl*)(const void*, void*, void*);
-    void* material = reinterpret_cast<Create>(live[5])(factory, env.manager, nullptr);
+    void* material = reinterpret_cast<Create>(live[5])(factory, env.manager, env.kernel);
+    active = previous;
     Check(material && At<void*>(material, 8) == factory && At<int>(library, 8) == 2, "factory assignment");
+    if (material) {
+        using Type = const void*(__cdecl*)(void*);
+        auto* typeName = reinterpret_cast<Type>(At<void**>(material, 0)[3])(material);
+        Check(typeName && *static_cast<void* const*>(typeName) == At<void*>(factory, 0x14),
+              "factory and material type agree");
+        if (type == "WaterMaterialFresWave") {
+            Check(At<void*>(material, 0x180) == &At<void*>(factory, 0x28), "factory owns FresWave stages");
+            Check(displays[side].registered == At<void*>(factory, 0x24) && displays[side].stages == 5,
+                  "independent FresWave stage groups after stage zero failures");
+            void* chunk = VirtualChunk(material, 0xb8, 5, 2, 6);
+            Check(chunk != nullptr, "FresWave program chunk");
+            if (chunk) {
+                using VertexType = void*(__cdecl*)(void*, int);
+                void* stream = reinterpret_cast<VertexType>(At<void**>(chunk, 0)[41])(chunk, 0);
+                Check(stream && stream == At<void*>(material, 0x19c), "FresWave program stream dispatch");
+            }
+        }
+    }
     return material;
 }
 
@@ -375,6 +525,38 @@ static void CheckChunkPipe(void* material)
 
 static void CheckWaterDraws(void* objects[2], bool wave);
 
+static void CheckFresWaveClone(int side, void* material, void* destination, FakeEnvironment& env)
+{
+    static void* target;
+    static void* added;
+    target = destination;
+    added = nullptr;
+    void* manager[5]{};
+    manager[4] = reinterpret_cast<void*>(+[](void*, void* p) { added = p; });
+    At<void**>(env.manager, 0) = manager;
+    PatchImport(mod[side], "?CreateInstance@Material@Jet@@SAPAV12@ABVUId@2@PAVMaterialManager@2@@Z",
+                reinterpret_cast<void*>(+[](const void* id, void* owner) {
+                    Check(id == Func<const void*>(cur, "?uid@WaterMaterialFresWave@Jet@@2VUId@2@B") &&
+                              owner == At<void*>(target, 0x98), "FresWave clone factory request");
+                    return target;
+                }));
+    int vb[]{0, 4};
+    struct {
+        void* primary;
+        int* offsets;
+        void* secondary;
+        int refs;
+    } combiner{nullptr, vb, nullptr, 1};
+    At<void*>(material, 0x174) = &combiner;
+    At<int>(material, 0x1ac) = 101;
+    auto create = reinterpret_cast<void*(__cdecl*)(void*)>(At<void**>(material, 0)[0]);
+    Check(create(material) == destination && added == destination, "FresWave clone registration");
+    Check(At<void*>(destination, 0x174) == &combiner && combiner.refs == 2, "clone retains texture combiner");
+    Check(At<int>(destination, 0x1ac) == 101, "clone preserves target frame");
+    At<void*>(material, 0x174) = At<void*>(destination, 0x174) = At<void*>(destination, 0x100) = nullptr;
+    At<void**>(env.manager, 0) = nullptr;
+}
+
 static void MaterialScenario(FakeEnvironment& env, bool wave)
 {
     const std::string type = wave ? "WaterMaterialFresWave" : "WaterMaterialOneTex";
@@ -417,6 +599,7 @@ static void MaterialScenario(FakeEnvironment& env, bool wave)
         Check(initialized && table == At<void**>(object, 0), "material Initialize");
         if (!initialized || !MaterialSlots(side, object, type, size)) continue;
         objects[side] = object;
+        if (wave && direct) CheckFresWaveClone(side, object, direct, env);
         CheckLoaded(object, wave);
         CheckChunkPipe(object);
 
@@ -460,22 +643,6 @@ static void MaterialScenario(FakeEnvironment& env, bool wave)
         DiffBytes("material colors and lighting", &At<float>(objects[0], 0xa4), &At<float>(objects[1], 0xa4), 0x3c);
 }
 
-static void CheckTypeString(int side, const char* getTypeName, const char* expected)
-{
-    using Fn = const void*(__cdecl*)(const void*);
-    auto getType = Func<const void*(__cdecl*)(const void*)>(side, getTypeName);
-    if (!getType) {
-        Check(false, "GetType export");
-        return;
-    }
-    const void* pstr = getType(nullptr);
-    const void* node = pstr ? *reinterpret_cast<void* const*>(pstr) : nullptr;
-    const char* text = node ? *reinterpret_cast<const char* const*>(static_cast<const unsigned char*>(node) + 0x18)
-                            : nullptr;
-    if (!text || std::strcmp(text, expected)) std::printf("  type text: %s\n", text ? text : "(null)");
-    Check(text && std::strcmp(text, expected) == 0, expected);
-}
-
 static void BumpScenario(FakeEnvironment& env)
 {
     using Ctor = void(__thiscall*)(void*, void*, int);
@@ -491,6 +658,8 @@ static void BumpScenario(FakeEnvironment& env)
         cur = s;
         std::printf("  bump ctor %d\n", s);
         object[s] = Construct(s, "??0WaterBumpMaterial@Jet@@QAE@PAVMaterialManager@1@@Z", 0x138, env);
+        void* made = FactoryMaterial(s, "WaterBumpMaterial", env);
+        Check(made && MaterialSlots(s, made, "WaterBumpMaterial", 0x138), "Bump factory material");
         Check(object[s] != nullptr, "Bump ctor");
     }
     cur = -1;
@@ -525,9 +694,6 @@ static void BumpScenario(FakeEnvironment& env)
         Check(Func<EqualsF>(s, "?Equals@WaterBumpMaterial@Jet@@QBA_NABV12@@Z")(object[s], object[s]) != false,
               "Bump self equals");
     }
-    std::printf("  bump type skip\n");
-    // GetType itself is checked through the vtable in the shipped game; skip the raw export here.
-
     // slot 48 CreateVertexType; compare the vertex type object it makes
     void* vtype[2] = {nullptr, nullptr};
     for (int s = 0; s < 2; ++s) {
@@ -586,6 +752,8 @@ static void OceanScenario(FakeEnvironment& env)
         cur = s;
         std::printf("  ocean ctor %d\n", s);
         object[s] = Construct(s, "??0WaterOceanMaterial@Jet@@QAE@PAVMaterialManager@1@@Z", 0x174, env);
+        void* made = FactoryMaterial(s, "WaterOceanMaterial", env);
+        Check(made && MaterialSlots(s, made, "WaterOceanMaterial", 0x174), "Ocean factory material");
         Check(object[s] != nullptr, "Ocean ctor");
     }
     cur = -1;
@@ -618,8 +786,6 @@ static void OceanScenario(FakeEnvironment& env)
         Check(Func<EqualsF>(s, "?Equals@WaterOceanMaterial@Jet@@QBA_NABV12@@Z")(object[s], object[s]) != false,
               "Ocean self equals");
     }
-    std::printf("  ocean type skipped\n");
-
     void* vtype[2] = {nullptr, nullptr};
     for (int s = 0; s < 2; ++s) {
         cur = s;
@@ -687,14 +853,6 @@ static std::string Role(const void* p)
     return i == g_role.end() ? std::string("?") : i->second;
 }
 
-static const char* PText(const void* pstring)
-{
-    if (!pstring) return "(null)";
-    const void* node = *static_cast<void* const*>(pstring);
-    if (!node) return "(empty)";
-    return reinterpret_cast<const char*>(static_cast<const unsigned char*>(node) + 0x18);
-}
-
 static std::string HexVec(const void* v, int count)
 {
     const unsigned* u = static_cast<const unsigned*>(v);
@@ -746,7 +904,7 @@ static void VtViewMatrix(void* self, const void* matrix)
 {
     Check(matrix != nullptr, "model-view load with no vertex program");
     if (!matrix) return;
-    Log("viewmat %s %s", Role(self).c_str(), HexVec(matrix, 4).c_str());
+    Log("viewmat %s %s", Role(self).c_str(), HexVec(matrix, 16).c_str());
 }
 static void VtDisplayDraw(void* self, void* view, void* buffer, const void* matrix)
 {
@@ -801,7 +959,7 @@ static void __cdecl HookSetRenderTarget(void* self, void* texture, unsigned inde
 {
     Log("rt %s %s %u", Role(self).c_str(), Role(texture).c_str(), index);
 }
-static void __cdecl HookSetDepthTestMode(void* self, int on) { Log("depth %s %d", Role(self).c_str(), on); }
+static void __cdecl HookSetDepthTestMode(void* self, bool on) { Log("depth %s %d", Role(self).c_str(), on); }
 static void __cdecl HookBlend(void* self, bool on) { Log("blend %s %d", Role(self).c_str(), on); }
 static void __cdecl HookLighting(const void*, void*, const void* view, const void* chunk, const void* program,
                                  const void* lights, const void* modelView, float alpha, bool flag)
@@ -973,6 +1131,146 @@ static int LogCount(int side, const char* prefix)
     return count;
 }
 
+static void FresWavePasses(void* object, FakeSet& f, FakeWaterAnimation& animation, FakeFrameAnimation& clock)
+{
+    using Batch = void(__cdecl*)(void*, void*, void*, void**, void**, void**, unsigned, int);
+    auto batch = reinterpret_cast<Batch>(At<void**>(object, 0)[16]);
+    alignas(void*) unsigned char state[0x120]{}, camera[0x260]{}, projected[0x110]{};
+    InitCamera(camera);
+    At<void*>(f.display, 0x54) = state;
+    At<void*>(f.view, 0x20) = camera;
+    At<float>(state, 0x8c) = 0.125f;
+    state[0xa0] = 4;
+    state[0xa1] = 5;
+    At<int>(state, 0x68) = 3;
+    At<int>(state, 0x6c) = 4;
+    float model[]{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 2, -3, 5, 1};
+    float other[]{0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, -4, 1, 0, 1};
+    std::memcpy(camera, other, sizeof other);
+    void* matrices[]{model, other};
+    // The fixed-function batch reads the first entry even when there is no directional light.
+    FakeArrayChunk noLight{};
+    noLight.next = noLight.prev = &noLight;
+    noLight.count = 1;
+    void* empty = &noLight;
+    void* lights[]{&empty, &empty};
+    void* chunks[]{f.chunk, f.buffer};
+    auto** slots = At<void**>(f.display, 0);
+    At<void**>(f.buffer, 0) = slots;
+    At<void**>(projected, 0) = slots;
+    At<void*>(projected, 0x10c) = f.reflection;
+    At<int>(f.reflection, 4) = 1;
+    slots[0x4c / 4] = reinterpret_cast<void*>(+[](void* camera) {
+        Log("reflection view");
+        return static_cast<unsigned char*>(camera) + 4;
+    });
+    std::memcpy(projected + 4, model, sizeof model);
+    slots[0xa4 / 4] = reinterpret_cast<void*>(+[](void* chunk, int stream) {
+        Log("stream %s %d", Role(chunk).c_str(), stream);
+        return chunk;
+    });
+    slots[0xcc / 4] = reinterpret_cast<void*>(+[](void*, void* p) { Log("material %s", HexVec(p, 8).c_str()); });
+    slots[0x50 / 4] = reinterpret_cast<void*>(&VtNoArg);
+    slots[0x74 / 4] = reinterpret_cast<void*>(+[](void*, int stage, void* m) {
+        Log("scroll %d %s", stage, HexVec(m, 16).c_str());
+    });
+    slots[0x78 / 4] = reinterpret_cast<void*>(&VtStage);
+    slots[0xd0 / 4] = reinterpret_cast<void*>(&VtStage);
+    slots[0x128 / 4] = reinterpret_cast<void*>(+[](void*, void* node) { Log("node %s", Role(node).c_str()); });
+    slots[0x130 / 4] = slots[0x134 / 4] = reinterpret_cast<void*>(&VtSetConst);
+    slots[0x10c / 4] = reinterpret_cast<void*>(+[](void*, int id) { return id; });
+    slots[0xe4 / 4] = reinterpret_cast<void*>(+[](void*, int id, int kind, int n, void* vertices, int count) {
+        Check((id == 0x13 || id == 0x23) && kind == 5 && n == 2 && count == 4, "FresWave square");
+        Log("square %d %s", id, HexVec(vertices, id == 0x13 ? 24 : 32).c_str());
+    });
+    void* targetSlots[13]{};
+    targetSlots[8] = reinterpret_cast<void*>(&VtActivate);
+    targetSlots[12] = reinterpret_cast<void*>(+[](void*) { Log("lost"); return false; });
+    void** color = targetSlots;
+    void** light = targetSlots;
+    g_role[&color] = "color";
+    g_role[&light] = "light";
+    auto** stages = At<void**>(object, 0x180);
+    for (int i = 0; i < 10; ++i) {
+        stages[i] = &stages[i];
+        g_role[stages[i]] = std::to_string(i);
+    }
+    At<void*>(object, 0x1a4) = &animation;
+    At<void*>(object, 0x1a8) = &clock;
+    At<void*>(object, 0x190) = f.renderTarget;
+    At<void*>(object, 0x194) = &light;
+    At<void*>(object, 0x198) = &color;
+    At<void*>(object, 0x188) = f.texture1;
+    At<float>(object, 0x1c0) = 0.125f;
+    At<float>(object, 0x1c4) = 0.5f;
+    At<float>(object, 0x1d8) = 0.25f;
+    At<float>(object, 0x1b4) = 0;
+    At<int>(object, 0x1ac) = -1;
+    At<int>(object, 0x1d0) = 0;
+    At<unsigned char>(object, 0x1dc) = 1;
+    At<unsigned char>(object, 0x1b0) = 0;
+    const float rgba[]{0.25f, 0.5f, 0.75f, 1};
+    std::memcpy(&At<float>(object, 0xa4), rgba, sizeof rgba);
+    auto draw = [&] { batch(object, f.display, f.view, chunks, lights, matrices, 2, 0); };
+    draw();  // fixed function with water color target
+    At<unsigned char>(object, 0x1b0) = 0x31;
+    ++At<unsigned>(f.display, 0x3c);
+    draw();  // interpolate then light the two frames
+    draw();  // reuse all three targets
+    empty = nullptr;
+    // The second stream has an explicit light; the wave stream uses the material's light.
+    alignas(void*) unsigned char sunlight[0x60]{};
+    void* lightSlots[6]{};
+    lightSlots[5] = reinterpret_cast<void*>(+[](void* p) { return static_cast<unsigned char*>(p) + 0x40; });
+    At<void**>(sunlight, 0) = lightSlots;
+    std::memcpy(sunlight + 8, rgba, sizeof rgba);
+    std::memcpy(sunlight + 0x18, rgba, sizeof rgba);
+    std::memcpy(sunlight + 0x40, rgba, 3 * sizeof(float));
+    noLight.data[0] = sunlight;
+    FakeArrayChunk* sun = &noLight;
+    lights[1] = &sun;
+    At<unsigned char>(object, 0x1b0) = 4;
+    At<void*>(object, 0x19c) = f.chunk;
+    At<void*>(object, 0x184) = f.reflection;
+    At<void*>(object, 0xec) = At<void*>(object, 0xf0) = f.vertexProgram;
+    At<void*>(object, 0xf4) = At<void*>(object, 0xf8) = f.interpProgram;
+    At<void*>(object, 0x178) = At<void*>(object, 0x17c) = f.combiner;
+    for (int mode : {1, 2}) {
+        if (mode == 2) {
+            At<void*>(object, 0x18c) = projected;
+            At<unsigned char>(object, 0x1b0) |= 0x31;
+        }
+        At<float>(object, 0x1b4) = 0.75f;
+        At<float>(object, 0x1d4) = 4.0f;
+        At<unsigned char>(object, 0xe0) = mode == 2;
+        using SetMode = bool(__thiscall*)(void*, int);
+        Check(reinterpret_cast<SetMode>(At<void**>(object, 0)[24])(object, mode), "FresWave reflection mode");
+        for (int i = 0; i < 27; ++i) At<int>(object, 0x108 + 4 * i) = 64 + i;
+        draw();
+    }
+    Check(At<int>(f.reflection, 4) == 1, "projected texture released");
+    Check(LogCount(g_logSide, "square 19 ") == 2 && LogCount(g_logSide, "square 35 ") == 1,
+          "FresWave color, light and interpolation passes once");
+    Check(LogCount(g_logSide, "render chunk disp view vp ") == 2 &&
+              LogCount(g_logSide, "render buf disp view interp ") == 2, "both reflection streams");
+    Check(LogCount(g_logSide, "setlocals vp ") == 4 && LogCount(g_logSide, "setlocals interp ") == 4,
+          "FresWave local and eye matrix uploads");
+    // No reflection: one wave stream is still programmable, the other uses fixed-function rendering.
+    At<unsigned char>(object, 0x1b0) = 4;
+    At<void*>(object, 0xe4) = f.vertexProgram;
+    At<void*>(object, 0x174) = f.combiner;
+    At<void*>(object, 0x184) = At<void*>(object, 0x188) = At<void*>(object, 0x18c) = nullptr;
+    At<void*>(object, 0x198) = nullptr;
+    noLight.data[0] = nullptr;
+    Check(reinterpret_cast<bool(__thiscall*)(void*, int)>(At<void**>(object, 0)[24])(object, 0), "reflection off");
+    draw();
+    Check(LogCount(g_logSide, "render chunk disp view vp ") == 3 &&
+              LogCount(g_logSide, "render buf disp view null ") == 4, "mixed programmable and fixed streams");
+    Check(LogCount(g_logSide, "viewmat disp 3f800000") == 6 &&
+              LogCount(g_logSide, "viewmat disp 00000000") == 6, "FresWave per-chunk model views");
+    Check(!LogHas(g_logSide, "unexpected"), "FresWave unexpected virtual call");
+}
+
 static void CheckWaterDraws(void* objects[2], bool wave)
 {
     using Bind = void(__cdecl*)(void*, void*, void*, unsigned);
@@ -1009,23 +1307,22 @@ static void CheckWaterDraws(void* objects[2], bool wave)
         reinterpret_cast<Primitives>(table[17])(o, f.display, nullptr, f.chunk, nullptr, first, 3, indices, 1, 4, 0);
         if (wave) {
             Check(g_log[s].empty(), "FresWave has no indexed draw");
-            if (s) continue;  // The retail full pass needs the reflection and animation resources.
-            At<int>(o, 0x1ac) = 7;
-        } else {
-            for (unsigned pass : {0u, 1u}) {
-                reinterpret_cast<Bind>(table[12])(o, f.display, nullptr, pass);
-                reinterpret_cast<Bind>(table[13])(o, f.display, nullptr, pass);
-            }
-            reinterpret_cast<Single>(table[15])(o, f.display, nullptr, f.chunk, nullptr, second, 0);
+            FresWavePasses(o, f, animation, clock);
+            continue;
         }
+        for (unsigned pass : {0u, 1u}) {
+            reinterpret_cast<Bind>(table[12])(o, f.display, nullptr, pass);
+            reinterpret_cast<Bind>(table[13])(o, f.display, nullptr, pass);
+        }
+        reinterpret_cast<Single>(table[15])(o, f.display, nullptr, f.chunk, nullptr, second, 0);
         reinterpret_cast<Batch>(table[16])(o, f.display, nullptr, chunks, lights, matrices, 2, 0);
         Check(LogHas(s, "lighting null chunk null buf second 0.125 0"), "water lighting matrix and opacity");
-        Check(LogCount(s, "viewmat disp 3f800000") == (wave ? 1 : 2) &&
-              LogCount(s, "viewmat disp 40000000") == (wave ? 1 : 2), "per-chunk model views");
-        if (!wave) Check(LogHas(s, "indexed 3 2 1 4 1 0"), "OneTex indexed draw");
+        Check(LogCount(s, "viewmat disp 3f800000") == 2 &&
+              LogCount(s, "viewmat disp 40000000") == 2, "per-chunk model views");
+        Check(LogHas(s, "indexed 3 2 1 4 1 0"), "OneTex indexed draw");
     }
     g_logSide = -1;
-    if (!wave) CompareLog("OneTex state, light and matrix order", 0, 1);
+    CompareLog(wave ? "FresWave passes" : "OneTex state, light and matrix order", 0, 1);
 }
 
 static void BumpRenderScenario(FakeEnvironment& env)
@@ -1229,10 +1526,39 @@ int main(int argc, char** argv)
     FakeEnvironment env;
     InitEnvironment(env);
     InitVtables();
-    for (int s = 0; s < 2; ++s) {
+    {
         struct Patch {
             const char* name;
             void* fn;
+        };
+        static const Patch wave[] = {
+            {"?GetViewTransform@Camera@Jet@@QBAABVMatrix4@2@XZ", reinterpret_cast<void*>(+[](void* camera) {
+                 Log("camera view"); return camera;
+             })},
+            {"?SetDepthWriteMode@Display@Jet@@QAAX_N@Z", reinterpret_cast<void*>(+[](void*, bool on) { Log("write %d", on); })},
+            {"?SetLightingMode@Display@Jet@@QAAX_N@Z", reinterpret_cast<void*>(+[](void* d, bool on) {
+                 Log("light %d", on);
+                 auto& bits = At<unsigned char>(At<void*>(d, 0x54), 0xa1);
+                 bits = static_cast<unsigned char>((bits & ~4) | (on ? 4 : 0));
+             })},
+            {"?SetTextureCoordGen@Display@Jet@@QAAXHW4DTexGenMode@2@I@Z", reinterpret_cast<void*>(+[](void*, int stage, int mode, int n) {
+                 Log("coord %d %d %d", stage, mode, n);
+             })},
+            {"?GetViewModeParams@Display@Jet@@QBAXAAUViewModeParams@12@@Z", reinterpret_cast<void*>(+[](void*, void* p) {
+                 std::memset(p, 0x51, 0x24); Log("save");
+             })},
+            {"?SetViewModeParams@Display@Jet@@QAAXABUViewModeParams@12@@Z", reinterpret_cast<void*>(+[](void*, void* p) {
+                 Log("restore %s", HexVec(p, 9).c_str());
+             })},
+            {"?Set2DView@Display@Jet@@QAAXMMMMMM@Z", reinterpret_cast<void*>(+[](void*, float l, float r, float b, float t, float n, float f) {
+                 Log("view2d %g %g %g %g %g %g", l, r, b, t, n, f);
+             })},
+            {"?SetClearColor@Display@Jet@@QAAXABVColor@2@@Z", reinterpret_cast<void*>(+[](void*, void* p) {
+                 Log("clear %s", HexVec(p, 4).c_str());
+             })},
+            {"?SetAlphaBlendFunction@Display@Jet@@QAAXW4Factor@Src@2@W43Dst@2@@Z", reinterpret_cast<void*>(+[](void*, int a, int b) {
+                 Log("blendfunc %d %d", a, b);
+             })},
         };
         static const Patch patches[] = {
             {"?SetRenderTarget@Display@Jet@@QAAXPAVDisplayTexture@2@I@Z", reinterpret_cast<void*>(&HookSetRenderTarget)},
@@ -1248,21 +1574,25 @@ int main(int argc, char** argv)
             {"?GetLocalConstantNumber@ExtendedGfxLanguage@Jet@@QBAHABVPString@2@@Z",
              reinterpret_cast<void*>(&HookGetLocalConstantNumber)},
         };
-        for (const Patch& p : patches) PatchImport(mod[s], p.name, p.fn);
-        PatchImport(mod[s], "?New@Alloc@Jet@@SAPAXI@Z", reinterpret_cast<void*>(&HookNew));
-        PatchImport(mod[s], "?Delete@Alloc@Jet@@SAXPAX@Z", reinterpret_cast<void*>(&HookDelete));
+        for (HMODULE m : mod) {
+            for (const Patch& p : patches) PatchImport(m, p.name, p.fn);
+            PatchImport(m, "?New@Alloc@Jet@@SAPAXI@Z", reinterpret_cast<void*>(&HookNew));
+            PatchImport(m, "?Delete@Alloc@Jet@@SAXPAX@Z", reinterpret_cast<void*>(&HookDelete));
+        }
+        RegisterFactories();
+        std::printf("bump\n");
+        BumpScenario(env);
+        std::printf("ocean\n");
+        OceanScenario(env);
+        std::printf("bump render\n");
+        BumpRenderScenario(env);
+        std::printf("ocean render\n");
+        OceanRenderScenario(env);
+        MaterialScenario(env, false);
+        for (HMODULE m : mod)
+            for (const Patch& p : wave) PatchImport(m, p.name, p.fn);
     }
 
-    std::printf("bump\n");
-    BumpScenario(env);
-    std::printf("ocean\n");
-    OceanScenario(env);
-    std::printf("bump render\n");
-    BumpRenderScenario(env);
-    std::printf("ocean render\n");
-    OceanRenderScenario(env);
-
-    MaterialScenario(env, false);
     MaterialScenario(env, true);
     for (int side : {1, 0}) {
         cur = side;

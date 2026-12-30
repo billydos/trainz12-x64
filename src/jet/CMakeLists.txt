@@ -131,7 +131,8 @@ target_link_libraries(InputDirectX_7c PRIVATE "${IMPLIB}/InputSystem_7c.lib" din
 target_compile_definitions(RenderSystem_7c PRIVATE JET_RS_BUILD)
 target_link_libraries(RenderSystem_7c PRIVATE "${IMPLIB}/RenderSystem_7c_orig.lib" "${IMPLIB}/KernelResource_7c.lib"
                       "${IMPLIB}/KernelResources_7c.lib")
-# WaterSystem_7c: replaced unit by unit (notes/WaterSystem.md); its module state stays the original's until U10
+# The six built-in water programs are private inputs from extract_graphics_programs.py.
+target_include_directories(WaterSystem_7c PRIVATE "${EXPORTS}")
 target_compile_definitions(WaterSystem_7c PRIVATE JET_WS_BUILD)
 # the water code still calls RenderSystem classes (GeometryChunk, Texture, DisplayFormat) by their original names
 target_link_libraries(WaterSystem_7c PRIVATE "${IMPLIB}/RenderSystem_7c.lib")

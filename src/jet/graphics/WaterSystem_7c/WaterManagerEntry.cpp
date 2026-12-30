@@ -1,39 +1,36 @@
 // Unit U10: JetGetPluginsWaterSystem, the module's plugin entry. Registration order follows the original at
 // 0x100162f0: the four material factories, the WaterAnimationPN factory, then the ocean-simulation and generic
-// water manager factories under WaterManager::groupUid. The material factory objects are the shared 0x20/0x50
-// MaterialPlugin bases with U7a's mirrored vtables; the manager and animation factories are local
-// PluginFactoryOf<>s.
-#include "WaterMaterialInternal.h"
+// water manager factories under WaterManager::groupUid.
+#include "WaterMaterialFresWavePlugin.h"
 
 #include "WaterManager.h"
 #include "WaterManagerGeneric.h"
 #include "WaterManagerOceanSim.h"
 
-#include <jet/KernelStandard.h>  // Alloc
+#include <jet/GfxLanguage.h>
 #include <jet/Plugin.h>
 #include <jet/PString.h>
 #include <jet/UId.h>
 #include <jet/WaterAnimation.h>
-
-#include <cstring>
+#include <jet/WaterMaterial.h>
 
 namespace {
 
-using MaterialPluginCtor = void (__thiscall WsMaterialPluginAbi::*)(const Jet::PString&, const Jet::UId&);
+#include "WaterPrograms.inc"
 
-void RegisterMaterialFactory(void* vtable, unsigned int size, const char* name, const char* id, bool fresWave)
+// 0x15dc0: the programs are shared by all factories and registered only once per module.
+void RegisterWaterPrograms()
 {
-    WsEnsureMirrors();
-    void* const memory = Jet::Alloc::New(size);
-    if (!memory)
-        return;
-    Jet::PString pluginName(name);
-    Jet::UId pluginId(id);
-    auto* const base = static_cast<WsMaterialPluginAbi*>(memory);
-    (base->*WsBind<MaterialPluginCtor>(WsMatPluginCtorImport))(pluginName, pluginId);
-    if (fresWave)
-        std::memset(static_cast<unsigned char*>(memory) + 0x20, 0, 0x30);
-    *static_cast<void**>(memory) = vtable;
+    using namespace Jet;
+    static bool registered;
+    if (registered) return;
+    VertexProgramManager::RegisterBuiltInPrograms(WaterMaterial::vsWaterMat, kVsWaterMat);
+    VertexProgramManager::RegisterBuiltInPrograms(WaterMaterial::vsWaterTexInterp, kVsWaterTexInterp);
+    TextureCombinerManager::RegisterBuiltInPrograms(WaterMaterial::psWaterMatWaveAnim, kPsWaterMatWaveAnim);
+    TextureCombinerManager::RegisterBuiltInPrograms(WaterMaterial::psWaterMatWaveAnimRefl, kPsWaterMatWaveAnimRefl);
+    TextureCombinerManager::RegisterBuiltInPrograms(WaterMaterial::psWaterMatWaveRefl, kPsWaterMatWaveRefl);
+    TextureCombinerManager::RegisterBuiltInPrograms(WaterMaterial::psWaterMatInterp, kPsWaterMatInterp);
+    registered = true;
 }
 
 }  // namespace
@@ -41,14 +38,11 @@ void RegisterMaterialFactory(void* vtable, unsigned int size, const char* name, 
 extern "C" void __cdecl WsJetGetPluginsWaterSystem()
 {
     // 0x10015f10, 0x10015f90, 0x10016010, 0x10016270
-    RegisterMaterialFactory(WsBumpVftable, 0x20, "WaterBumpMaterial",
-                            "5EA5C88C-A2F1-423a-B5AB-FFB935941E25", false);
-    RegisterMaterialFactory(WsOceanVftable, 0x20, "WaterOceanMaterial",
-                            "EF9795F6-F515-4aee-A89F-6FBD9CF42FF6", false);
-    RegisterMaterialFactory(WsFresWaveVftable, 0x50, "WaterMaterialFresWave",
-                            "4F7EA82E-1CB4-47b4-B1C2-2FCEA5A7D7B9", true);
-    RegisterMaterialFactory(WsOneTexVftable, 0x20, "WaterMaterialOneTex",
-                            "4F7EA82E-1CB4-47b4-B1C2-2FCEA5A7D7CA", false);
+    new Jet::WaterBumpMaterialPlugin;
+    RegisterWaterPrograms();
+    new Jet::WaterOceanMaterialPlugin;
+    new Jet::WaterMaterialFresWavePlugin;
+    new Jet::WaterMaterialOneTexPlugin;
 
     // 0x100160c0
     Jet::RegisterWaterAnimationFactory();
