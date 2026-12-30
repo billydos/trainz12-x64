@@ -71,6 +71,12 @@ IDirect3DDevice9 device{&deviceTable};
 IDirect3DTexture9 color{&textureTable}, depth{&textureTable};
 IDirect3DCubeTexture9 cube{&cubeTable};
 IDirect3DSurface9 surface{&surfaceTable};
+IDirect3DTexture9 sourceTexture{&textureTable};
+IDirect3DCubeTexture9 sourceCube{&cubeTable};
+IDirect3DSurface9 sourceSurface{&surfaceTable}, backBuffer{&surfaceTable}, staging{&surfaceTable};
+constexpr int surfacePitch = 64;
+std::array<unsigned char, surfacePitch * 10> inputBytes, outputBytes;
+D3DFORMAT surfaceFormat;
 std::array<unsigned char, 160> pixels;
 Word display[0x4690 / 4]{};
 void* displaySlots[144]{};
@@ -130,6 +136,14 @@ HRESULT WINAPI SetAutoFilter(Interface* resource, D3DTEXTUREFILTERTYPE filter)
     return E_FAIL;
 }
 
+HRESULT SurfaceResult(bool source, UINT level, IDirect3DSurface9** result)
+{
+    if (level == 7) return E_FAIL;
+    if (failure == 5) return S_FALSE;
+    *result = source ? &sourceSurface : &surface;
+    return failure == 6 ? E_FAIL : S_OK;
+}
+
 void PrepareDevice(bool autogen)
 {
     deviceCaps.TextureCaps = D3DPTEXTURECAPS_MIPCUBEMAP;
@@ -181,18 +195,14 @@ void PrepareDevice(bool autogen)
     textureTable.SetAutoGenFilterType = SetAutoFilter<IDirect3DTexture9>;
     textureTable.GetSurfaceLevel = [](IDirect3DTexture9* buffer, UINT level, IDirect3DSurface9** result) {
         trace.insert(trace.end(), {Word(buffer), level});
-        if (level == 7) return E_FAIL;
-        *result = &surface;
-        return S_OK;
+        return SurfaceResult(buffer == &sourceTexture, level, result);
     };
     cubeTable.Release = Release<IDirect3DCubeTexture9>;
     cubeTable.SetAutoGenFilterType = SetAutoFilter<IDirect3DCubeTexture9>;
-    cubeTable.GetCubeMapSurface = [](IDirect3DCubeTexture9*, D3DCUBEMAP_FACES face, UINT level,
+    cubeTable.GetCubeMapSurface = [](IDirect3DCubeTexture9* buffer, D3DCUBEMAP_FACES face, UINT level,
                                      IDirect3DSurface9** result) {
-        trace.insert(trace.end(), {Word(&cube), Word(face), level});
-        if (level == 7) return E_FAIL;
-        *result = &surface;
-        return S_OK;
+        trace.insert(trace.end(), {Word(buffer), Word(face), level});
+        return SurfaceResult(buffer == &sourceCube, level, result);
     };
     surfaceTable.LockRect = [](IDirect3DSurface9*, D3DLOCKED_RECT* locked, const RECT* area, DWORD flags) {
         trace.insert(trace.end(), {13, Word(area), flags});
@@ -219,6 +229,64 @@ void PrepareDevice(bool autogen)
     displaySlots[143] = slots[143];
     using InitializeFormats = void(__cdecl*)(void*, const void*);
     reinterpret_cast<InitializeFormats>(displaySlots[143])(display, nullptr);
+}
+
+void PrepareTransfers()
+{
+    for (unsigned index = 0; index < inputBytes.size(); ++index)
+        inputBytes[index] = static_cast<unsigned char>(index * 17 + index / surfacePitch);
+    display[0x28c / 4] = 12;
+    display[0x290 / 4] = 10;
+    deviceTable.Release = Release<IDirect3DDevice9>;
+    deviceTable.GetBackBuffer = [](IDirect3DDevice9*, UINT chain, UINT index, D3DBACKBUFFER_TYPE type,
+                                   IDirect3DSurface9** result) {
+        trace.insert(trace.end(), {18, chain, index, Word(type)});
+        *result = &backBuffer;
+        return S_OK;
+    };
+    deviceTable.CreateOffscreenPlainSurface = [](IDirect3DDevice9*, UINT width, UINT height, D3DFORMAT format,
+                                                 D3DPOOL pool, IDirect3DSurface9** result, HANDLE* shared) {
+        trace.insert(trace.end(), {36, width, height, Word(format), Word(pool), Word(shared)});
+        *result = &staging;
+        return S_OK;
+    };
+    deviceTable.GetRenderTargetData = [](IDirect3DDevice9*, IDirect3DSurface9* from, IDirect3DSurface9* to) {
+        trace.insert(trace.end(), {32, Word(from), Word(to)});
+        return failure == 8 ? E_FAIL : S_OK;
+    };
+    surfaceTable.AddRef = [](IDirect3DSurface9* buffer) {
+        trace.insert(trace.end(), {1, Word(buffer)});
+        return 2ul;
+    };
+    surfaceTable.Release = Release<IDirect3DSurface9>;
+    surfaceTable.GetDevice = [](IDirect3DSurface9* buffer, IDirect3DDevice9** result) {
+        trace.insert(trace.end(), {3, Word(buffer)});
+        *result = &device;
+        return S_OK;
+    };
+    surfaceTable.GetDesc = [](IDirect3DSurface9* buffer, D3DSURFACE_DESC* desc) {
+        trace.insert(trace.end(), {12, Word(buffer)});
+        const bool frame = buffer == &backBuffer || buffer == &staging;
+        const auto pool = buffer == &backBuffer ? D3DPOOL_DEFAULT
+                        : buffer == &staging ? D3DPOOL_SYSTEMMEM : D3DPOOL_MANAGED;
+        *desc = {surfaceFormat, D3DRTYPE_SURFACE, 0, pool, D3DMULTISAMPLE_NONE, 0,
+                 frame ? 12u : 8u, frame ? 10u : 8u};
+        return S_OK;
+    };
+    surfaceTable.LockRect = [](IDirect3DSurface9* buffer, D3DLOCKED_RECT* locked, const RECT* area, DWORD flags) {
+        trace.insert(trace.end(), {13, Word(buffer), flags, Word(area != nullptr)});
+        auto* data = buffer == &surface ? outputBytes.data() : inputBytes.data();
+        if (area) {
+            trace.insert(trace.end(), {Word(area->left), Word(area->top), Word(area->right), Word(area->bottom)});
+            data += surfacePitch * area->top + 4 * area->left;
+        }
+        *locked = {surfacePitch, data};
+        return S_OK;
+    };
+    surfaceTable.UnlockRect = [](IDirect3DSurface9* buffer) {
+        trace.insert(trace.end(), {14, Word(buffer)});
+        return S_OK;
+    };
 }
 
 void Descriptor(HMODULE module)
@@ -426,6 +494,116 @@ void Formats(HMODULE module)
     Proc<Constructor>(original, "??1DisplayTextureDirectX9@Jet@@UAE@XZ")(source.data());
 }
 
+void Transfers(HMODULE module, unsigned dimension)
+{
+    using Load = bool(__cdecl*)(void*, unsigned, void*, const void*, unsigned);
+    using SubLoad = bool(__cdecl*)(void*, unsigned, const int*, void*, const void*, unsigned);
+    using Frame = bool(__cdecl*)(void*, unsigned, const int*, const int*, unsigned);
+    using CopyMip = void(__cdecl*)(void*, void*, int, void*, int);
+    Texture target{};
+    void* object = target.data();
+    Proc<Ctor>(original, "??0DisplayTextureDirectX9@Jet@@QAE@PAVDisplay@1@@Z")(object, display);
+    const Load load = Slot<Load>(module, target, 3, "?Load@DisplayTextureDirectX9@Jet@@UAA_NIAAVDisplayFormat@2@ABVBitmap@2@I@Z");
+    const SubLoad sub = Slot<SubLoad>(module, target, 4, "?SubLoad@DisplayTextureDirectX9@Jet@@UAA_NIABURect@2@AAVDisplayFormat@2@ABVBitmap@2@I@Z");
+    const Frame frame = Slot<Frame>(module, target, 5, "?SubloadFromFrame@DisplayTextureDirectX9@Jet@@UAA_NIABUPoint@2@ABURect@2@I@Z");
+    const CopyMip copy = Slot<CopyMip>(module, target, 9, "?CopyMipToMip@DisplayTextureDirectX9@Jet@@UAAXPAVDisplayTexture@2@H0H@Z");
+    const FormatCtor init = Proc<FormatCtor>(renderSystem, "??0DisplayFormat@Jet@@QAE@W4DFormatId@1@@Z");
+    Word format[3]{}, construct[4]{};
+    init(format, 1);
+    Proc<TargetCtor>(renderSystem, "??0RenderTextureConstruct@Jet@@QAE@W4TextureTarget@1@_N11PBVSharedContext@1@@Z")(
+        construct, 0, false, false, false, nullptr);
+    const int size[] = {8, 8}, point[] = {2, 1}, area[] = {1, 2, 3, 2}, outside[] = {2, 1, 3, 4};
+    Word bitmap[0x44 / 4]{8, 8, 0, Word(inputBytes.data()), 40};
+    Word tile[0x44 / 4]{3, 2, 0, Word(inputBytes.data()), 16};
+    const auto observe = [&](bool result) {
+        trace.insert(trace.end(), {Word(result), format[0], format[1], format[2]});
+        Snapshot(target);
+        trace.insert(trace.end(), outputBytes.begin(), outputBytes.end());
+        outputBytes.fill(0xdc);
+        target[0x2c / 4] |= 4;
+    };
+    outputBytes.fill(0xdc);
+    surfaceFormat = D3DFMT_A8R8G8B8;
+    failure = 0;
+    maximum = 6.0f;
+    observe(load(object, 0, format, bitmap, 0));
+    observe(sub(object, 0, area, format, tile, 0));
+    observe(frame(object, 0, point, area, 0));
+    const Create create = Slot<Create>(module, target, 1, createName);
+    Require(create(object, size, format, dimension, 4, 1, 1, 1.0f, 0, 1, 0, 1, 2, 0, construct), "transfer setup");
+    observe(load(object, 4, format, nullptr, 2));
+    observe(sub(object, 4, outside, format, nullptr, 2));
+    observe(load(object, 1, format, nullptr, 3));
+    const bool loaded = load(object, 0, format, bitmap, 4);
+    Require(loaded && !std::memcmp(outputBytes.data() + surfacePitch, inputBytes.data() + 40, 32),
+            "D3DX padded bitmap row");
+    observe(loaded);
+    bitmap[4] = 0;
+    observe(load(object, 0, format, bitmap, 5));
+    bitmap[3] = 0;
+    observe(load(object, 1, format, bitmap, 1));
+    bitmap[3] = Word(inputBytes.data());
+    observe(sub(object, 1, outside, format, tile, 2));
+    observe(sub(object, 1, area, format, tile, 2));
+    const unsigned offset = area[1] * surfacePitch + area[0] * 4;
+    const bool updated = sub(object, 0, area, format, tile, 5);
+    Require(updated && !std::memcmp(outputBytes.data() + offset + surfacePitch, inputBytes.data() + 16, 12),
+            "D3DX subrectangle row");
+    observe(updated);
+    const int negative[] = {-1, 0, 3, 2};
+    observe(sub(object, 0, negative, format, tile, 1));
+    for (int fault : {5, 6}) {
+        failure = fault;
+        observe(load(object, 0, format, bitmap, 1));
+        observe(sub(object, 0, area, format, tile, 3));
+        observe(frame(object, 0, point, area, 4));
+    }
+    failure = 0;
+    init(format, 6);
+    bitmap[4] = 24;
+    observe(load(object, 0, format, bitmap, 0));
+    Proc<void(__cdecl*)()>(renderSystem, "?FlushScratchBuffer@Jet@@YAXXZ")();
+    for (int id : {10, 12}) {
+        init(format, id);
+        surfaceFormat = id == 10 ? D3DFMT_DXT1 : D3DFMT_DXT5;
+        observe(load(object, 0, format, bitmap, 2));
+        observe(sub(object, 0, area, format, tile, 3));
+    }
+    init(format, 1);
+    surfaceFormat = D3DFMT_A8R8G8B8;
+    const int full[] = {0, 0, 0, 2}, offscreen[] = {11, 1};
+    for (Word orientation : {0u, 8u}) {
+        display[0x1070 / 4] = orientation;
+        const bool copied = frame(object, 0, point, area, 2);
+        const int row = orientation ? point[1] : 10 - point[1] - area[3];
+        Require(copied && !std::memcmp(outputBytes.data() + offset, inputBytes.data() + row * surfacePitch + 8, 12),
+                "D3DX frame orientation");
+        observe(copied);
+        observe(frame(object, 0, point, full, 3));
+        observe(frame(object, 1, point, outside, 4));
+        observe(frame(object, 0, offscreen, area, 5));
+    }
+    failure = 8;
+    observe(frame(object, 1, point, area, 1));
+    failure = 0;
+    display[0x1070 / 4] = 0;
+    Texture source = target;
+    if (dimension == 1) source[0x40 / 4] = Word(&sourceCube);
+    else source[0x3c / 4] = Word(&sourceTexture);
+    target[0x4c / 4] = Word(-1);
+    for (int level : {2, 0, 3, 7}) {
+        outputBytes.fill(0xdc);
+        copy(source.data(), source.data(), level == 3 ? 7 : 1, object, level);
+        if (level == 2 && dimension != 3)
+            Require(!std::memcmp(outputBytes.data(), inputBytes.data(), 32), "D3DX mip direction");
+        Snapshot(source);
+        Snapshot(target);
+        trace.insert(trace.end(), outputBytes.begin(), outputBytes.end());
+    }
+    Proc<Constructor>(original, "??1DisplayTextureDirectX9@Jet@@UAE@XZ")(object);
+    Proc<Constructor>(renderSystem, "??1RenderTextureConstruct@Jet@@QAE@XZ")(construct);
+}
+
 void Registry(const std::vector<Texture>& textures)
 {
     const auto* head = reinterpret_cast<const Word*>(display[0x1be4 / 4]);
@@ -552,6 +730,12 @@ int main(int argc, char** argv)
                 });
             }
         }
+    }
+    PrepareTransfers();
+    for (unsigned dimension : {0u, 1u, 3u}) {
+        char label[48];
+        std::snprintf(label, sizeof(label), "surface transfers: dimension %u", dimension);
+        Compare(label, [&](HMODULE module) { Transfers(module, dimension); });
     }
     std::printf("%u checks, 0 mismatches\n", checks);
     return 0;

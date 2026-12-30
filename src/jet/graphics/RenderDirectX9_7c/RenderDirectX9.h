@@ -91,6 +91,9 @@ protected:
                         int width, int height, int pitch);
 
 private:
+    bool FetchSurface(TextureDimension kind, unsigned level, unsigned face, IDirect3DSurface9*& surface) const;
+    bool UploadBitmap(unsigned level, unsigned face, const Rect* area, DisplayFormat& format, const Bitmap& bitmap);
+
     mutable unsigned unit;
     IDirect3DTexture9* texture;
     IDirect3DCubeTexture9* cube;

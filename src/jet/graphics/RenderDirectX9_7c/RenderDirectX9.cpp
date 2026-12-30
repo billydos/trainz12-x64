@@ -1,6 +1,7 @@
 #include "RenderDirectX9.h"
 
 #include "../../core/KernelStandard_7c/X87.h"
+#include <jet/RenderSystem.h>
 #include <jet/VCall.h>
 
 #include <cstring>
@@ -72,6 +73,37 @@ const DisplayFormat* ConversionTarget(Display* display, const DisplayFormat& for
 bool ValidDimension(int value)
 {
     return value >= 0 && (value & (value - 1)) == 0;
+}
+
+bool FitsMip(const Size& size, unsigned level, const Rect& area)
+{
+#if defined(_WIN64)
+    const Size extent = DisplayTexture::GetMipLevelSize(size, level);
+#else
+    using MipSize = Size*(__cdecl*)(Size*, const Size&, unsigned);
+    static const auto getSize = reinterpret_cast<MipSize>(GetProcAddress(
+        GetModuleHandleA("RenderSystem_7c.dll"), "?GetMipLevelSize@DisplayTexture@Jet@@SA?AUSize@2@ABU32@I@Z"));
+    Size extent;
+    getSize(&extent, size, level);
+#endif
+    return area.x + area.w <= extent.w && area.y + area.h <= extent.h;
+}
+
+FARPROC D3DXProc(const char* name)
+{
+    static const HMODULE module = LoadLibraryExA("d3dx9_42.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    return module ? GetProcAddress(module, name) : nullptr;
+}
+
+constexpr DWORD filterNone = 1;
+
+HRESULT CopySurface(IDirect3DSurface9* destination, const RECT* to, IDirect3DSurface9* source, const RECT* from)
+{
+    using LoadSurface = HRESULT(WINAPI*)(IDirect3DSurface9*, const PALETTEENTRY*, const RECT*, IDirect3DSurface9*,
+                                        const PALETTEENTRY*, const RECT*, DWORD, D3DCOLOR);
+    static const auto load = reinterpret_cast<LoadSurface>(D3DXProc("D3DXLoadSurfaceFromSurface"));
+    if (!load) return E_FAIL;
+    return load(destination, nullptr, to, source, nullptr, from, filterNone, 0);
 }
 
 D3DTEXTUREFILTERTYPE AutoFilter(char hint, const D3DCAPS9& caps)
@@ -334,6 +366,105 @@ void __cdecl DisplayTextureDirectX9::Destroy()
     }
 }
 
+bool __cdecl DisplayTextureDirectX9::Load(unsigned level, DisplayFormat& format, const Bitmap& bitmap, unsigned face)
+{
+    if (!CheckInitialized("Load")) return false;
+    if (level >= mipLevels) return true;
+    firstLevel = static_cast<int>(level);
+    const Bitmap* volatile given = &bitmap;
+    if (given) return UploadBitmap(level, face, nullptr, format, bitmap);
+    flags &= ~4;
+    return true;
+}
+
+bool __cdecl DisplayTextureDirectX9::SubLoad(unsigned level, const Rect& area, DisplayFormat& format,
+                                            const Bitmap& bitmap, unsigned face)
+{
+    if (!CheckInitialized("SubLoad")) return false;
+    if (level >= mipLevels) return true;
+    if (!FitsMip(size, level, area)) return false;
+    return UploadBitmap(level, face, &area, format, bitmap);
+}
+
+bool DisplayTextureDirectX9::UploadBitmap(unsigned level, unsigned face, const Rect* area, DisplayFormat& format,
+                                         const Bitmap& bitmap)
+{
+    void* data = bitmap.GetPtr();
+    int pitch = static_cast<int>(bitmap.GetPitch() / (static_cast<unsigned>(format.bits) >> 3));
+    if (!pitch) pitch = bitmap.width;
+    int left = 0, top = 0;
+    const auto* native = CheckFormat(format, data, pitch, left, top, bitmap.width, bitmap.height);
+    if (!native || (area && (native->flags & 2))) return false;
+    IDirect3DSurface9* surface;
+    if (!FetchSurface(dimension, level, face, surface)) return false;
+    const RECT source{0, 0, bitmap.width, bitmap.height};
+    RECT destination;
+    if (area) destination = {area->x, area->y, area->x + area->w, area->y + area->h};
+    const UINT rowBytes = (native->flags & 2) ? ((bitmap.width + 3) / 4) * native->blockBytes
+                                             : pitch * native->pixelBytes;
+    using LoadMemory = HRESULT(WINAPI*)(IDirect3DSurface9*, const PALETTEENTRY*, const RECT*, const void*,
+                                       D3DFORMAT, UINT, const PALETTEENTRY*, const RECT*, DWORD, D3DCOLOR);
+    static const auto load = reinterpret_cast<LoadMemory>(D3DXProc("D3DXLoadSurfaceFromMemory"));
+    const HRESULT result = load ? load(surface, nullptr, area ? &destination : nullptr, data, native->format,
+                                       rowBytes, nullptr, &source, filterNone, 0) : E_FAIL;
+    surface->Release();
+    if (result < 0) return false;
+    flags &= ~4;
+    return true;
+}
+
+bool __cdecl DisplayTextureDirectX9::SubloadFromFrame(unsigned level, const Point& at, const Rect& area,
+                                                     unsigned face)
+{
+    if (!CheckInitialized("SubloadFromFrame") || !FitsMip(size, level, area)) return false;
+    IDirect3DSurface9* surface;
+    if (!FetchSurface(dimension, level, face, surface)) return false;
+    int width = area.w, height = area.h;
+    if (!width || !height) {
+        D3DSURFACE_DESC description;
+        surface->GetDesc(&description);
+        width = description.Width;
+        height = description.Height;
+    }
+    const int top = (DisplayField<unsigned char>(display, 0x1070) & 8)
+        ? at.y : display->GetTargetSize().h - at.y - height;
+    const RECT source{at.x, top, at.x + width, top + height};
+    const RECT destination{area.x, area.y, area.x + width, area.y + height};
+    IDirect3DSurface9* backBuffer = nullptr;
+    GetDevice()->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &backBuffer);
+    D3DSURFACE_DESC frame;
+    backBuffer->GetDesc(&frame);
+    IDirect3DSurface9* staging = nullptr;
+    GetDevice()->CreateOffscreenPlainSurface(frame.Width, frame.Height, frame.Format, D3DPOOL_SYSTEMMEM,
+                                            &staging, nullptr);
+    GetDevice()->GetRenderTargetData(backBuffer, staging);
+    const HRESULT result = CopySurface(surface, &destination, staging, &source);
+    surface->Release();
+    staging->Release();
+    if (result < 0) return false;
+    backBuffer->Release();
+    flags &= ~4;
+    return true;
+}
+
+void __cdecl DisplayTextureDirectX9::CopyMipToMip(DisplayTexture* from, int fromLevel, DisplayTexture* to, int toLevel)
+{
+    auto* source = static_cast<DisplayTextureDirectX9*>(from);
+    auto* destination = static_cast<DisplayTextureDirectX9*>(to);
+    const unsigned faces = dimension == 1 ? 6 : dimension == 0 ? 1 : 0;
+    for (unsigned face = 0; face < faces; ++face) {
+        IDirect3DSurface9* input;
+        IDirect3DSurface9* output;
+        source->FetchSurface(dimension, fromLevel, face, input);
+        destination->FetchSurface(dimension, toLevel, face, output);
+        CopySurface(output, nullptr, input, nullptr);
+        ReleaseBuffer(input);
+        ReleaseBuffer(output);
+    }
+    if (destination->firstLevel == -1 || toLevel > destination->firstLevel)
+        destination->firstLevel = toLevel;
+}
+
 bool __cdecl DisplayTextureDirectX9::Bind(unsigned stage) const
 {
     if (!CheckInitialized("Bind")) return false;
@@ -405,13 +536,21 @@ DisplayDirectX9* __cdecl DisplayTextureDirectX9::GetDisplayDX9() const
 IDirect3DDevice9* __cdecl DisplayTextureDirectX9::GetDevice() const { return DisplayDevice(GetDisplayDX9()); }
 void __cdecl DisplayTextureDirectX9::InitInstance(DisplayTextureDirectX9&) const {}
 
+bool DisplayTextureDirectX9::FetchSurface(TextureDimension kind, unsigned level, unsigned face,
+                                         IDirect3DSurface9*& surface) const
+{
+    surface = nullptr;
+    if (kind == 0 || kind == 3)
+        return texture->GetSurfaceLevel(level, &surface) >= 0 && surface;
+    if (kind == 1)
+        return cube->GetCubeMapSurface(static_cast<D3DCUBEMAP_FACES>(face), level, &surface) >= 0 && surface;
+    return false;
+}
+
 IDirect3DSurface9* __cdecl DisplayTextureDirectX9::GetSurface(unsigned level, unsigned face) const
 {
-    IDirect3DSurface9* surface = nullptr;
-    if (dimension == 0 || dimension == 3)
-        texture->GetSurfaceLevel(level, &surface);
-    else if (dimension == 1)
-        cube->GetCubeMapSurface(static_cast<D3DCUBEMAP_FACES>(face), level, &surface);
+    IDirect3DSurface9* surface;
+    FetchSurface(dimension, level, face, surface);
     return surface;
 }
 

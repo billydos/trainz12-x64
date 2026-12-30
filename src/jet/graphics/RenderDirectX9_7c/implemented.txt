@@ -9,6 +9,7 @@
 ?Bind@DisplayTextureDirectX9@Jet@@UAA_NI_NMW4TextureWrap@2@1W4TextureFilter@2@22@Z
 ?Bind@DisplayTextureDirectX9@Jet@@UBA_NI@Z
 ?CheckFormat@DisplayTextureDirectX9@Jet@@IAAPAVDirectXFormat@2@AAVDisplayFormat@2@AAPAXAAH22HH@Z
+?CopyMipToMip@DisplayTextureDirectX9@Jet@@UAAXPAVDisplayTexture@2@H0H@Z
 ?Destroy@DisplayTextureDirectX9@Jet@@UAAXXZ
 ?Create@DisplayTextureDirectX9@Jet@@UAA_NABUSize@2@ABVDisplayFormat@2@W4TextureDimension@2@IW4TextureAutoMip@2@IMW4TextureHint@2@W4TextureFilter@2@55W4TextureWrap@2@6ABVRenderTextureConstruct@2@@Z
 ?CopySamplerAttributesFrom@DisplayTextureDirectX9@Jet@@UAAXPAVDisplayTexture@2@@Z
@@ -22,6 +23,9 @@
 ?GetJetFormat@DisplayTextureDirectX9@Jet@@UBA?AW4DFormatId@2@XZ
 ?GetSurface@DisplayTextureDirectX9@Jet@@UBAPAUIDirect3DSurface9@@II@Z
 ?InitInstance@DisplayTextureDirectX9@Jet@@IBAXAAV12@@Z
+?Load@DisplayTextureDirectX9@Jet@@UAA_NIAAVDisplayFormat@2@ABVBitmap@2@I@Z
 ?ReCreateD3DTextureBuffer@DisplayTextureDirectX9@Jet@@QAA_NABUTextureCreationData@2@@Z
 ?RefreshFromChangedSettings@DisplayTextureDirectX9@Jet@@UAAXXZ
+?SubLoad@DisplayTextureDirectX9@Jet@@UAA_NIABURect@2@AAVDisplayFormat@2@ABVBitmap@2@I@Z
+?SubloadFromFrame@DisplayTextureDirectX9@Jet@@UAA_NIABUPoint@2@ABURect@2@I@Z
 ?Upload@DisplayTextureDirectX9@Jet@@IAAXPAUIDirect3DSurface9@@PAVDirectXFormat@2@PAXHHHHH@Z
