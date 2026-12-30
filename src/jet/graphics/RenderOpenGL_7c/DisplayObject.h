@@ -7,6 +7,7 @@ namespace Jet {
 
 // Creates an OpenGL display. `xterm` selects the windowed XTerm variant (0xfac) over the base one (0xfa8).
 void* __cdecl CreateDisplayObject(bool xterm);
+void __cdecl InitializeBufferManager(void* display);
 void __cdecl DestroyDisplayObject(void* display);
 
 }  // namespace Jet

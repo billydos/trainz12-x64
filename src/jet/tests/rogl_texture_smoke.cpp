@@ -1,5 +1,7 @@
-// RenderOpenGL_7c: standalone smoke test of the local display texture over a real GL context.
+// RenderOpenGL_7c: standalone texture and static buffer checks over a real GL context.
+#include "DisplayObject.h"
 #include "DisplayTextureOpenGL.h"
+#include "StaticBufferOpenGL.h"
 
 #include <jet/Bitmap.h>
 #include <jet/RenderSystem.h>
@@ -206,16 +208,79 @@ static bool CheckTexture(unsigned dimension)
     return CheckTexture(texture, dimension);
 }
 
+static bool CheckStaticBuffer(unsigned stride)
+{
+    GL::StaticBufferOpenGL buffer(4, stride);
+    unsigned char source[32];
+    std::memset(source, 0x19, sizeof(source));
+    if (!buffer.Upload(source, 4, false) || std::memcmp(buffer.data, source, 4 * stride)) return false;
+    std::memset(source, 0x27, sizeof(source));
+    if (!buffer.Upload(source, 4, false) || buffer.data[0] != 0x19) return false;
+    if (!buffer.Upload(source, 2, true) || std::memcmp(buffer.data, source, 2 * stride)) return false;
+    if (buffer.Upload(source, 5, true)) return false;
+    for (unsigned index = 2 * stride; index < 4 * stride; ++index)
+        if (buffer.data[index] != 0x19) return false;
+    if (stride == 2 && (buffer.IndexRange(1, 2, 2) != buffer.data + 4 ||
+                        buffer.IndexRange(1, 3, 2) || buffer.IndexRange(~0u, 1, 0) ||
+                        buffer.IndexRange(0, 1, ~0u))) return false;
+    return true;
+}
+
+static bool CheckStaticDraw()
+{
+    auto* display = static_cast<Display*>(CreateDisplayObject(true));
+    if (!display) return false;
+    InitializeBufferManager(display);
+    auto* manager = display->GetVertexBufferManager();
+    if (!manager) {
+        DestroyDisplayObject(display);
+        return false;
+    }
+    auto* type = new VertexType(VertexTypeID{});
+    type->CreateStreams(1);
+    type->CreateItems(0, 1);
+    type->AddItem(0, VIT_POSITION, 3, DVertexItemDataType{}, VertexItemSemanticType{}, PString{}, 0,
+                  VertexType::BoolEnum{});
+    const float positions[][3] = {{-1, -1, 0}, {1, -1, 0}, {0, 1, 0}};
+    const unsigned short elements[] = {0, 0, 0, 0, 1, 2};
+    auto* vertices = VCall<StaticBuffer*>(manager, 0x14, 3u, sizeof(positions[0]));
+    auto* indices = VCall<StaticBuffer*>(manager, 0x18, 0xffffu, false);
+    unsigned start = ~0u;
+    const bool uploaded = vertices && indices &&
+        VCall<bool>(manager, 0x20, type, vertices, positions, 3u, false, &start, true) && !start &&
+        VCall<int>(manager, 0x2c, indices, elements, 6u, false, &start) == 0;
+    unsigned char inside[4]{}, outside[4]{};
+    if (uploaded) {
+        glViewport(0, 0, 8, 8);
+        glClearColor(0, 0, 0, 1);
+        glClear(GL_COLOR_BUFFER_BIT);
+        glColor3f(1, 0, 0);
+        VCall<void>(display, 0xe8, type, 3, 1, vertices, 3u, 0u, indices, 3u, 2u, 2u);
+        glReadPixels(4, 3, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, inside);
+        glReadPixels(0, 7, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, outside);
+    }
+    const bool vertexReleased = vertices && vertices->ReleaseReference();
+    const bool indexReleased = indices && indices->ReleaseReference();
+    type->ReleaseReference();
+    VDelete(manager);
+    DestroyDisplayObject(display);
+    const bool drawn = inside[0] == 255 && !inside[1] && !inside[2] && !outside[0];
+    std::printf("static uploaded=%d drawn=%d released=%d/%d\n", uploaded, drawn, vertexReleased, indexReleased);
+    return uploaded && drawn && vertexReleased && indexReleased && glGetError() == GL_NO_ERROR;
+}
+
 int main()
 {
+    if (!CheckStaticBuffer(2) || !CheckStaticBuffer(4) || !CheckStaticBuffer(8)) return 2;
     TestContext context;
     if (!context.Create()) {
         std::printf("context failed\n");
         return 1;
     }
+    const bool buffers = CheckStaticDraw();
     const bool flat = CheckTexture(0);
     const bool cube = CheckTexture(1);
     const bool line = CheckTexture(3);
     context.Destroy();
-    return flat && cube && line ? 0 : 3;
+    return buffers && flat && cube && line ? 0 : 3;
 }

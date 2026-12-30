@@ -10,6 +10,7 @@
 #include "DisplayTextureOpenGL.h"
 #include "OpenGLExtensions.h"
 #include "RenderOpenGLTypes.h"
+#include "StaticBufferOpenGL.h"
 
 #include <jet/Geometry.h>
 #include <jet/KernelStandard.h>
@@ -282,51 +283,31 @@ int MaxTextureUnits()
 
 // ---- static buffers and their manager --------------------------------------------------------
 
-class RoglStaticBuffer : public Jet::StaticBuffer {
-public:
-    RoglStaticBuffer(unsigned count_, unsigned stride_, bool index_, bool wide_)
-        : count(count_), stride(stride_), index(index_), wide(wide_), data(nullptr)
-    {
-        const unsigned bytes = BytesNeeded();
-        if (bytes) {
-            data = static_cast<unsigned char*>(Jet::Alloc::New(bytes));
-            if (data) std::memset(data, 0, bytes);
-        }
-    }
-
-    ~RoglStaticBuffer() override
-    {
-        if (data) Jet::Alloc::Delete(data);
-        data = nullptr;
-    }
-
-    unsigned BytesNeeded() const
-    {
-        const unsigned each = index ? (wide ? 4u : 2u) : stride;
-        return count * each;
-    }
-
-    unsigned char* data;
-    unsigned count;
-    unsigned stride;
-    bool index;
-    bool wide;
-};
+using RoglStaticBuffer = GL::StaticBufferOpenGL;
 
 RoglStaticBuffer* AsBuffer(const void* buffer)
 {
     return const_cast<RoglStaticBuffer*>(static_cast<const RoglStaticBuffer*>(buffer));
 }
 
-void* NewStaticBuffer(unsigned count, unsigned stride, bool index, bool wide)
+void* NewStaticBuffer(unsigned count, unsigned stride)
 {
     void* memory = Jet::Alloc::New(sizeof(RoglStaticBuffer));
     if (!memory) return nullptr;
-    return ::new (memory) RoglStaticBuffer(count, stride, index, wide);
+    return ::new (memory) RoglStaticBuffer(count, stride);
 }
 
-// 23-slot VertexBufferManager-compatible table. Only the upload/initialise slots are used by
-// RenderSystem's geometry chunks; the rest are the base class' no-ops.
+extern "C" void* __cdecl SlotAllocStaticVertex(void*, unsigned count, unsigned stride)
+{
+    return NewStaticBuffer(count, stride);
+}
+
+extern "C" void* __cdecl SlotAllocStaticIndex(void*, unsigned count, bool wide)
+{
+    return NewStaticBuffer(count, wide ? 4u : 2u);
+}
+
+// Trainz allocates directly through the manager as well as through the display.
 void* g_bufferVtable[23];
 
 // VertexBufferManager's slot 0 is a virtual destructor: RenderSystem_7c calls it thiscall.
@@ -343,46 +324,17 @@ bool __cdecl BufferInitialize(void* self, void* display, const void*)
     return true;
 }
 
-bool __cdecl BufferUploadVertex(void* self, void* type, void* buffer, const void* data, unsigned count, int,
+bool __cdecl BufferUploadVertex(void*, void*, void* buffer, const void* data, unsigned count, bool force,
                                 unsigned* out, void*)
 {
-    (void)self;
-    auto* b = AsBuffer(buffer);
-    if (!b || !type || !data) return false;
-    const auto* streams = *reinterpret_cast<Jet::VertexType::Stream* const*>(Bytes(type) + 0x10);
-    const unsigned vertexStride = streams ? streams[0].stride : b->stride;
-    const unsigned bytes = count * vertexStride;
-    if (!b->data || bytes > b->BytesNeeded()) {
-        if (b->data) Jet::Alloc::Delete(b->data);
-        b->data = static_cast<unsigned char*>(Jet::Alloc::New(bytes ? bytes : 1));
-        b->count = count;
-        b->stride = vertexStride;
-        b->index = false;
-    }
-    if (!b->data) return false;
-    std::memcpy(b->data, data, bytes);
+    if (!buffer) return false;
     if (out) *out = 0;
-    return true;
+    return AsBuffer(buffer)->Upload(data, count, force);
 }
 
-int __cdecl BufferUploadIndex(void* self, void* buffer, const void* data, unsigned count, int wide, unsigned* out)
+int __cdecl BufferUploadIndex(void*, void* buffer, const void* data, unsigned count, bool force, unsigned*)
 {
-    (void)self;
-    auto* b = AsBuffer(buffer);
-    if (!b || !data) return -1;
-    const unsigned each = wide ? 4u : 2u;
-    const unsigned bytes = count * each;
-    if (!b->data || bytes > b->BytesNeeded()) {
-        if (b->data) Jet::Alloc::Delete(b->data);
-        b->data = static_cast<unsigned char*>(Jet::Alloc::New(bytes ? bytes : 1));
-        b->count = count;
-        b->wide = wide != 0;
-        b->index = true;
-    }
-    if (!b->data) return -1;
-    std::memcpy(b->data, data, bytes);
-    if (out) *out = 0;
-    return 0;
+    return buffer && AsBuffer(buffer)->Upload(data, count, force) ? 0 : -1;
 }
 
 void __cdecl BufferVoid(void*) {}
@@ -397,6 +349,8 @@ void BuildBufferVtable()
     g_bufferVtable[0] = reinterpret_cast<void*>(&BufferDelete);
     g_bufferVtable[1] = reinterpret_cast<void*>(&BufferInitialize);
     g_bufferVtable[4] = reinterpret_cast<void*>(&BufferVoid);
+    g_bufferVtable[5] = reinterpret_cast<void*>(&SlotAllocStaticVertex);
+    g_bufferVtable[6] = reinterpret_cast<void*>(&SlotAllocStaticIndex);
     g_bufferVtable[8] = reinterpret_cast<void*>(&BufferUploadVertex);
     g_bufferVtable[11] = reinterpret_cast<void*>(&BufferUploadIndex);
     g_bufferVtable[14] = reinterpret_cast<void*>(&BufferVoid);
@@ -517,11 +471,6 @@ void UnbindSingleStream(const void* type)
 {
     ForEachItem(type, [](const Jet::VertexType::Item& item) { DisableItems(item); });
     SetActiveUnit(0);
-}
-
-const unsigned short* IndexData(const void* block)
-{
-    return reinterpret_cast<const unsigned short*>(reinterpret_cast<std::uintptr_t>(block) + 0x10);
 }
 
 void DrawElementBatch(const void* type, const void* vertices, const Jet::StaticBuffer* vertexBuffer,
@@ -1260,16 +1209,6 @@ extern "C" void* __cdecl SlotCreateTexture(void* self)
     return new Jet::DisplayTextureOpenGL(static_cast<Jet::Display*>(self));
 }
 
-extern "C" void* __cdecl SlotAllocStaticVertex(void*, unsigned count, unsigned stride)
-{
-    return NewStaticBuffer(count, stride, false, false);
-}
-
-extern "C" void* __cdecl SlotAllocStaticIndex(void*, unsigned count, int wide)
-{
-    return NewStaticBuffer(count, 0, true, wide != 0);
-}
-
 extern "C" void __cdecl SlotDrawUser(void* self, void* type, int primitive, int, const void* vertices, int count)
 {
     (void)self;
@@ -1277,6 +1216,16 @@ extern "C" void __cdecl SlotDrawUser(void* self, void* type, int primitive, int,
     BindSingleStream(type, vertices, nullptr);
     glDrawArrays(Primitive(primitive), 0, count);
     UnbindSingleStream(type);
+}
+
+extern "C" void __cdecl SlotDrawBuffers(void*, const Jet::VertexType* type, int primitive, int,
+                                        const RoglStaticBuffer* vertices, unsigned, unsigned,
+                                        const RoglStaticBuffer* indices, unsigned count, unsigned first,
+                                        unsigned byteOffset)
+{
+    if (!vertices || !vertices->data || !indices) return;
+    const void* start = indices->IndexRange(first, count, byteOffset);
+    if (start) DrawElementBatch(type, nullptr, vertices, start, nullptr, count, primitive);
 }
 
 extern "C" void __cdecl SlotDrawStatic(void* self, void* type, int primitive, int, const void* vertices, int,
@@ -1330,13 +1279,6 @@ extern "C" void* __cdecl SlotCreateShaderLoader(void*)
     return CreateShaderLoaderStub();
 }
 
-extern "C" void* __cdecl SlotBufferManager(void* self)
-{
-    if (!g_state.bufferManager) g_state.bufferManager = CreateBufferManager(self);
-    Field<void*>(self, 0x20c) = g_state.bufferManager;
-    return g_state.bufferManager;
-}
-
 extern "C" void __cdecl SlotCreateVertexType(void* self, int id)
 {
     using Fn = void(__cdecl*)(void*, int);
@@ -1384,7 +1326,7 @@ extern "C" bool __cdecl SlotFinishVideoMode(void* self, const void*)
         if (auto init = InitializeState()) init(self, context, true, false, g_state.options);
         g_state.initialized = true;
     }
-    SlotBufferManager(self);
+    Jet::InitializeBufferManager(self);
     ApplyDefaults(self);
     return true;
 }
@@ -1519,6 +1461,7 @@ void BuildTables()
     g_vtable[0xd8 / 4] = reinterpret_cast<void*>(&SlotReadDepth);
     g_vtable[0xdc / 4] = reinterpret_cast<void*>(&SlotCreateSaveBuffer);
     g_vtable[0xe4 / 4] = reinterpret_cast<void*>(&SlotDrawUser);
+    g_vtable[0xe8 / 4] = reinterpret_cast<void*>(&SlotDrawBuffers);
     g_vtable[0xec / 4] = reinterpret_cast<void*>(&SlotDrawStatic);
     g_vtable[0xf0 / 4] = reinterpret_cast<void*>(&SlotDrawDynamic);
     g_vtable[0xf4 / 4] = reinterpret_cast<void*>(&SlotDrawMulti);
@@ -1610,6 +1553,12 @@ void BuildTables()
 }  // namespace
 
 namespace Jet {
+
+void __cdecl InitializeBufferManager(void* display)
+{
+    if (!g_state.bufferManager) g_state.bufferManager = CreateBufferManager(display);
+    Field<void*>(display, 0x20c) = g_state.bufferManager;
+}
 
 void* __cdecl CreateDisplayObject(bool xterm)
 {
