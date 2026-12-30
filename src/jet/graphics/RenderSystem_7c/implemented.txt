@@ -2724,7 +2724,7 @@
 ?globalSkipLevels@TextureManager@Jet@@1IA
 ?globalSkipThreshold@TextureManager@Jet@@1IA
 ?instSeperator@VertexProgramBasic@Jet@@1PBDB
-?internalColorFormat@Display@Jet@@1W4DFormatId@2@A=?RsRsD037@@3PAEA
+?internalColorFormat@Display@Jet@@1W4DFormatId@2@A
 ?layerManager@Layer@Jet@@1PAVLayerManager@2@A=?RsRsD038@@3PAEA
 ?logInstr@VertexProgramBasic@Jet@@1PBDB
 ?maxEnvRegs@VertexProgram@Jet@@1HA

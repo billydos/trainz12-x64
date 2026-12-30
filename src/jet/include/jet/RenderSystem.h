@@ -219,6 +219,9 @@ public:
     }
     int GetDeclaration(int format) { return VCall<int>(this, 0x10c, format); }
 
+protected:
+    static DFormatId internalColorFormat;
+
 private:
     const char* Raw() const { return reinterpret_cast<const char*>(this); }
 };

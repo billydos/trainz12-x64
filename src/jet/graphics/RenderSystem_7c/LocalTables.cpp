@@ -527,12 +527,6 @@ extern "C" bool RsFillLocalVtable(unsigned char* table, void** meta, const char*
                         "c:\\src\\trainz\\candidate\\ts12_sp1\\jet\\src\\jet\\rendersystem\\LayerManager.h");
         return true;
     }
-    if (std::strcmp(name, "?internalColorFormat@Display@Jet@@1W4DFormatId@2@A") == 0) {
-        // Constant in the retail image: DFormatId 2, never assigned at run time.
-        const unsigned format = 2;
-        std::memcpy(table, &format, sizeof format);
-        return true;
-    }
     return false;
 }
 

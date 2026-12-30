@@ -6,7 +6,6 @@
     X(RsRsD020, "?__info@?1??Update@LayerManager@Jet@@QAAXM@Z@4UInfo@Profile@3@A", 32) \
     X(RsRsD022, "?anisotropySupport@DisplayTextureNull@Jet@@1_NA", 1) \
     X(RsRsD033, "?frameStats@DisplayTexture@Jet@@1UDisplayTextureFrameStats@12@A", 24) \
-    X(RsRsD037, "?internalColorFormat@Display@Jet@@1W4DFormatId@2@A", 4) \
     X(RsRsD038, "?layerManager@Layer@Jet@@1PAVLayerManager@2@A", 4) \
     X(RsRsD045, "?nextFreeId@VertexType@Jet@@1HA", 4) \
     X(RsRsD053, "?projectorCache@Projector@Jet@@1PAVProjectorCache@2@A", 4) \

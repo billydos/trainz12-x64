@@ -221,6 +221,7 @@ RS_VFTABLE_DATA(X)
 #define X(var, name, words) if (!Check(name, words * 4, false)) return 1;
 RS_VBTABLE_DATA(X)
 #undef X
+    if (!Check("?internalColorFormat@Display@Jet@@1W4DFormatId@2@A", sizeof(int), false)) return 1;
     if (!Check("?ANISOTROPY_DEFAULT_TOKEN_VALUE@TextureResource@Jet@@2MA", sizeof(float), false)) return 1;
     if (!Check("?NORMAL_MAP_HINT_DEFAULT@TextureResource@Jet@@0W4NormalMapHint@2@A", sizeof(int), false)) return 1;
     if (!Check("?globalSkipLevels@TextureManager@Jet@@1IA", sizeof(unsigned int), false)) return 1;

@@ -280,8 +280,7 @@ static void CheckLighting(HMODULE m)
     const auto disable = Proc<void(__cdecl*)(void*)>(m, "?DisableAllLights@Display@Jet@@QAAXXZ");
     const auto begin = Proc<void(__cdecl*)(void*, int, const float*)>(m, "?StartLightingUpdate@Display@Jet@@UAAXHABVMatrix4@2@@Z");
     const auto end = Proc<void(__cdecl*)(void*)>(m, "?EndLightingUpdate@Display@Jet@@UAAXXZ");
-    // this is the original's live static: our U11 export is a mirror, and the code under test reads the original
-    auto* format = Proc<int*>(GetModuleHandleA("RenderSystem_7c_orig.dll"),
+    auto* format = Proc<int*>(m,
         "?internalColorFormat@Display@Jet@@1W4DFormatId@2@A");
     const int savedFormat = *format;
     FARPROC table[0x230 / 4 + 1]{};
@@ -358,8 +357,7 @@ static void CheckPackedColor(HMODULE m)
     const auto get = Proc<int(__cdecl*)()>(m, "?GetInternalColorFormat@Display@Jet@@SA?AW4DFormatId@2@XZ");
     const auto encode = Proc<unsigned long(__cdecl*)(const Color*)>(m, "?ConvertColor@Display@Jet@@SAKABVColor@2@@Z");
     const auto decode = Proc<Color*(__cdecl*)(Color*, unsigned long)>(m, "?ConvertColor@Display@Jet@@SA?AVColor@2@K@Z");
-    // this is the original's live static: our U11 export is a mirror, and the code under test reads the original
-    auto* format = Proc<int*>(GetModuleHandleA("RenderSystem_7c_orig.dll"),
+    auto* format = Proc<int*>(m,
         "?internalColorFormat@Display@Jet@@1W4DFormatId@2@A");
     const int savedFormat = *format;
     const float nan = std::bit_cast<float>(UINT32_C(0x7fc12345));
@@ -392,8 +390,7 @@ static void CheckColorArrays(HMODULE m)
         m, "?ConvertColorArray@Display@Jet@@SAXPAKH@Z");
     const auto strided = Proc<void(__cdecl*)(int, void*, int)>(
         m, "?ConvertColorArray@Display@Jet@@SAXV?$VertexItemPtr@KV?$VertexItemPtr@$$CBKVVIPConstHelper@Jet@@@Jet@@@2@H@Z");
-    // this is the original's live static: our U11 export is a mirror, and the code under test reads the original
-    auto* format = Proc<int*>(GetModuleHandleA("RenderSystem_7c_orig.dll"),
+    auto* format = Proc<int*>(m,
         "?internalColorFormat@Display@Jet@@1W4DFormatId@2@A");
     const int savedFormat = *format;
     const float nan = std::bit_cast<float>(UINT32_C(0x7fc12345));
@@ -2065,6 +2062,25 @@ int main(int argc, char** argv)
         std::printf("cannot load RenderSystem DLLs: %lu\n", GetLastError());
         return 2;
     }
+    const char* const formatName = "?internalColorFormat@Display@Jet@@1W4DFormatId@2@A";
+    const char* const getterName = "?GetInternalColorFormat@Display@Jet@@SA?AW4DFormatId@2@XZ";
+    auto* const originalFormat = Proc<int*>(original, formatName);
+    auto* const rebuiltFormat = Proc<int*>(rebuilt, formatName);
+    const auto originalGetter = Proc<int(__cdecl*)()>(original, getterName);
+    const auto rebuiltGetter = Proc<int(__cdecl*)()>(rebuilt, getterName);
+    if (originalFormat == rebuiltFormat || *originalFormat != 2 || *rebuiltFormat != 2) {
+        std::puts("unexpected initial Display color format storage");
+        return 1;
+    }
+    for (int format : {1, 2}) {
+        *originalFormat = format;
+        *rebuiltFormat = 3 - format;
+        if (originalGetter() != format || rebuiltGetter() != 3 - format) {
+            std::puts("Display color format depends on the other module");
+            return 1;
+        }
+    }
+    *rebuiltFormat = 2;
     const auto baseline = Run(original);
     const auto port = Run(rebuilt);
     if (baseline != port) {
