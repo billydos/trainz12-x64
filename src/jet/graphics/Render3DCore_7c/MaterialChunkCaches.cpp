@@ -6,6 +6,7 @@
 // GenericMaterialChunkCache groups the same three lists by material. ParticleFXCache is a matrix/item pair vector.
 // ProjectorCache is a ring of 0x40-byte blocks holding up to 13 projectors each.
 #include <jet/Render3DCoreCaches.h>
+#include <jet/RenderTypes.h>
 
 #include <cstddef>
 #include <cstring>
@@ -343,19 +344,14 @@ void __cdecl ProjectorCache::Begin(Display*, ViewPort*)
     Reset();
 }
 
-// 0x10058b00: every projector's slot 1 (Render(projector, display, view))
+// 0x10058b00
 void __cdecl ProjectorCache::End(Display* display, ViewPort* view)
 {
-    typedef void(__cdecl* ProjectorRender)(Projector*, Display*, ViewPort*);
-
     Block* const first = blocks;
     if (!first) return;
     Block* block = first;
     for (;;) {
-        for (int i = 0; i < block->count; ++i) {
-            Projector* const projector = block->items[i];
-            reinterpret_cast<ProjectorRender>(Vtbl(projector, 4))(projector, display, view);
-        }
+        for (int i = 0; i < block->count; ++i) block->items[i]->Draw(display, view);
         block = block->next;
         if (block == first) return;
     }

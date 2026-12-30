@@ -1158,7 +1158,7 @@ bool __cdecl RsDisplayGetVertexWeightMode(const Display* display) { return Bit(d
 void __cdecl RsDisplaySetVertexWeightMode(Display* display, bool on)
 {
     if (RsDisplayGetVertexWeightMode(display) == on) return;
-    VCall<void>(display, 0x210);
+    VCall<void>(display, 0x210, on);
     SetBit(&WriteState<unsigned char>(display, 0xa1), 0, 1, on);
 }
 void __cdecl RsDisplayResetDynamicBuffers(Display* display)

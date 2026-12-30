@@ -1021,6 +1021,7 @@ static void* __cdecl BufferIndex(const void*, unsigned a, bool b)
 }
 template<int Slot>
 static void __cdecl RecordSlot(const void*) { trace->push_back(Slot); }
+static void __cdecl RecordVertexWeight(const void*, bool on) { trace->insert(trace->end(), {0x210, on}); }
 static void* __cdecl DynamicDeclaration(const void*, int format)
 {
     trace->insert(trace->end(), {0x10c, format});
@@ -1043,7 +1044,7 @@ static void CheckDisplayFrameAndBuffers(HMODULE m)
     *reinterpret_cast<void**>(window + 0x118) = window; // The parent window owns message dispatch.
     table[0x10c / 4] = reinterpret_cast<FARPROC>(&DynamicDeclaration);
     table[0xe4 / 4] = reinterpret_cast<FARPROC>(&DynamicDraw);
-    table[0x210 / 4] = reinterpret_cast<FARPROC>(&RecordSlot<0x210>);
+    table[0x210 / 4] = reinterpret_cast<FARPROC>(&RecordVertexWeight);
     buffers[0x10 / 4] = reinterpret_cast<FARPROC>(&RecordSlot<0x10>);
     buffers[0x14 / 4] = reinterpret_cast<FARPROC>(&BufferVertex);
     buffers[0x18 / 4] = reinterpret_cast<FARPROC>(&BufferIndex);

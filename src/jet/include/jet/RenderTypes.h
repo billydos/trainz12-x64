@@ -198,7 +198,7 @@ public:
     Projector(const Projector& o);
     virtual ~Projector();
     Projector& operator=(const Projector& o);
-    virtual int __cdecl Slot1() const;  // no exported name; the base answers 0
+    virtual void __cdecl Draw(Display* display, ViewPort* view) = 0;
 
     JET_HEAP_OBJECT
 

@@ -316,7 +316,6 @@ Projector::Projector() {}
 Projector::Projector(const Projector&) {}
 Projector::~Projector() {}
 Projector& Projector::operator=(const Projector&) { return *this; }
-int Projector::Slot1() const { return 0; }
 void Projector::InitInstance(Projector&) const {}
 
 // ---------------------------------------------------------------------------------------------------------------

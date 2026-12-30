@@ -47,9 +47,12 @@ public:
     enum Results { RES_UNKNOWN = 1, RES_UNSUPPORTED_TEX, RES_TEX_NOT_FOUND, RES_NOT_LOADED, RES_MAX };
     static __declspec(dllimport) const ResultTable* const results;
     static __declspec(dllimport) PString STRING_NOT_FOUND;
+    static __declspec(dllimport) PString DecoratedTypeToken;
     using Result = ResultClass<&results, Results>;
 
     enum GeometryType { GEOMETRY_TRIANGLES = 0, GEOMETRY_MAX };
+    struct TextureDef : MaterialTextureDef {};
+    unsigned int __cdecl GetNumProperties() const;
 
     static Material* __cdecl CreateInstance(const PString& type, MaterialManager* manager);
     static Material* __cdecl CreateInstance(const UId& id, MaterialManager* manager);
@@ -246,7 +249,8 @@ protected:
 
 public:
     OneTextureMaterial(MaterialManager*);  // emission only (vbtable)
-public:
+    OneTextureMaterial(MaterialManager*, MaterialChunkCache*, AlphaMaskCache*, AlphaBlendCache*);
+
     AutoReference<Texture> texture;  // +0x9c
     TextureAlpha alphaHint;          // +0xa0 (-1 until cached)
     void* defaultTextureStage;       // +0xa4
