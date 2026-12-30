@@ -321,6 +321,58 @@ static void CheckLoaded(void* object, bool wave)
     detail = nullptr;
 }
 
+static void CheckChunkPipe(void* material)
+{
+    struct Pipe {
+        void** table;
+        int flushed;
+        int pipe;
+        void* display;
+        void* view;
+        int flushedSize;
+        unsigned char reserved[8];
+        void* chunks[256];
+        void* lights[256];
+        void* matrices[256];
+        void* materials[32];
+        int count;
+        int sizes[32];
+    };
+    static_assert(offsetof(Pipe, count) == 0xca0);
+    void* slots[10]{};
+    slots[9] = reinterpret_cast<void*>(+[](Pipe* cache, int index, void* display, void* view) {
+        ++cache->flushed;
+        cache->pipe = index;
+        cache->display = display;
+        cache->view = view;
+        if (index == 1) cache->flushedSize = cache->sizes[index];
+    });
+    Pipe cache{slots};
+    // Keep an unrelated pipe live so a hard-coded flush of pipe zero cannot pass.
+    cache.count = 1;
+    cache.materials[0] = &cache;
+    cache.sizes[0] = 1;
+    auto& owner = At<void*>(material, 0x9c);
+    void* saved = owner;
+    owner = &cache;
+    using CacheChunk = void(__cdecl*)(void*, void*, void*, void*, void*, void*);
+    auto add = reinterpret_cast<CacheChunk>(At<void**>(material, 0)[14]);
+    int displayToken, viewToken, chunks[9], lights[9], matrices[9];
+    for (int index = 0; index < 9; ++index) {
+        add(material, &displayToken, &viewToken, chunks + index, lights + index, matrices + index);
+        const int offset = 8 + index % 8;
+        Check(cache.count == 2 && cache.materials[1] == material && cache.sizes[1] == index % 8 + 1,
+              "CacheChunk pipe owner and length");
+        Check(cache.chunks[offset] == chunks + index && cache.lights[offset] == lights + index &&
+              cache.matrices[offset] == matrices + index, "CacheChunk pipe payload");
+        Check(cache.flushed == index / 8, "CacheChunk flush only on overflow");
+    }
+    Check(cache.pipe == 1 && cache.flushedSize == 8 && cache.display == &displayToken && cache.view == &viewToken,
+          "FlushPipe arguments and size before reuse");
+    Check(cache.materials[0] == &cache && cache.sizes[0] == 1 && !cache.chunks[0], "CacheChunk preserves other pipes");
+    owner = saved;
+}
+
 static void MaterialScenario(FakeEnvironment& env, bool wave)
 {
     const std::string type = wave ? "WaterMaterialFresWave" : "WaterMaterialOneTex";
@@ -364,6 +416,7 @@ static void MaterialScenario(FakeEnvironment& env, bool wave)
         if (!initialized || !MaterialSlots(side, object, type, size)) continue;
         objects[side] = object;
         CheckLoaded(object, wave);
+        CheckChunkPipe(object);
 
         alignas(void*) unsigned char manager[0x190]{};
         At<void*>(manager, 0x16c) = object;

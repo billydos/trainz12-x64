@@ -6,6 +6,7 @@
 #include <jet/Bitmap.h>
 #include <jet/FrameAnimation.h>
 #include <jet/KernelStandard.h>
+#include <jet/Render3DCoreCaches.h>
 #include <jet/RenderSystem.h>
 #include <jet/VCall.h>
 #include <jet/VertexFormats.h>
@@ -1000,7 +1001,7 @@ void __cdecl WaterMaterialFresWave::CacheChunk(Display* display, ViewPort* view,
                                                const DisplayLightPtrList* lights,
                                                const Matrix4* modelView) const
 {
-    if (renderCache) VCall<void>(renderCache, 0x24, display, view, this, chunk, lights, modelView);
+    static_cast<MaterialChunkCache*>(renderCache)->Add(display, view, this, chunk, lights, modelView);
 }
 
 // 0x1000ef80

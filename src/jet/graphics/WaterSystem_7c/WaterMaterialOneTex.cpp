@@ -4,6 +4,7 @@
 #include "WaterMaterialOneTex.h"
 
 #include <jet/Geometry.h>
+#include <jet/Render3DCoreCaches.h>
 #include <jet/RenderSystem.h>
 #include <jet/VCall.h>
 #include <jet/WaterManagerConfig.h>
@@ -115,8 +116,7 @@ void __cdecl WaterMaterialOneTex::Unbind(Display* display, ViewPort* view, unsig
 void __cdecl WaterMaterialOneTex::CacheChunk(Display* display, ViewPort* view, GeometryChunk* chunk,
                                              const DisplayLightPtrList* lights, const Matrix4* modelView) const
 {
-    if (renderCache) VCall<void>(renderCache, 0x24, display, view, static_cast<const Material*>(this), chunk, lights,
-                                 modelView);
+    static_cast<MaterialChunkCache*>(renderCache)->Add(display, view, this, chunk, lights, modelView);
 }
 
 // 0x13520
