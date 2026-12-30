@@ -8,11 +8,16 @@ namespace Jet {
 enum AnimatedShadow : int;
 class RenderKernel;
 class ShadowInfluenceMesh;
-struct ShadowInfluenceData;
 struct StaticBufferData;
 
+struct ShadowInfluenceData {
+    unsigned int packedWeights;
+    unsigned int packedIndices;
+    Vector3 normal;
+};
+
 struct SVFace {
-    unsigned short vertices[3];
+    unsigned short vertices[3] = {0xffff, 0xffff, 0xffff};
 };
 
 struct SVEdge {
@@ -27,6 +32,12 @@ struct SVFaceEdge {
     int edges[3];
 };
 
+struct SVFaceRemap {
+    int outputFace;
+    int adjacentFace;
+    int adjacentCorner;
+};
+
 struct SVOrigExtIndices {
     int index;
 };
@@ -39,13 +50,15 @@ public:
     StaticShadowArray& operator=(const StaticShadowArray&) = delete;
     ~StaticShadowArray() { if (data) Alloc::Delete(data); }
 
-    void Resize(int size);
+    void Resize(int size, bool preserve = false);
+    void Take(StaticShadowArray& source, int used);
 
     Element* data = nullptr;
     int count = 0;
 };
 
-static_assert(sizeof(SVFace) == 6);
+static_assert(sizeof(ShadowInfluenceData) == 0x14 && offsetof(ShadowInfluenceData, normal) == 8);
+static_assert(sizeof(SVFace) == 6 && sizeof(SVFaceRemap) == 0x0c);
 static_assert(sizeof(SVEdge) == 0x10 && offsetof(SVEdge, split) == 0x0c);
 static_assert(sizeof(SVFaceEdge) == 0x0c && sizeof(SVOrigExtIndices) == 4);
 JET_LAYOUT32(sizeof(StaticShadowArray<SVFace>) == 8);
@@ -89,14 +102,22 @@ protected:
     int __cdecl AddUniqueEdge(unsigned short start, unsigned short end, int face, bool split);
     void __cdecl EndEdgeConstruction();
     void __cdecl ConstructEdgeList(StaticShadowArray<SVFaceEdge>* mapping);
+    void __cdecl BuildDegenerateExtrusionTriangles(int count);
 
     static StaticShadowArray<unsigned char> faceVisFlags;
     static StaticShadowArray<SVOrigExtIndices> volumeOrigExtIndices;
     static StaticShadowArray<SVEdge> tempEdges;
+    static StaticShadowArray<SVFace> tempFaces;
+    static StaticShadowArray<SVFaceEdge> faceEdges;
+    static StaticShadowArray<SVFaceRemap> faceRemaps;
+    static StaticShadowArray<unsigned int> tempFaceMap;
+    static StaticShadowArray<Vector3> tempVerts;
+    static StaticShadowArray<ShadowInfluenceData> tempWeights;
     static int numUniqueEdges;
 };
 JET_LAYOUT32(sizeof(ShadowVolumeGeom) == 0x5c);
 JET_LAYOUT32(offsetof(ShadowVolumeGeom, origin) == 0x10 && offsetof(ShadowVolumeGeom, vertices) == 0x2c);
+JET_LAYOUT32(offsetof(ShadowVolumeGeom, weights) == 0x34);
 JET_LAYOUT32(offsetof(ShadowVolumeGeom, faces) == 0x3c && offsetof(ShadowVolumeGeom, edges) == 0x44);
 JET_LAYOUT32(offsetof(ShadowVolumeGeom, normals) == 0x4c && offsetof(ShadowVolumeGeom, forceZFail) == 0x58);
 

@@ -70,6 +70,8 @@ struct Api {
     Operation end = Resolve<Operation>("?EndEdgeConstruction@ShadowVolumeGeom@Jet@@IAAXXZ");
     void(__cdecl* construct)(Geom*, Mapping*) =
         Resolve<decltype(construct)>("?ConstructEdgeList@ShadowVolumeGeom@Jet@@IAAXPAV?$StaticShadowArray@USVFaceEdge@Jet@@@2@@Z");
+    void(__cdecl* extrude)(Geom*, int) =
+        Resolve<decltype(extrude)>("?BuildDegenerateExtrusionTriangles@ShadowVolumeGeom@Jet@@IAAXH@Z");
     const PString&(__cdecl* name)(const Geom*) =
         Resolve<decltype(name)>("?GetShadowName@ShadowVolumeGeom@Jet@@QBAABVPString@2@XZ");
     AnimatedShadow(__cdecl* animation)(const Geom*) =
@@ -86,6 +88,18 @@ struct Api {
         Resolve<decltype(indices)>("?volumeOrigExtIndices@ShadowVolumeGeom@Jet@@1V?$StaticShadowArray@USVOrigExtIndices@Jet@@@2@A");
     StaticShadowArray<SVEdge>* temp =
         Resolve<decltype(temp)>("?tempEdges@ShadowVolumeGeom@Jet@@1V?$StaticShadowArray@USVEdge@Jet@@@2@A");
+    StaticShadowArray<SVFace>* tempFaces =
+        Resolve<decltype(tempFaces)>("?tempFaces@ShadowVolumeGeom@Jet@@1V?$StaticShadowArray@USVFace@Jet@@@2@A");
+    Mapping* faceEdges =
+        Resolve<decltype(faceEdges)>("?faceEdges@ShadowVolumeGeom@Jet@@1V?$StaticShadowArray@USVFaceEdge@Jet@@@2@A");
+    StaticShadowArray<SVFaceRemap>* faceRemaps =
+        Resolve<decltype(faceRemaps)>("?faceRemaps@ShadowVolumeGeom@Jet@@1V?$StaticShadowArray@USVFaceRemap@Jet@@@2@A");
+    StaticShadowArray<unsigned int>* tempFaceMap =
+        Resolve<decltype(tempFaceMap)>("?tempFaceMap@ShadowVolumeGeom@Jet@@1V?$StaticShadowArray@I@2@A");
+    StaticShadowArray<Vector3>* tempVerts =
+        Resolve<decltype(tempVerts)>("?tempVerts@ShadowVolumeGeom@Jet@@1V?$StaticShadowArray@VVector3@Jet@@@2@A");
+    StaticShadowArray<ShadowInfluenceData>* tempWeights =
+        Resolve<decltype(tempWeights)>("?tempWeights@ShadowVolumeGeom@Jet@@1V?$StaticShadowArray@UShadowInfluenceData@Jet@@@2@A");
     int* unique = Resolve<int*>("?numUniqueEdges@ShadowVolumeGeom@Jet@@1HA");
 };
 
@@ -290,6 +304,106 @@ void CheckEdges(const ShadowProbe& original, const ShadowProbe& replacement)
     CompareEdges(left->edges, right->edges);
 }
 
+template <class Element>
+bool Empty(const StaticShadowArray<Element>& array)
+{
+    return !array.data && !array.count;
+}
+
+template <class Element>
+Element* SeedArray(const Fixture& fixture, StaticShadowArray<Element>& array, int count)
+{
+    Check(Empty(array), "empty array before seeding");
+    void* storage = fixture.allocate(count * sizeof(Element));
+    Check(storage != nullptr, "shadow array allocation");
+    array.data = ::new (storage) Element[count];
+    array.count = count;
+    std::memset(array.data, 0xcd, count * sizeof(Element));
+    return array.data;
+}
+
+void CheckExtrusion(const Fixture& fixture, const Api& retail, const Api& local,
+                    const std::vector<Vector3>& input, const std::vector<unsigned short>& triangles,
+                    int expectedFaces, bool reuse)
+{
+    ShadowProbe original(fixture, retail), replacement(fixture, local);
+    const int count = static_cast<int>(triangles.size() / 3);
+    for (ShadowProbe* probe : {&original, &replacement}) {
+        const Api& api = probe->api;
+        Geom* object = probe->object;
+        if (count) {
+            probe->InitMesh(fixture, input, triangles, true);
+            auto* weights = SeedArray(fixture, object->weights, object->vertices.count);
+            for (unsigned index = 0; index < input.size(); ++index)
+                weights[index] = {0x11223340u + index, 0x88776650u + index, {7, 8, 9}};
+        } else {
+            object->origin = {-1, 2, -3};
+        }
+        object->animation = static_cast<AnimatedShadow>(2);
+        object->splitCount = 17;
+        object->height = -13.625f;
+        object->forceZFail = true;
+        const Vector3 origin = object->origin;
+        const auto* normals = object->normals.data;
+        const auto* vertices = reuse ? SeedArray(fixture, *api.tempVerts, 3 * count) : nullptr;
+        const auto* influences = reuse ? SeedArray(fixture, *api.tempWeights, 3 * count) : nullptr;
+        const auto faceBuffer = reuse ? reinterpret_cast<uintptr_t>(SeedArray(fixture, *api.tempFaces, 4 * count)) : 0;
+        if (reuse) {
+            SeedArray(fixture, *api.faceEdges, count);
+            SeedArray(fixture, *api.faceRemaps, 4 * count);
+            SeedArray(fixture, *api.tempFaceMap, count);
+        }
+        api.extrude(object, count);
+        Check(object->vertices.count == 3 * count && object->weights.count == 3 * count
+              && object->faces.count == expectedFaces, "extruded mesh sizes");
+        Check(!!object->vertices.data == !!count && !!object->weights.data == !!count
+              && !!object->faces.data == !!expectedFaces, "extruded mesh storage");
+        if (reuse) {
+            Check(vertices == object->vertices.data && influences == object->weights.data, "extrusion buffer transfer");
+            Check((faceBuffer == reinterpret_cast<uintptr_t>(object->faces.data)) == (expectedFaces == 4 * count),
+                  "only trim unused face storage");
+        }
+        Check(!object->splitCount && Empty(object->edges) && !*api.unique && Empty(*api.temp), "extrusion edges released");
+        Check(Empty(*api.tempVerts) && Empty(*api.tempWeights) && Empty(*api.tempFaces)
+              && Empty(*api.faceEdges) && Empty(*api.faceRemaps) && Empty(*api.tempFaceMap), "extrusion scratch released");
+        Compare(origin, object->origin, "extrusion preserves origin");
+        Check(object->normals.data == normals && object->normals.count == count, "extrusion preserves normal storage");
+        Check(object->animation == 2 && object->height == -13.625f && object->forceZFail
+              && object->kernel == (count ? fixture.kernel : nullptr) && !object->buffer && !object->influenceMesh
+              && object->name.node == fixture.name.node && object->GetReferenceCount() == 1, "extrusion preserves state");
+    }
+    if (!count) return;
+    const Geom& left = *original.object;
+    const Geom& right = *replacement.object;
+    Check(!std::memcmp(left.faces.data, right.faces.data, expectedFaces * sizeof(SVFace)), "cap and side indices");
+    Check(!std::memcmp(left.vertices.data, right.vertices.data, 3 * count * sizeof(Vector3)), "expanded position bits");
+    Check(!std::memcmp(left.weights.data, right.weights.data, 3 * count * sizeof(ShadowInfluenceData)),
+          "packed influences and extrusion normal bits");
+    Check(!std::memcmp(left.normals.data, right.normals.data, count * sizeof(Vector3)), "source normal bits");
+}
+
+void CheckExtrusions(const Fixture& fixture, const Api& retail, const Api& local, int rounds)
+{
+    std::vector<Vector3> input{{-0.0f, 0, 0}, {2, -1, 4}, {5, 6, 0.25f}, {-2.25f, 4.8f, 0.2f}};
+    CheckExtrusion(fixture, retail, local, {}, {}, 0, false);
+    CheckExtrusion(fixture, retail, local, input, {2, 1, 0}, 1, true);
+    CheckExtrusion(fixture, retail, local, input, {0, 1, 2, 1, 0, 3}, 4, false);
+    CheckExtrusion(fixture, retail, local, input, {0, 1, 2, 0, 1, 3}, 4, true);
+    CheckExtrusion(fixture, retail, local, input, {0, 1, 2, 2, 1, 3, 0, 2, 3}, 9, true);
+    CheckExtrusion(fixture, retail, local, input, {0, 0, 1}, 3, false);
+    const std::vector<unsigned short> tetrahedron{0, 1, 2, 2, 1, 3, 0, 2, 3, 0, 3, 1};
+    CheckExtrusion(fixture, retail, local, input, tetrahedron, 16, true);
+    input[1] = {std::bit_cast<float>(0x7f800123u), 5, 6};
+    input[2] = {8, std::bit_cast<float>(0xffc00456u), 10};
+    CheckExtrusion(fixture, retail, local, input, tetrahedron, 16, false);
+    std::mt19937 random(29150);
+    std::uniform_real_distribution<float> number(-700.0f, 700.0f);
+    for (int round = 0; round < rounds; ++round) {
+        for (auto& vertex : input) vertex = {number(random), number(random), number(random)};
+        CheckExtrusion(fixture, retail, local, input, tetrahedron, 16, false);
+    }
+}
+
 void CheckMesh(const Fixture& fixture, const Api& retail, const Api& local,
                const std::vector<unsigned short>& triangles, bool forward)
 {
@@ -366,6 +480,7 @@ int main(int argc, char** argv)
         CheckMesh(fixture, retail, local, {0, 1, 2, 2, 1, 3, 0, 2, 3, 0, 3, 1}, false);
         CheckMesh(fixture, retail, local, {0, 1, 2, 1, 0, 3, 0, 1, 4, 1, 0, 5, 2, 3, 4, 3, 3, 5}, true);
         CheckMesh(fixture, retail, local, {0, 1, 2, 1, 0, 3, 1, 0, 4}, false);
+        CheckExtrusions(fixture, retail, local, rounds);
         Check(fixture.name.node->refs == references, "shadow name references released");
     }
     std::printf("ShadowVolumeGeom: %u checks, %d rounds, 0 mismatches\n", checks, rounds);

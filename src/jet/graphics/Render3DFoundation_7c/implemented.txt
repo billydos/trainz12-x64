@@ -22,6 +22,7 @@
 ?Update@InfluenceBone@Jet@@QAAXIABVTransformation@2@IPAV?$AutoReference@VGeometryChunk@Jet@@@2@@Z
 ?AddUniqueEdge@ShadowVolumeGeom@Jet@@IAAHGGH_N@Z
 ?BeginEdgeConstruction@ShadowVolumeGeom@Jet@@IAAXXZ
+?BuildDegenerateExtrusionTriangles@ShadowVolumeGeom@Jet@@IAAXH@Z
 ?CalcExtensionVec@ShadowVolumeGeom@Jet@@IAAXABVVector3@2@0AAV32@M@Z
 ?CalcFaceNormals@ShadowVolumeGeom@Jet@@IAAXXZ
 ?CalcFaceVisFlags@ShadowVolumeGeom@Jet@@IAAX_NHABVVector3@2@1@Z
@@ -37,7 +38,13 @@
 ?ResetVolumeOrigExtIndexArray@ShadowVolumeGeom@Jet@@IAAXH@Z
 ?SetForceZFail@ShadowVolumeGeom@Jet@@QAAX_N@Z
 ?SetHeight@ShadowVolumeGeom@Jet@@QAAXM@Z
+?faceEdges@ShadowVolumeGeom@Jet@@1V?$StaticShadowArray@USVFaceEdge@Jet@@@2@A
+?faceRemaps@ShadowVolumeGeom@Jet@@1V?$StaticShadowArray@USVFaceRemap@Jet@@@2@A
 ?faceVisFlags@ShadowVolumeGeom@Jet@@1V?$StaticShadowArray@E@2@A
 ?numUniqueEdges@ShadowVolumeGeom@Jet@@1HA
 ?tempEdges@ShadowVolumeGeom@Jet@@1V?$StaticShadowArray@USVEdge@Jet@@@2@A
+?tempFaceMap@ShadowVolumeGeom@Jet@@1V?$StaticShadowArray@I@2@A
+?tempFaces@ShadowVolumeGeom@Jet@@1V?$StaticShadowArray@USVFace@Jet@@@2@A
+?tempVerts@ShadowVolumeGeom@Jet@@1V?$StaticShadowArray@VVector3@Jet@@@2@A
+?tempWeights@ShadowVolumeGeom@Jet@@1V?$StaticShadowArray@UShadowInfluenceData@Jet@@@2@A
 ?volumeOrigExtIndices@ShadowVolumeGeom@Jet@@1V?$StaticShadowArray@USVOrigExtIndices@Jet@@@2@A
