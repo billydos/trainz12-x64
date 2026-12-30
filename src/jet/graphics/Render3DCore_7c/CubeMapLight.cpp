@@ -9,9 +9,6 @@
 #include <jet/Render3DCoreBounds.h>
 #include <jet/Render3DCoreLights.h>
 
-#include <windows.h>
-
-#include <cstring>
 #include <new>
 
 namespace Jet {
@@ -48,31 +45,7 @@ float fmul(float a, float b)
     return a;
 }
 
-float X87Copy(float f)
-{
-    unsigned int u;
-    std::memcpy(&u, &f, 4);
-    if ((u & 0x7f800000u) == 0x7f800000u && (u & 0x007fffffu) && !(u & 0x00400000u))
-        u |= 0x00400000u;
-    std::memcpy(&f, &u, 4);
-    return f;
-}
-
-void CopyX87(float& d, float s)
-{
-    d = X87Copy(s);
-}
-
-// The bounding volume is U3's class; its change notification is a local body, so call it directly.
-using BvProcSetQuat = void(__cdecl*)(void*, const Quaternion&, const Quaternion&);
-
-void BvSetOrientationChanged(void* bv, const Quaternion& oldOrientation, const Quaternion& newOrientation)
-{
-    static BvProcSetQuat const fn = [](void* volume, const Quaternion& oldValue, const Quaternion& newValue) {
-        static_cast<ParticleBoundingVolume*>(volume)->SetOrientationChanged(oldValue, newValue);
-    };
-    fn(bv, oldOrientation, newOrientation);
-}
+using BoundsDetail::CopyX87;
 
 }  // namespace
 
@@ -84,13 +57,7 @@ CubeMapLight::CubeMapLight(const Vector3& position, const Quaternion& orientatio
 
     SetDiffuse(color);
 
-    void* const bv = GetBoundingVolume();
-    BvSetOrientationChanged(bv, GetOrientation(), orientation);
-    Quaternion& q = const_cast<Quaternion&>(GetOrientation());
-    CopyX87(q.x, orientation.x);
-    CopyX87(q.y, orientation.y);
-    CopyX87(q.z, orientation.z);
-    CopyX87(q.w, orientation.w);
+    Particle::SetOrientation(orientation);
 
     UpdateLightMatrix();
 }
@@ -108,7 +75,7 @@ CubeMapLight::~CubeMapLight()
 
 CubeMapLight& CubeMapLight::operator=(const CubeMapLight& o)
 {
-    AssignLightState(o);
+    Light::operator=(o);
 
     Texture* const newTexture = o.texture;
     Texture* const oldTexture = texture;
@@ -228,18 +195,6 @@ void __cdecl CubeMapLight::SelfRotate(const Quaternion& rotation)
 {
     Particle::SelfRotate(rotation);
     UpdateLightMatrix();
-}
-
-// slot 4: the shared empty SetLightDirection
-int __cdecl CubeMapLight::Slot4() const
-{
-    return 0;
-}
-
-// slot 5
-int __cdecl CubeMapLight::Slot5() const
-{
-    return reinterpret_cast<int>(&GetLightDirection());
 }
 
 void __cdecl CubeMapLight::SetLightDirection(const Vector3&)

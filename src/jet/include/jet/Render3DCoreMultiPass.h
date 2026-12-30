@@ -82,11 +82,11 @@ struct Tables {
     static unsigned int BumpSpecInstanceVtable[2];
     static unsigned int BumpSpec2InstanceVtable[2];
     static unsigned int NoTexturePluginVtable[7];
-    static unsigned int OneTexturePluginVtable[7];
-    static unsigned int BumpPluginVtable[7];
-    static unsigned int Bump2PluginVtable[7];
-    static unsigned int BumpSpecPluginVtable[7];
-    static unsigned int BumpSpec2PluginVtable[7];
+    static unsigned int OneTexturePluginVtable[9];
+    static unsigned int BumpPluginVtable[17];
+    static unsigned int Bump2PluginVtable[17];
+    static unsigned int BumpSpecPluginVtable[17];
+    static unsigned int BumpSpec2PluginVtable[17];
     static unsigned int BumpChunkBaseVtable[1];
     static unsigned int BumpChunkTVtable[73];
     static unsigned int BumpChunkTBaseVtable[1];

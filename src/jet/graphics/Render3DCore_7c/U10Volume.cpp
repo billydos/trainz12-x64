@@ -27,13 +27,7 @@ void RenderPrimitive::CalculateBoxVolume()
         chunk->GetVector3Array(static_cast<VertexItemType>(R3D_ITEM_POSITION), 0);
     const VertexItemPtr<const Vector3, VIPConstHelper> items{view.stride, view.data};
     const OrientedBox box(chunk->GetNumVertices(), items);
-    // the original's slot +0x24 is SetLocalVolume(const OrientedBox&)
-    void* const bounds = *reinterpret_cast<void* const*>(reinterpret_cast<const char*>(this) + 0x4c);
-    if (bounds) {
-        using Fn = void(__cdecl*)(void*, const OrientedBox*);
-        void** const table = *reinterpret_cast<void***>(bounds);
-        reinterpret_cast<Fn>(table[0x24 / 4])(bounds, &box);
-    }
+    GetBoundingVolume()->SetLocalVolume(box);
 }
 
 // 0x65d00: the exported shape overrides are the same tail jump

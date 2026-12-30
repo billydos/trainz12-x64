@@ -58,10 +58,7 @@ bool __cdecl Render2DPrimitive::TestCollisionGeometry(const Ray& ray, float t, V
         const float tt = FMul(FDiv(-1.0f, dirZ), pointZ);
         SetPoint(point, ray.point, ray.direction, tt);
     }
-    using InsideFn = bool(__cdecl*)(const Render2DPrimitive*, const Vector3*);
-    void** const table2 = *reinterpret_cast<void** const*>(const_cast<Render2DPrimitive*>(this));
-    const InsideFn inside = reinterpret_cast<InsideFn>(table2[0xec / 4]);
-    if (!inside || !inside(this, &point)) return false;
+    if (!IsWithin(point)) return false;
     const float dx = FSub(point.x, ray.point.x);
     const float dy = FSub(point.y, ray.point.y);
     const float dz = FSub(point.z, ray.point.z);
@@ -81,11 +78,7 @@ bool __cdecl Render3DPrimitive::TestCollisionGeometry(const Ray& ray, float t, V
                                                       ConstFaceDescriptor&) const
 {
     if ((creationFlags & 8) == 0) return false;
-    using GeometryFn = bool(__cdecl*)(const Render3DPrimitive*, const Ray*, Vector3*);
-    void** const table = *reinterpret_cast<void** const*>(const_cast<Render3DPrimitive*>(this));
-    const GeometryFn geometry = reinterpret_cast<GeometryFn>(table[0xec / 4]);
-    const bool g = geometry && geometry(this, &ray, &point);
-    if (!g) return false;
+    if (!GeometryTestCollision(ray, point)) return false;
     const float dz = FSub(point.z, ray.point.z);
     const float dy = FSub(point.y, ray.point.y);
     const float dx = FSub(point.x, ray.point.x);

@@ -201,8 +201,8 @@ float RenderPrimitive::GetOpacity() const
 // 0x22270
 void RenderPrimitive::SetScale(const Vector3& value)
 {
-    scale = value;
-    if (Different(value, Vector3{1.0f, 1.0f, 1.0f})) flags |= 4;
+    scale = {X87Copy(value.x), X87Copy(value.y), X87Copy(value.z)};
+    if (Different(scale, Vector3{1.0f, 1.0f, 1.0f})) flags |= 4;
     CalculatePrimitiveVolume();
 }
 
@@ -215,8 +215,8 @@ const Vector3& RenderPrimitive::GetScale() const
 // 0x22200
 void RenderPrimitive::SetGeometryOrientation(const Quaternion& value)
 {
-    geometryOrientation = value;
-    if (value.w != 1.0f) flags |= 1;
+    geometryOrientation = {X87Copy(value.x), X87Copy(value.y), X87Copy(value.z), X87Copy(value.w)};
+    if (geometryOrientation.w != 1.0f) flags |= 1;
     CalculatePrimitiveVolume();
 }
 
@@ -242,7 +242,7 @@ const Vector3& RenderPrimitive::GetGeometryPosition() const
     return geometryPosition;
 }
 
-// the base vtable's GetGeometryRadius is the module's shared zero stub (0x100079e0)
+// Retail base slot 55 shares 0x79e0 (zero in EAX, no float in ST0). Only concrete shapes supply a radius.
 float RenderPrimitive::GetGeometryRadius() const
 {
     return 0.0f;
@@ -262,12 +262,7 @@ void RenderPrimitive::CalculatePrimitiveVolume()
     Sphere sphere;
     sphere.center = center;
     sphere.radius = radius;
-    void* const volume = *reinterpret_cast<void* const*>(reinterpret_cast<char*>(this) + 0x4c);
-    if (volume) {
-        using Fn = void(__cdecl*)(void*, const Sphere*);
-        void** const table = *reinterpret_cast<void***>(volume);
-        reinterpret_cast<Fn>(table[0x1c / 4])(volume, &sphere);
-    }
+    GetBoundingVolume()->SetLocalVolume(sphere);
 }
 
 // 0x22330
@@ -438,9 +433,9 @@ void __cdecl RenderPrimitive::Render(Display* display, ViewPort& port, Matrix4& 
 
     const unsigned int count = chunkArray.block ? chunkArray.block->count : 0;
     if (count == 0) return;
-    Material* const material = materialArray.block->data[0].Get();
     for (unsigned int i = 0; i < count; ++i) {
         GeometryChunk* const chunk = chunkArray.block->data[i].Get();
+        Material* const material = materialArray.block->data[0].Get();
         material->CacheChunk(display, &port, chunk, &lights, &modelView);
     }
 }

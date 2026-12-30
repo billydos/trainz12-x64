@@ -164,7 +164,14 @@ int stageResults[64];
 int failStage;
 
 int __cdecl SlotNoop() { return 0; }
-int __cdecl SlotFormat(const void* display, int id) { (void)display; return displayAnswer[id & 0x3f]; }
+int __cdecl SlotFormat(const void* display, int id)
+{
+    auto& call = displayCalls[displayCallCount++];
+    call.slot = 0x1c;
+    call.arg0 = id;
+    call.p0 = display;
+    return displayAnswer[id & 0x3f];
+}
 int __cdecl SlotStage(const void* display, int flag, const void* first, const void* second)
 {
     DisplayCall& c = displayCalls[displayCallCount++];
@@ -1046,6 +1053,46 @@ void CheckDescriptor(const void* a, const void* b)
     CheckBytes(left, right, sizeof left, "plugin TextureArgs");
 }
 
+void TestPluginSupport()
+{
+    using Supported = bool(__cdecl*)(void*, void*, void**);
+    const auto standard = GetModuleHandleA("KernelStandard_7c.dll");
+    void* cache = *Proc<void**>(standard, "?cache@PString@Jet@@0PAVPStringCache@2@A", "KernelStandard");
+    const auto drop = Proc<void(__cdecl*)(void*, void*)>(standard,
+        "?Destroy@PStringCache@Jet@@QAAXPAUNode@12@@Z", "KernelStandard");
+    HMODULE modules[] = {ours, orig};
+    for (HMODULE module : modules) {
+        auto table = Proc<void**>(module, "??_7MaterialPluginX@Jet@@6B@", "MaterialPluginX");
+        void* reason = nullptr;
+        ResetDisplay();
+        Check(!reinterpret_cast<Supported>(table[4])(&table, Display(), &reason) && !displayCallCount && !reason,
+              "MaterialPluginX declines without a display query or fallback");
+    }
+    const char* plugins[] = {"MVHSelectMaterialPlugin", "ReflectiveMaterialPlugin", "GlossMaterialPlugin"};
+    for (const char* cls : plugins) {
+        std::snprintf(nameBuffer, sizeof nameBuffer, "??_7%s@Jet@@6B@", cls);
+        const char* fallback = std::strcmp(cls, "GlossMaterialPlugin") == 0
+            ? "?UNDECORATED_TYPE@OneTextureNoAlphaMaterial@Jet@@2VPString@2@B"
+            : "?UNDECORATED_TYPE@OneTextureMaterial@Jet@@2VPString@2@B";
+        for (HMODULE module : modules) {
+            auto table = Proc<void**>(module, nameBuffer, cls);
+            const auto supported = reinterpret_cast<Supported>(table[4]);
+            void* const expected = *Proc<void**>(module, fallback, cls);
+            void* reason = nullptr;
+            for (int available = 0; available <= 1; ++available) {
+                ResetDisplay();
+                displayAnswer[1] = available;
+                Check(supported(&table, Display(), &reason) == (available != 0), cls);
+                Check(displayCallCount == 1 && displayCalls[0].p0 == Display() &&
+                      displayCalls[0].slot == 0x1c && displayCalls[0].arg0 == 1, "plugin format query");
+                Check(reason && reason == expected, "fallback on failure, preserved on success");
+            }
+            if (reason) drop(cache, reason);
+        }
+    }
+    displayAnswer[1] = 0;
+}
+
 void TestPluginResources()
 {
     const char* const kFind = "?FindCache@RenderingCacheManager@Jet@@QAAPAVRenderingCache@2@ABVPString@2@@Z";
@@ -1222,6 +1269,7 @@ int main(int argc, char** argv)
         TestReflectiveRender(false, false);
         TestReflectiveRender(true, (round & 1) != 0);
     }
+    TestPluginSupport();
     TestPluginResources();
 
     std::printf("%llu checks, %llu mismatches\n", checks, bad);

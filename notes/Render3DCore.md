@@ -226,3 +226,15 @@ At that milestone the module still used static imports and private lookups in th
 `Cell::stats` mirror. `Particle`, `ViewPortParticle` and `ParticleAlias` use the display frame through
 `ViewPoint::CurrentFrame`. The subsequent runtime cutover moved the remaining portal calls and camera
 constructors, plus the hidden geometry helpers, materials, dispatch tables and plugin registration.
+
+## Win32 dispatch audit
+
+`diff_r3d_u5b_final .` checks 25 loaded tables (403 slots), including the missing
+OneTexture and four Bump pass overrides. The selector at `0x5faa0` queries
+display feature 1 and uses the OneTexture fallback on rejection.
+`diff_r3d_u7 . 100` checks 12 Light/DisplayLight tables, nested virtual calls,
+operand order and x87 signaling-NaN handling. `diff_r3d_primitiveabi . 3`
+checks 17 classes, including RenderPolygon's second table, volume and collision
+dispatch and per-chunk material selection. The base zero-return at `0x79e0`
+does not produce a floating-point return in ST0. Run with both RenderSystem
+variants; the light getters must use the loaded dependency, not a second copy.

@@ -16,10 +16,10 @@
 //     RenderLines (0x188)                 five pointer pools and their live counts
 //   RenderPolygon : Render2DPrimitive, Polygon (0x1a4; Polygon at +0x188)
 //
-// Ordinary members are __cdecl (this on the stack as the first argument), constructors, the assignment and the
-// virtuals are __thiscall, as their mangled names say. The virtual order below is the original's vtable order:
-// slots 0x00..0xb8 Particle, 0xbc SetScale.. 0xd8 Init, 0xdc GetGeometryRadius, 0xe0 GetGeometryCenter,
-// 0xe4 CalculatePrimitiveVolume; the 2D/3D bases add TestCollisionGeometry at 0xe8 and their own test at 0xec.
+// Ordinary members and virtuals are __cdecl (this first on the stack); constructors, assignment and destruction
+// are __thiscall. Particle occupies 0x00..0xbc, then 0xc0 SetScale through 0xd8 Init, 0xdc GetGeometryRadius,
+// 0xe0 GetGeometryCenter and 0xe4 CalculatePrimitiveVolume. The 2D/3D bases add collision tests at 0xe8/0xec.
+// BuildGeometry is virtual at 0xe8 for the polyline family and 0xf0 for RenderPlane and RenderPolygon.
 #pragma once
 
 #include <jet/DynamicArray.h>
@@ -178,7 +178,7 @@ protected:
     void __cdecl BuildIndicesWire(int xSegments, int ySegments, int zSegments, int xCells, unsigned short* indices,
                                   int vertexCount);
     virtual float __cdecl GetGeometryRadius() const override;
-    virtual bool __cdecl GeometryTestCollision(const Ray& ray, Vector3& point) const;
+    bool __cdecl GeometryTestCollision(const Ray& ray, Vector3& point) const override;
     virtual void __cdecl CalculatePrimitiveVolume() override;
     void __cdecl InitInstance(RenderBox& instance) const;
 
@@ -205,7 +205,7 @@ protected:
     void __cdecl BuildIndicesSolid(int segments, int rings, unsigned short* indices, int vertexCount);
     void __cdecl BuildIndicesWire(int segments, int rings, unsigned short* indices, int vertexCount);
     virtual float __cdecl GetGeometryRadius() const override;
-    virtual bool __cdecl GeometryTestCollision(const Ray& ray, Vector3& point) const;
+    bool __cdecl GeometryTestCollision(const Ray& ray, Vector3& point) const override;
     void __cdecl InitInstance(RenderSphere& instance) const;
 
     float radius;  // +0x188
@@ -228,7 +228,7 @@ public:
 protected:
     bool __cdecl BuildGeometry(RenderKernel* kernel, const Color& color, int creationFlags, int segments);
     virtual float __cdecl GetGeometryRadius() const override;
-    virtual bool __cdecl IsWithin(const Vector3& point) const;
+    bool __cdecl IsWithin(const Vector3& point) const override;
     void __cdecl InitInstance(RenderCircle& instance) const;
 
     float radius;  // +0x188
@@ -251,7 +251,7 @@ public:
 protected:
     bool __cdecl BuildGeometry(RenderKernel* kernel, const Color& color, int creationFlags, int segments);
     virtual float __cdecl GetGeometryRadius() const override;
-    virtual bool __cdecl IsWithin(const Vector3& point) const;
+    bool __cdecl IsWithin(const Vector3& point) const override;
     void __cdecl InitInstance(RenderEllipse& instance) const;
 
     float radiusX;  // +0x188
@@ -278,7 +278,7 @@ protected:
     void __cdecl BuildIndicesWire(int segments, int rows, unsigned short* indices, int vertexCount);
     virtual float __cdecl GetGeometryRadius() const override;
     virtual Vector3 __cdecl GetGeometryCenter() const override;
-    virtual bool __cdecl GeometryTestCollision(const Ray& ray, Vector3& point) const;
+    bool __cdecl GeometryTestCollision(const Ray& ray, Vector3& point) const override;
     void __cdecl InitInstance(RenderCone& instance) const;
 
     float radius;  // +0x188
@@ -305,7 +305,7 @@ protected:
     void __cdecl BuildIndicesWire(int segments, int rows, unsigned short* indices, int vertexCount);
     virtual float __cdecl GetGeometryRadius() const override;
     virtual Vector3 __cdecl GetGeometryCenter() const override;
-    virtual bool __cdecl GeometryTestCollision(const Ray& ray, Vector3& point) const;
+    bool __cdecl GeometryTestCollision(const Ray& ray, Vector3& point) const override;
     void __cdecl InitInstance(RenderCylinder& instance) const;
 
     float radius;  // +0x188
@@ -331,7 +331,7 @@ protected:
     void __cdecl BuildIndicesSolid(int segments, int rings, unsigned short* indices, int vertexCount);
     void __cdecl BuildIndicesWire(int segments, int rings, unsigned short* indices, int vertexCount);
     virtual float __cdecl GetGeometryRadius() const override;
-    virtual bool __cdecl GeometryTestCollision(const Ray& ray, Vector3& point) const;
+    bool __cdecl GeometryTestCollision(const Ray& ray, Vector3& point) const override;
     void __cdecl InitInstance(RenderEllipsoid& instance) const;
 
     float radiusX;  // +0x188
@@ -361,7 +361,7 @@ protected:
     void __cdecl BuildIndicesWire(int xSegments, int ySegments, int flags, unsigned short* indices,
                                   int vertexCount);
     virtual float __cdecl GetGeometryRadius() const override;
-    virtual bool __cdecl IsWithin(const Vector3& point) const;
+    bool __cdecl IsWithin(const Vector3& point) const override;
     virtual void __cdecl CalculatePrimitiveVolume() override;
     void __cdecl InitInstance(RenderPlane& instance) const;
 
@@ -389,7 +389,7 @@ protected:
     void __cdecl BuildIndicesWire(int segments, int rows, unsigned short* indices, int vertexCount);
     virtual float __cdecl GetGeometryRadius() const override;
     virtual Vector3 __cdecl GetGeometryCenter() const override;
-    virtual bool __cdecl GeometryTestCollision(const Ray& ray, Vector3& point) const;
+    bool __cdecl GeometryTestCollision(const Ray& ray, Vector3& point) const override;
     virtual void __cdecl CalculatePrimitiveVolume() override;
     void __cdecl InitInstance(RenderTube& instance) const;
 
@@ -479,7 +479,7 @@ protected:
     virtual bool __cdecl BuildGeometry(RenderKernel* kernel, const Color& color, const Polygon& polygon,
                                        int creationFlags);
     virtual float __cdecl GetGeometryRadius() const override;
-    virtual bool __cdecl IsWithin(const Vector3& point) const;
+    bool __cdecl IsWithin(const Vector3& point) const override;
     virtual void __cdecl CalculatePrimitiveVolume() override;
     void __cdecl InitInstance(RenderPolygon& instance) const;
 };

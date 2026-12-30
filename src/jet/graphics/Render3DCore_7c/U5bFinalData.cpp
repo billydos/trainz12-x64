@@ -329,26 +329,45 @@ struct Initialise {
                     "?IsSupported@MultiPassOneTextureMaterialPlugin@Jet@@UAA_NPAVDisplay@2@AAVPString@2@@Z",
                     "?CreateInstance@MultiPassOneTextureMaterialPlugin@Jet@@UBAPAVMaterial@2@PAVMaterialManager@2@PAVRenderKernel@2@@Z",
                     "?InitializeLightRenders@MultiPassOneTextureMaterialPlugin@Jet@@MBA_NPAVRenderKernel@2@@Z");
+        Tables::OneTexturePluginVtable[7] = Local("?InitializeFixedVertexType@MultiPassOneTextureMaterialPlugin@Jet@@MBAXPAVRenderKernel@2@@Z");
+        Tables::OneTexturePluginVtable[8] = Local("?RegisterBuiltInPrograms@MultiPassOneTextureMaterialPlugin@Jet@@MBAXXZ");
+
         PluginSlots(Tables::BumpPluginVtable,
                     &DeletingDtor<0x70, 0, BumpPluginDtor>,
                     "?IsSupported@MultiPassBumpMaterialPlugin@Jet@@UAA_NPAVDisplay@2@AAVPString@2@@Z",
                     "?CreateInstance@MultiPassBumpMaterialPlugin@Jet@@UBAPAVMaterial@2@PAVMaterialManager@2@PAVRenderKernel@2@@Z",
                     "?InitializeCaches@MultiPassBumpMaterialPlugin@Jet@@MBA_NPAVRenderKernel@2@@Z");
-        PluginSlots(Tables::Bump2PluginVtable,
-                    &DeletingDtor<0x70, 0, Bump2PluginDtor>,
-                    "?IsSupported@MultiPassBumpMaterialPlugin@Jet@@UAA_NPAVDisplay@2@AAVPString@2@@Z",
-                    "?CreateInstance@MultiPassBump2MaterialPlugin@Jet@@UBAPAVMaterial@2@PAVMaterialManager@2@PAVRenderKernel@2@@Z",
-                    "?InitializeCaches@MultiPassBumpMaterialPlugin@Jet@@MBA_NPAVRenderKernel@2@@Z");
-        PluginSlots(Tables::BumpSpecPluginVtable,
-                    &DeletingDtor<0x70, 0, BumpSpecPluginDtor>,
-                    "?IsSupported@MultiPassBumpSpecMaterialPlugin@Jet@@UAA_NPAVDisplay@2@AAVPString@2@@Z",
-                    "?CreateInstance@MultiPassBumpSpecMaterialPlugin@Jet@@UBAPAVMaterial@2@PAVMaterialManager@2@PAVRenderKernel@2@@Z",
-                    "?InitializeCaches@MultiPassBumpMaterialPlugin@Jet@@MBA_NPAVRenderKernel@2@@Z");
-        PluginSlots(Tables::BumpSpec2PluginVtable,
-                    &DeletingDtor<0x70, 0, BumpSpecPluginDtor>,
-                    "?IsSupported@MultiPassBumpSpecMaterialPlugin@Jet@@UAA_NPAVDisplay@2@AAVPString@2@@Z",
-                    "?CreateInstance@MultiPassBumpSpec2MaterialPlugin@Jet@@UBAPAVMaterial@2@PAVMaterialManager@2@PAVRenderKernel@2@@Z",
-                    "?InitializeCaches@MultiPassBumpMaterialPlugin@Jet@@MBA_NPAVRenderKernel@2@@Z");
+        auto* const bump = Tables::BumpPluginVtable;
+        bump[7] = Local("?InitializeLightRenders@MultiPassBumpMaterialPlugin@Jet@@MBA_NPAVRenderKernel@2@@Z");
+        bump[8] = Local("?InitializeFixedVertexType@MultiPassBumpMaterialPlugin@Jet@@MBAXPAVRenderKernel@2@@Z");
+        bump[9] = Local("?RegisterBuiltInPrograms@MultiPassBumpMaterialPlugin@Jet@@MBAXXZ");
+        bump[10] = Local("?InitializeAmbientLightRenders@MultiPassBumpMaterialPlugin@Jet@@MBA_NPAVRenderKernel@2@@Z");
+        bump[11] = Local("?InitializeParallelLightRenders@MultiPassBumpMaterialPlugin@Jet@@MBA_NPAVRenderKernel@2@@Z");
+        bump[12] = Local("?InitializePointLightRenders@MultiPassBumpMaterialPlugin@Jet@@MBA_NPAVRenderKernel@2@@Z");
+        bump[13] = Local("?InitializeSpotLightRenders@MultiPassBumpMaterialPlugin@Jet@@MBA_NPAVRenderKernel@2@@Z");
+        bump[14] = Local("?InitializeCubeMapLightRenders@MultiPassBumpMaterialPlugin@Jet@@MBA_NPAVRenderKernel@2@@Z");
+        bump[15] = Local("?InitializeCubeSpotLightRenders@MultiPassBumpMaterialPlugin@Jet@@MBA_NPAVRenderKernel@2@@Z");
+        bump[16] = Local("?LoadLightPrograms@MultiPassBumpMaterialPlugin@Jet@@MBA_NPAVMultiPassLightRender@2@PAVRenderKernel@2@PBD2@Z");
+
+        auto* const bump2 = Tables::Bump2PluginVtable;
+        std::memcpy(bump2, bump, sizeof Tables::BumpPluginVtable);
+        bump2[2] = reinterpret_cast<unsigned>(&DeletingDtor<0x70, 0, Bump2PluginDtor>);
+        bump2[5] = Local("?CreateInstance@MultiPassBump2MaterialPlugin@Jet@@UBAPAVMaterial@2@PAVMaterialManager@2@PAVRenderKernel@2@@Z");
+        bump2[8] = Local("?InitializeFixedVertexType@MultiPassBump2MaterialPlugin@Jet@@MBAXPAVRenderKernel@2@@Z");
+
+        auto* const spec = Tables::BumpSpecPluginVtable;
+        std::memcpy(spec, bump, sizeof Tables::BumpPluginVtable);
+        spec[2] = reinterpret_cast<unsigned>(&DeletingDtor<0x70, 0, BumpSpecPluginDtor>);
+        spec[4] = Local("?IsSupported@MultiPassBumpSpecMaterialPlugin@Jet@@UAA_NPAVDisplay@2@AAVPString@2@@Z");
+        spec[5] = Local("?CreateInstance@MultiPassBumpSpecMaterialPlugin@Jet@@UBAPAVMaterial@2@PAVMaterialManager@2@PAVRenderKernel@2@@Z");
+        spec[9] = Local("?RegisterBuiltInPrograms@MultiPassBumpSpecMaterialPlugin@Jet@@MBAXXZ");
+        spec[11] = Local("?InitializeParallelLightRenders@MultiPassBumpSpecMaterialPlugin@Jet@@MBA_NPAVRenderKernel@2@@Z");
+        spec[12] = Local("?InitializePointLightRenders@MultiPassBumpSpecMaterialPlugin@Jet@@MBA_NPAVRenderKernel@2@@Z");
+
+        auto* const spec2 = Tables::BumpSpec2PluginVtable;
+        std::memcpy(spec2, spec, sizeof Tables::BumpSpecPluginVtable);
+        spec2[5] = Local("?CreateInstance@MultiPassBumpSpec2MaterialPlugin@Jet@@UBAPAVMaterial@2@PAVMaterialManager@2@PAVRenderKernel@2@@Z");
+        spec2[8] = Local("?InitializeFixedVertexType@MultiPassBumpSpec2MaterialPlugin@Jet@@MBAXPAVRenderKernel@2@@Z");
 
         // The two local GeometryChunkTemplate instantiations supply all but
         // the deleting destructor and InitializeBuffers (slots 1 and 4).

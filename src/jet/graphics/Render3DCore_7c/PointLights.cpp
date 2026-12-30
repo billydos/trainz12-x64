@@ -1,10 +1,6 @@
 // Unit U7 of Render3DCore_7c: Jet::OmniLight, Jet::ParallelLight and Jet::SpotLight, transcribed from the TS12
 // assembly. See Render3DCoreLights.h for the layouts.
 //
-// The position/direction slots are DisplayLight's Slot2..Slot5 here: ParallelLight overrides slot 4
-// (SetLightDirection) and slot 5 (GetLightDirection); OmniLight's direction is the static zero vector. The
-// exported virtual names alias the plain methods (implemented.d `name=symbol`).
-//
 // BatchCalculateDiffuse (0x100426c0, 0x1004d9e0, 0x10070800) is local: the lighting-begin cache, the per-vertex
 // diffuse sums and the saturating colour adds are transcribed operand order by operand order. The distance uses
 // the LUT-seeded x87 reciprocal square root (0x10042a6a / 0x10070df1), the 3x3 product is the module's unnamed
@@ -65,52 +61,7 @@ float fdiv(float a, float b)
     return a;
 }
 
-float X87Copy(float f)
-{
-    unsigned int u;
-    std::memcpy(&u, &f, 4);
-    if ((u & 0x7f800000u) == 0x7f800000u && (u & 0x007fffffu) && !(u & 0x00400000u))
-        u |= 0x00400000u;
-    std::memcpy(&f, &u, 4);
-    return f;
-}
-
-void CopyX87(float& d, float s)
-{
-    d = X87Copy(s);
-}
-
-// The bounding volume is U3's class and these notifications are local bodies, so call it directly.
-
-void BvRecalculateGlobalOrientation(void* bv)
-{
-    BoundsAccess::RecalculateGlobalOrientation(static_cast<ParticleBoundingVolume*>(bv));
-}
-
-void BvSetOrientationChanged(void* bv, const Quaternion& oldOrientation, const Quaternion& newOrientation)
-{
-    static_cast<ParticleBoundingVolume*>(bv)->SetOrientationChanged(oldOrientation, newOrientation);
-}
-
-struct DisplayLightMirror {
-    void* vftable;
-    int type;
-    float field[18];
-};
-JET_LAYOUT32(sizeof(DisplayLightMirror) == 0x50);
-
-void CopyDisplayLight(DisplayLight& dst, const DisplayLight& src)
-{
-    DisplayLightMirror& d = *reinterpret_cast<DisplayLightMirror*>(&dst);
-    const DisplayLightMirror& s = *reinterpret_cast<const DisplayLightMirror*>(&src);
-    d.type = s.type;
-    for (int i = 0; i < 18; ++i) d.field[i] = X87Copy(s.field[i]);
-}
-
-const Quaternion& BvGlobalOrientation(void* bv)
-{
-    return *reinterpret_cast<const Quaternion*>(static_cast<char*>(bv) + 0x88);
-}
+using BoundsDetail::CopyX87;
 
 // the direction stored at +0x18c for a global orientation quaternion (the original computes it in SSE order)
 void DirectionFromOrientation(Vector3& direction, const Quaternion& q)
@@ -293,16 +244,13 @@ OmniLight::OmniLight(const Vector3& position, float radius, const Color& color)
 OmniLight::OmniLight(const OmniLight& o)
     : Light(o), unknown180(o.unknown180), unknown184(o.unknown184), unknown188(o.unknown188)
 {
-    CopyX87(unknown180, o.unknown180);
-    CopyX87(unknown184, o.unknown184);
-    CopyX87(unknown188, o.unknown188);
 }
 
 OmniLight::~OmniLight() {}
 
 OmniLight& OmniLight::operator=(const OmniLight& o)
 {
-    AssignLightState(o);
+    Light::operator=(o);
     CopyX87(unknown180, o.unknown180);
     CopyX87(unknown184, o.unknown184);
     CopyX87(unknown188, o.unknown188);
@@ -334,9 +282,7 @@ bool __cdecl OmniLight::IsOfType(int id) const
 // 0x42370
 void __cdecl OmniLight::InitInstance(OmniLight& o) const
 {
-    Particle::InitInstance(o);
-    CopyDisplayLight(o, *this);
-    o.lightingBegin = 0;
+    Light::InitInstance(o);
     CopyX87(o.unknown180, unknown180);
     CopyX87(o.unknown184, unknown184);
     CopyX87(o.unknown188, unknown188);
@@ -347,8 +293,8 @@ bool __cdecl OmniLight::operator==(const OmniLight& o) const
 {
     if (lightingBegin != o.lightingBegin) return false;
 
-    const Vector3& p1 = GetLightPosition();
     const Vector3& p2 = o.GetLightPosition();
+    const Vector3& p1 = GetLightPosition();
     if (!(p1.x == p2.x && p1.y == p2.y && p1.z == p2.z)) return false;
 
     const Color& a1 = GetAmbient();
@@ -459,18 +405,6 @@ void __cdecl OmniLight::BatchCalculateDiffuse(Display* display, int count, Light
     }
 }
 
-// slot 4: the shared empty SetLightDirection
-int __cdecl OmniLight::Slot4() const
-{
-    return 0;
-}
-
-// slot 5
-int __cdecl OmniLight::Slot5() const
-{
-    return reinterpret_cast<int>(&GetLightDirection());
-}
-
 void __cdecl OmniLight::SetLightDirection(const Vector3&)
 {
 }
@@ -491,9 +425,7 @@ ParallelLight::ParallelLight(DLightTypes type) : Light(type)
     const Color white{1.0f, 1.0f, 1.0f, 1.0f};
     SetDiffuse(white);
 
-    void* const bv = GetBoundingVolume();
-    if (*reinterpret_cast<unsigned char*>(static_cast<char*>(bv) + 4) & 0x20) BvRecalculateGlobalOrientation(bv);
-    const Quaternion& q = BvGlobalOrientation(bv);
+    const Quaternion& q = GetGlobalOrientation();
     CopyX87(globalOrientation.x, q.x);
     CopyX87(globalOrientation.y, q.y);
     CopyX87(globalOrientation.z, q.z);
@@ -505,18 +437,11 @@ ParallelLight::ParallelLight(const Vector3& position, const Quaternion& orientat
                              DLightTypes type)
     : Light(type, position, radius)
 {
-    void* const bv = GetBoundingVolume();
-    BvSetOrientationChanged(bv, GetOrientation(), orientation);
-    Quaternion& q = const_cast<Quaternion&>(GetOrientation());
-    CopyX87(q.x, orientation.x);
-    CopyX87(q.y, orientation.y);
-    CopyX87(q.z, orientation.z);
-    CopyX87(q.w, orientation.w);
+    Particle::SetOrientation(orientation);
 
     SetDiffuse(color);
 
-    if (*reinterpret_cast<unsigned char*>(static_cast<char*>(bv) + 4) & 0x20) BvRecalculateGlobalOrientation(bv);
-    const Quaternion& g = BvGlobalOrientation(bv);
+    const Quaternion& g = GetGlobalOrientation();
     CopyX87(globalOrientation.x, g.x);
     CopyX87(globalOrientation.y, g.y);
     CopyX87(globalOrientation.z, g.z);
@@ -526,15 +451,19 @@ ParallelLight::ParallelLight(const Vector3& position, const Quaternion& orientat
 
 ParallelLight::ParallelLight(const ParallelLight& o)
     : Light(o), unknown180(o.unknown180), unknown184(o.unknown184), unknown188(o.unknown188),
-      lightDirection(o.lightDirection), globalOrientation(o.globalOrientation)
+      lightDirection(o.lightDirection)
 {
+    CopyX87(globalOrientation.x, o.globalOrientation.x);
+    CopyX87(globalOrientation.y, o.globalOrientation.y);
+    CopyX87(globalOrientation.z, o.globalOrientation.z);
+    CopyX87(globalOrientation.w, o.globalOrientation.w);
 }
 
 ParallelLight::~ParallelLight() {}
 
 ParallelLight& ParallelLight::operator=(const ParallelLight& o)
 {
-    AssignLightState(o);
+    Light::operator=(o);
     CopyX87(unknown180, o.unknown180);
     CopyX87(unknown184, o.unknown184);
     CopyX87(unknown188, o.unknown188);
@@ -573,9 +502,7 @@ bool __cdecl ParallelLight::IsOfType(int id) const
 // 0x4d3e0
 void __cdecl ParallelLight::InitInstance(ParallelLight& o) const
 {
-    Particle::InitInstance(o);
-    CopyDisplayLight(o, *this);
-    o.lightingBegin = 0;
+    Light::InitInstance(o);
     CopyX87(o.globalOrientation.x, globalOrientation.x);
     CopyX87(o.globalOrientation.y, globalOrientation.y);
     CopyX87(o.globalOrientation.z, globalOrientation.z);
@@ -602,14 +529,10 @@ void __cdecl ParallelLight::SetLightDirection(const Vector3& direction)
 // 0x4d530
 const Vector3& __cdecl ParallelLight::GetLightDirection() const
 {
-    void* bv = const_cast<ParallelLight*>(this)->GetBoundingVolume();
-    if (*reinterpret_cast<unsigned char*>(static_cast<char*>(bv) + 4) & 0x20) BvRecalculateGlobalOrientation(bv);
-
-    const Quaternion& q = BvGlobalOrientation(bv);
+    const Quaternion& q = GetGlobalOrientation();
     if (!(globalOrientation.w == q.w && globalOrientation.x == q.x && globalOrientation.y == q.y &&
           globalOrientation.z == q.z)) {
-        if (*reinterpret_cast<unsigned char*>(static_cast<char*>(bv) + 4) & 0x20) BvRecalculateGlobalOrientation(bv);
-        const Quaternion& g = BvGlobalOrientation(bv);
+        const Quaternion& g = GetGlobalOrientation();
         CopyX87(globalOrientation.x, g.x);
         CopyX87(globalOrientation.y, g.y);
         CopyX87(globalOrientation.z, g.z);
@@ -617,30 +540,6 @@ const Vector3& __cdecl ParallelLight::GetLightDirection() const
         DirectionFromOrientation(lightDirection, globalOrientation);
     }
     return lightDirection;
-}
-
-extern "C" void __cdecl ParallelSetLightDirectionC(ParallelLight* self, const Vector3* direction)
-{
-    self->SetLightDirection(*direction);
-}
-
-__declspec(naked) int __cdecl ParallelLight::Slot4() const
-{
-    __asm {
-        mov eax, dword ptr [esp + 4]
-        mov edx, dword ptr [esp + 8]
-        push edx
-        push eax
-        call ParallelSetLightDirectionC
-        add esp, 8
-        xor eax, eax
-        ret
-    }
-}
-
-int __cdecl ParallelLight::Slot5() const
-{
-    return reinterpret_cast<int>(&GetLightDirection());
 }
 
 // 0x4d9e0: the light direction is cached at +0x180 once (the 3x3 product of the first matrix and the second's
@@ -762,9 +661,6 @@ SpotLight::SpotLight(const Vector3& position, const Quaternion& orientation, flo
 SpotLight::SpotLight(const SpotLight& o)
     : ParallelLight(o), unknown1a8(o.unknown1a8), unknown1ac(o.unknown1ac), unknown1b0(o.unknown1b0)
 {
-    CopyX87(unknown1a8, o.unknown1a8);
-    CopyX87(unknown1ac, o.unknown1ac);
-    CopyX87(unknown1b0, o.unknown1b0);
 }
 
 SpotLight::~SpotLight() {}
@@ -932,14 +828,5 @@ void __cdecl SpotLight::BatchCalculateDiffuse(Display* display, int count, Light
         *col = b0 | (d & 0xff000000) | (b2 << 16) | (b1 << 8);
     }
 }
-
-// `default constructor closure': the compiler-generated `ParallelLight x;` entry. It is a thiscall with no
-// stack arguments that pushes DLightTypes(3) and calls the constructor; a fastcall with an ignored second
-// register matches that ABI, and the linker alias gives it the original decorated name.
-extern "C" void __fastcall JetParallelLightDefaultCtor(void* self, void*)
-{
-    ::new (self) ParallelLight(DLIGHT_DEFAULT);
-}
-#pragma comment(linker, "/alternatename:??_FParallelLight@Jet@@QAEXXZ=_JetParallelLightDefaultCtor@8")
 
 }  // namespace Jet

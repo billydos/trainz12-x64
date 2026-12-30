@@ -4,6 +4,7 @@
 //
 // usage: diff_r3d_u5b_final.exe <dir with Render3DCore_7c.dll, Render3DCore_7c_orig.dll and the Jet modules> [rounds]
 #include <windows.h>
+#include "LocalVtable.h"
 
 #include <cstdint>
 #include <cstdio>
@@ -220,32 +221,6 @@ void MakeMaterial(MaterialImage& m, bool oneTexture)
 }
 
 // ---- tests ------------------------------------------------------------------------------------------------------
-bool OwnedBy(const void* ptr, HMODULE module)
-{
-    HMODULE owner = nullptr;
-    return GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                              static_cast<LPCSTR>(ptr), &owner) && owner == module;
-}
-
-// Several retail exports fold to one RVA. Accept the corresponding local
-// implementation of any alias, not a pointer into the reference DLL.
-bool SameExport(const void* local, const void* retail)
-{
-    const auto* base = reinterpret_cast<const unsigned char*>(orig);
-    const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
-    const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + dos->e_lfanew);
-    const auto* dir = reinterpret_cast<const IMAGE_EXPORT_DIRECTORY*>(
-        base + nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXPORT].VirtualAddress);
-    const auto* addresses = reinterpret_cast<const DWORD*>(base + dir->AddressOfFunctions);
-    const auto* names = reinterpret_cast<const DWORD*>(base + dir->AddressOfNames);
-    const auto* ordinals = reinterpret_cast<const WORD*>(base + dir->AddressOfNameOrdinals);
-    for (unsigned i = 0; i < dir->NumberOfNames; ++i) {
-        if (base + addresses[ordinals[i]] != retail) continue;
-        if (reinterpret_cast<void*>(GetProcAddress(ours, reinterpret_cast<const char*>(base + names[i]))) == local) return true;
-    }
-    return false;
-}
-
 struct TypeInfo { void* vptr; void* spare; char name[1]; };
 struct Base { const TypeInfo* type; int descendants, member, vbptr, displacement, attributes; };
 struct Hierarchy { unsigned signature, attributes, count; const Base* const* bases; };
@@ -257,7 +232,7 @@ void CheckVtable(const char* name, const void* a, const void* b, unsigned count)
     auto* const retail = static_cast<const void* const*>(b);
     auto* const x = static_cast<const Locator*>(local[-1]);
     auto* const y = static_cast<const Locator*>(retail[-1]);
-    Check(OwnedBy(x, ours) && OwnedBy(y, orig), name);
+    Check(VtableOwner(x, ours) && VtableOwner(y, orig), name);
     Check(x->signature == y->signature && x->offset == y->offset && x->cd == y->cd &&
           std::strcmp(x->type->name, y->type->name) == 0, name);
     auto* const hx = x->hierarchy;
@@ -280,16 +255,16 @@ void CheckVtable(const char* name, const void* a, const void* b, unsigned count)
         const auto* code = static_cast<const unsigned char*>(retail[i]);
         bool ok;
         if (geometry && i != 1 && i != 4) {
-            ok = local[i] && local[i] == baseA[i] && retail[i] == baseB[i] && !OwnedBy(local[i], orig);
+            ok = local[i] && local[i] == baseA[i] && retail[i] == baseB[i] && !VtableOwner(local[i], orig);
         } else if (code[0] == 0xff && code[1] == 0x25) {
             // Retail IAT jump vs. directly bound Kernel/RenderSystem export.
             ok = local[i] && local[i] == **reinterpret_cast<const void* const* const*>(code + 2);
         } else if ((count == 2 && (i == 1 || std::strstr(name, "PluginInstance"))) ||
-                   (geometry && i == 1) || (count == 7 && i == 2)) {
+                   (geometry && i == 1) || (i == 2 && std::strstr(name, "MaterialPlugin@"))) {
             // Internal deleting destructors and vtordisp thunks are called by the lifetime tests.
-            ok = OwnedBy(local[i], ours) && OwnedBy(retail[i], orig);
+            ok = VtableOwner(local[i], ours) && VtableOwner(retail[i], orig);
         } else {
-            ok = OwnedBy(local[i], ours) && SameExport(local[i], retail[i]);
+            ok = VtableOwner(local[i], ours) && MatchSlotExport(ours, local[i], orig, retail[i]) == SlotExport::Match;
         }
         if (!ok) std::printf("slot %u: ours %p orig %p\n", i, local[i], retail[i]);
         Check(ok, name);
@@ -312,11 +287,11 @@ void TestData()
         {"??_7MultiPassBumpSpecMaterial@Jet@@6BPluginInstance@1@@", 8},
         {"??_7MultiPassBumpSpec2Material@Jet@@6BPluginInstance@1@@", 8},
         {"??_7MultiPassNoTextureMaterialPlugin@Jet@@6B@", 7 * 4},
-        {"??_7MultiPassOneTextureMaterialPlugin@Jet@@6B@", 7 * 4},
-        {"??_7MultiPassBumpMaterialPlugin@Jet@@6B@", 7 * 4},
-        {"??_7MultiPassBump2MaterialPlugin@Jet@@6B@", 7 * 4},
-        {"??_7MultiPassBumpSpecMaterialPlugin@Jet@@6B@", 7 * 4},
-        {"??_7MultiPassBumpSpec2MaterialPlugin@Jet@@6B@", 7 * 4},
+        {"??_7MultiPassOneTextureMaterialPlugin@Jet@@6B@", 9 * 4},
+        {"??_7MultiPassBumpMaterialPlugin@Jet@@6B@", 17 * 4},
+        {"??_7MultiPassBump2MaterialPlugin@Jet@@6B@", 17 * 4},
+        {"??_7MultiPassBumpSpecMaterialPlugin@Jet@@6B@", 17 * 4},
+        {"??_7MultiPassBumpSpec2MaterialPlugin@Jet@@6B@", 17 * 4},
         {"??_8MultiPassNoTextureMaterial@Jet@@7B@", 8},
         {"??_8MultiPassOneTextureMaterial@Jet@@7B@", 8},
         {"??_8MultiPassBumpMaterial@Jet@@7B@", 8},
@@ -344,7 +319,7 @@ void TestData()
             Check(false, i.name);
             continue;
         }
-        Check(OwnedBy(a, ours) && OwnedBy(b, orig), i.name);
+        Check(VtableOwner(a, ours) && VtableOwner(b, orig), i.name);
         if (std::strncmp(i.name, "??_7", 4) == 0) CheckVtable(i.name, a, b, i.bytes / 4);
         else CheckBytes(a, b, i.bytes, i.name);
     }

@@ -43,7 +43,7 @@ static_assert(sizeof(Mat3) == 0x24, "Mat3");
 enum { kLight = 0x180, kAmbient = 0x180, kOmni = 0x18c, kParallel = 0x1a8, kSpot = 0x1b4, kCubeMap = 0x1ac };
 
 static HMODULE mod[2];
-static HMODULE rsMod[2];
+static HMODULE rsMod;
 static unsigned long long checks, bad;
 static std::mt19937 rng(0x5eed);
 
@@ -112,11 +112,11 @@ static uint32_t FBits(float f)
 }
 
 template <class F>
-static F RsProc(int side, const char* name)
+static F RsProc(const char* name)
 {
-    auto p = reinterpret_cast<F>(GetProcAddress(rsMod[side], name));
+    auto p = reinterpret_cast<F>(GetProcAddress(rsMod, name));
     if (!p) {
-        std::printf("missing RenderSystem export %s in %s\n", name, side ? "orig" : "ours");
+        std::printf("missing RenderSystem export %s\n", name);
         std::exit(2);
     }
     return p;
@@ -391,12 +391,12 @@ static Api Load(int side)
     a.cubeSelfRotateMat = Proc<RotateMatFunc>(side, "?SelfRotate@CubeMapLight@Jet@@UAAXABVMatrix3@2@@Z");
     a.cubeSelfRotateQuat = Proc<RotateQuatFunc>(side, "?SelfRotate@CubeMapLight@Jet@@UAAXABVQuaternion@2@@Z");
 
-    a.getAmbient = RsProc<GetColorFunc>(side, "?GetAmbient@DisplayLight@Jet@@QBAABVColor@2@XZ");
-    a.getDiffuse = RsProc<GetColorFunc>(side, "?GetDiffuse@DisplayLight@Jet@@QBAABVColor@2@XZ");
-    a.getSpecular = RsProc<GetColorFunc>(side, "?GetSpecular@DisplayLight@Jet@@QBAABVColor@2@XZ");
-    a.getRange = RsProc<GetFloatFunc>(side, "?GetRange@DisplayLight@Jet@@QBAMXZ");
-    a.getSpotExponent = RsProc<GetFloatFunc>(side, "?GetSpotExponent@DisplayLight@Jet@@QBAMXZ");
-    a.getSpotCutoff = RsProc<GetFloatFunc>(side, "?GetSpotCutoff@DisplayLight@Jet@@QBAMXZ");
+    a.getAmbient = RsProc<GetColorFunc>("?GetAmbient@DisplayLight@Jet@@QBAABVColor@2@XZ");
+    a.getDiffuse = RsProc<GetColorFunc>("?GetDiffuse@DisplayLight@Jet@@QBAABVColor@2@XZ");
+    a.getSpecular = RsProc<GetColorFunc>("?GetSpecular@DisplayLight@Jet@@QBAABVColor@2@XZ");
+    a.getRange = RsProc<GetFloatFunc>("?GetRange@DisplayLight@Jet@@QBAMXZ");
+    a.getSpotExponent = RsProc<GetFloatFunc>("?GetSpotExponent@DisplayLight@Jet@@QBAMXZ");
+    a.getSpotCutoff = RsProc<GetFloatFunc>("?GetSpotCutoff@DisplayLight@Jet@@QBAMXZ");
 
     a.ambientBatch = Proc<BatchFunc>(
         side, "?BatchCalculateDiffuse@AmbientLight@Jet@@UBAXPAVDisplay@2@HV?$VertexItemPtr@VVector3@Jet@@"
@@ -438,11 +438,162 @@ static void** Vt(void* o)
     return *reinterpret_cast<void***>(o);
 }
 
-static void CheckVtables(const char* what, void* o0, void* o1)
+// Observe nested virtual calls on the two objects without changing the DLL's shared tables.
+static const void* lhs;
+static GetVecFunc getPosition, getDirection;
+static std::string accesses;
+
+static const Vec3* __cdecl TracePosition(const void* self)
 {
-    (void)o0;
-    (void)o1;
-    Check(true, what);
+    accesses += self == lhs ? 'P' : 'p';
+    return getPosition(self);
+}
+
+static const Vec3* __cdecl TraceDirection(const void* self)
+{
+    accesses += self == lhs ? 'D' : 'd';
+    return getDirection(self);
+}
+
+static void CheckVtables(int side, const Api& a)
+{
+    struct LightCase {
+        const char* name;
+        int id;
+        Dtor destroy;
+        BatchFunc batch;
+        SetVecFunc set;
+        GetVecFunc get;
+        CreateFunc create;
+        GetIDFunc getID;
+        IsOfTypeFunc isType;
+        const char* batchReads;
+    };
+    const LightCase cases[] = {
+        {"Light", 5, a.lightDtor, nullptr, nullptr, nullptr,
+         Proc<CreateFunc>(side, "?CreateInstance@Particle@Jet@@UBAPAV12@XZ"), a.lightGetID, a.lightIsType, ""},
+        {"AmbientLight", 6, a.ambientDtor, a.ambientBatch, a.ambientSetDir, a.ambientGetDir,
+         a.ambientCreate, a.ambientGetID, a.ambientIsType, ""},
+        {"ParallelLight", 7, a.parallelDtor, a.parallelBatch, a.parallelSetDir, a.parallelGetDir,
+         a.parallelCreate, a.parallelGetID, a.parallelIsType, "D"},
+        {"OmniLight", 8, a.omniDtor, a.omniBatch, a.omniSetDir, a.omniGetDir,
+         a.omniCreate, a.omniGetID, a.omniIsType, "P"},
+        {"SpotLight", 9, a.spotDtor, a.spotBatch, a.parallelSetDir, a.parallelGetDir,
+         a.spotCreate, a.spotGetID, a.spotIsType, "DP"},
+        {"CubeMapLight", 10, a.cubeDtor, a.cubeBatch, a.cubeSetDir, a.cubeGetDir,
+         a.cubeCreate, a.cubeGetID, a.cubeIsType, ""},
+    };
+    void** particle = Proc<void**>(side, "??_7Particle@Jet@@6B@");
+    const Vec3 pos{2, 3, 4};
+    const Quat rot{0, 0, 0, 1};
+    const Color4 color{1, 1, 1, 1};
+    const float identity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    for (const auto& c : cases) {
+        alignas(16) unsigned char obj[kSpot]{};
+        void* texture = nullptr;
+        switch (c.id) {
+        case 5: a.lightType0(obj, 3); break;
+        case 6: a.ambient0(obj); break;
+        case 7: a.parallelType(obj, 3); break;
+        case 8: a.omni0(obj); break;
+        case 9: a.spot0(obj); break;
+        case 10: a.cubePos(obj, &pos, &rot, &texture, 10, &color); break;
+        }
+        void** primary = Vt(obj);
+        void** secondary = Vt(P(obj));
+        const std::string prefix = std::string("??_7") + c.name + "@Jet@@6B";
+        Check(primary == Proc<void**>(side, (prefix + "DisplayLight@1@@").c_str()), c.name);
+        Check(secondary == Proc<void**>(side, (prefix + "Particle@1@@").c_str()), c.name);
+        auto slot = [&](void** table, int k, auto expected) {
+            if (table[k] != reinterpret_cast<void*>(expected)) {
+                std::printf("%s %s slot %d: ", side ? "retail" : "local", table == primary ? "light" : "particle", k);
+                Check(false, c.name);
+            } else {
+                ++checks;
+            }
+        };
+        slot(primary, 2, a.lightSetPos);
+        slot(primary, 3, a.lightGetPos);
+        slot(primary, 8, a.lightSetLightingBegin);
+        slot(primary, 9, a.lightEq);
+        if (c.batch) {
+            slot(primary, 1, c.batch);
+            slot(primary, 4, c.set);
+            slot(primary, 5, c.get);
+        } else {
+            Check(!reinterpret_cast<GetVecFunc>(primary[5])(obj), "Light has no direction");
+        }
+        if (c.id == 8) slot(primary, 10, a.omniEq);
+        if (c.id == 10) {
+            slot(primary, 10, a.cubeRotateQuat);
+            slot(primary, 11, a.cubeRotateMat);
+            slot(primary, 12, a.cubeSelfRotateQuat);
+            slot(primary, 13, a.cubeSelfRotateMat);
+        }
+        for (int k = 1; k < 48; ++k) {
+            if (k == 6) slot(secondary, k, c.create);
+            else if (k == 7) slot(secondary, k, c.getID);
+            else if (k == 8) slot(secondary, k, c.isType);
+            else if (c.id == 10 && k == 13) slot(secondary, k, a.cubeSetOrientation);
+            else if (c.id == 10 && k == 14) slot(secondary, k, a.cubeSetReferenceFrame);
+            else slot(secondary, k, particle[k]);
+        }
+        Check(reinterpret_cast<GetIDFunc>(secondary[7])(P(obj)) == c.id, c.name);
+        for (int id = 0; id <= 11; ++id) {
+            const bool match = id == 1 || id == 5 || id == c.id || (c.id == 9 && id == 7);
+            Check(reinterpret_cast<IsOfTypeFunc>(secondary[8])(P(obj), id) == match, c.name);
+        }
+
+        void* observed[14];
+        const int slots = c.id == 10 ? 14 : c.id == 8 ? 11 : 10;
+        std::memcpy(observed, primary, slots * sizeof(void*));
+        getPosition = a.lightGetPos;
+        getDirection = c.get;
+        lhs = obj;
+        observed[3] = reinterpret_cast<void*>(&TracePosition);
+        if (c.get) observed[5] = reinterpret_cast<void*>(&TraceDirection);
+        *reinterpret_cast<void***>(obj) = observed;
+        if (c.id == 8) {
+            alignas(16) unsigned char rhs[kOmni]{};
+            a.omni0(rhs);
+            *reinterpret_cast<void***>(rhs) = observed;
+            accesses.clear();
+            Check(reinterpret_cast<VSlotEq>(primary[6])(obj, rhs) && accesses.empty(), "DisplayLight equality");
+            Check(reinterpret_cast<VSlotEq>(primary[9])(obj, rhs) && accesses == "dDpP", "Light equality dispatch");
+            accesses.clear();
+            Check(reinterpret_cast<VSlotEq>(primary[10])(obj, rhs) && accesses == "pP", "Omni equality dispatch");
+            // Write a signalling NaN without passing it through a float return register.
+            const uint32_t snan = 0xffa12345;
+            std::memcpy(rhs + 0x4c, &snan, sizeof snan);
+            Check(reinterpret_cast<AssignCdecl>(primary[7])(obj, rhs) == obj, "DisplayLight assignment return");
+            uint32_t range;
+            std::memcpy(&range, obj + 0x4c, sizeof range);
+            Check(range == (snan | 0x400000), "DisplayLight assignment quiets range");
+            *reinterpret_cast<void***>(rhs) = primary;
+            a.omniDtor(rhs);
+        }
+
+        accesses.clear();
+        void* instance = reinterpret_cast<CreateFunc>(secondary[6])(P(obj));
+        Check(instance && accesses == (c.id == 10 ? "P" : ""), "Particle CreateInstance dispatch");
+        if (instance) {
+            Check(Vt(instance) == (c.id == 5 ? particle : secondary), "CreateInstance particle table");
+            if (c.id != 5)
+                Check(Vt(static_cast<unsigned char*>(instance) - 0x50) == primary, "CreateInstance light table");
+            reinterpret_cast<void(__thiscall*)(void*, int)>(Vt(instance)[0])(instance, 1);
+        }
+        accesses.clear();
+        float point[3] = {1, 0, 0}, normal[3] = {0, 0, 1};
+        unsigned long packed = 0x12000000;
+        auto batch = reinterpret_cast<BatchFunc>(primary[1]);
+        for (int i = 0; i < 2; ++i)
+            batch(obj, nullptr, 1, {12, point}, {12, normal}, {4, reinterpret_cast<float*>(&packed)},
+                  identity, identity, nullptr);
+        Check(accesses == c.batchReads, c.name);
+        if (c.id == 5 || c.id == 10) Check(packed == 0x12000000, "no diffuse contribution");
+        *reinterpret_cast<void***>(obj) = primary;
+        c.destroy(obj);
+    }
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -463,17 +614,17 @@ int main(int argc, char** argv)
     const int rounds = argc > 2 ? std::atoi(argv[2]) : 500;
     SetDllDirectoryA(argv[1]);
     const std::string dir = argv[1];
-    LoadLibraryA((dir + "\\Render3DCore_7c_orig.dll").c_str());
-    rsMod[0] = LoadLibraryA((dir + "\\RenderSystem_7c.dll").c_str());
-    rsMod[1] = LoadLibraryA((dir + "\\RenderSystem_7c_orig.dll").c_str());
+    // Both Render3DCore modules import the fixture's selected RenderSystem.
+    mod[1] = LoadLibraryA((dir + "\\Render3DCore_7c_orig.dll").c_str());
     mod[0] = LoadLibraryA((dir + "\\Render3DCore_7c.dll").c_str());
-    mod[1] = GetModuleHandleA("Render3DCore_7c_orig.dll");
-    if (!mod[0] || !mod[1]) {
+    rsMod = GetModuleHandleA("RenderSystem_7c.dll");
+    if (!mod[0] || !mod[1] || !rsMod) {
         std::printf("cannot load the modules from %s (%lu)\n", argv[1], GetLastError());
         return 2;
     }
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     Api api[2] = {Load(0), Load(1)};
+    for (int s = 0; s < 2; ++s) CheckVtables(s, api[s]);
 
     alignas(16) unsigned char srcBuf[2][0x200];
     alignas(16) unsigned char dstBuf[2][0x200];
@@ -541,7 +692,9 @@ int main(int argc, char** argv)
         }
 
         // ---- copy constructors: source and copy at the same pair of addresses ----
-        for (int size : {kLight, kAmbient, kOmni, kParallel, kSpot}) {
+        const int lightSizes[] = {kLight, kAmbient, kOmni, kParallel, kSpot};
+        for (int cls = 0; cls < 5; ++cls) {
+            const int size = lightSizes[cls];
             auto copyBoth = [&](int s, void* src, void* dst, auto make, CtorCopy ctor, Dtor dtor) {
                 std::memset(src, 0xCD, size);
                 make(s, src);
@@ -551,12 +704,12 @@ int main(int argc, char** argv)
                 // do not destroy the copy: its boundingVolume points at the source's embedded volume
                 dtor(src);
             };
-            if (size == kLight) {
+            if (cls == 0) {
                 copyBoth(0, srcBuf[0], dstBuf[0], [&](int s, void* p) { api[s].lightPos(p, 3, &pos, radius); },
                          api[0].lightCopy, api[0].lightDtor);
                 copyBoth(1, srcBuf[0], dstBuf[0], [&](int s, void* p) { api[s].lightPos(p, 3, &pos, radius); },
                          api[1].lightCopy, api[1].lightDtor);
-            } else if (size == kAmbient) {
+            } else if (cls == 1) {
                 copyBoth(0, srcBuf[0], dstBuf[0], [&](int s, void* p) { api[s].ambientRGB(p, &pos, radius, &color); },
                          api[0].ambientCopy, api[0].ambientDtor);
                 copyBoth(1, srcBuf[0], dstBuf[0], [&](int s, void* p) { api[s].ambientRGB(p, &pos, radius, &color); },
@@ -581,8 +734,8 @@ int main(int argc, char** argv)
                          [&](int s, void* p) { api[s].spotPos(p, &pos, &quat, radius, cutoff, exponent, &color); },
                          api[1].spotCopy, api[1].spotDtor);
             }
-            CheckSnapshot(size == kLight ? "Light copy ctor"
-                          : size == kAmbient ? "AmbientLight copy ctor"
+            CheckSnapshot(cls == 0 ? "Light copy ctor"
+                          : cls == 1 ? "AmbientLight copy ctor"
                           : size == kOmni ? "OmniLight copy ctor"
                           : size == kParallel ? "ParallelLight copy ctor"
                                              : "SpotLight copy ctor",
@@ -606,7 +759,8 @@ int main(int argc, char** argv)
         }
 
         // ---- assignments ----
-        for (int size : {kLight, kAmbient, kOmni, kParallel, kSpot}) {
+        for (int cls = 0; cls < 5; ++cls) {
+            const int size = lightSizes[cls];
             auto assignBoth = [&](int s, void* dst, void* src, auto makeDst, auto makeSrc, auto assign, Dtor dtor) {
                 std::memset(dst, 0xCD, size);
                 std::memset(src, 0xCD, size);
@@ -617,14 +771,14 @@ int main(int argc, char** argv)
                 dtor(src);
                 dtor(dst);
             };
-            if (size == kLight) {
+            if (cls == 0) {
                 assignBoth(0, dstBuf[0], srcBuf[0], [&](int s, void* p) { api[s].lightType0(p, 3); },
                            [&](int s, void* p) { api[s].lightPos(p, 3, &pos, radius); }, api[0].lightAssign,
                            api[0].lightDtor);
                 assignBoth(1, dstBuf[0], srcBuf[0], [&](int s, void* p) { api[s].lightType0(p, 3); },
                            [&](int s, void* p) { api[s].lightPos(p, 3, &pos, radius); }, api[1].lightAssign,
                            api[1].lightDtor);
-            } else if (size == kAmbient) {
+            } else if (cls == 1) {
                 assignBoth(0, dstBuf[0], srcBuf[0], [&](int s, void* p) { api[s].ambient0(p); },
                            [&](int s, void* p) { api[s].ambientRGB(p, &pos, radius, &color); }, api[0].ambientAssign,
                            api[0].ambientDtor);
@@ -653,8 +807,8 @@ int main(int argc, char** argv)
                            [&](int s, void* p) { api[s].spotPos(p, &pos, &quat, radius, cutoff, exponent, &color); },
                            api[1].spotAssign, api[1].spotDtor);
             }
-            CheckSnapshot(size == kLight ? "Light assignment"
-                          : size == kAmbient ? "AmbientLight assignment"
+            CheckSnapshot(cls == 0 ? "Light assignment"
+                          : cls == 1 ? "AmbientLight assignment"
                           : size == kOmni ? "OmniLight assignment"
                           : size == kParallel ? "ParallelLight assignment"
                                              : "SpotLight assignment",
@@ -689,10 +843,10 @@ int main(int argc, char** argv)
         }
 
         Check(api[0].ambientGetID(P(live[0])) == api[1].ambientGetID(P(live[1])), "AmbientLight::GetID");
-        Check(api[0].omniGetID(live2[0]) == api[1].omniGetID(live2[1]), "OmniLight::GetID");
+        Check(api[0].omniGetID(P(live2[0])) == api[1].omniGetID(P(live2[1])), "OmniLight::GetID");
         for (int id : {0, 1, 5, 6, 7, 8, 9, 10, 11, -1}) {
             Check(api[0].ambientIsType(P(live[0]), id) == api[1].ambientIsType(P(live[1]), id), "AmbientLight::IsOfType");
-            Check(api[0].omniIsType(live2[0], id) == api[1].omniIsType(live2[1], id), "OmniLight::IsOfType");
+            Check(api[0].omniIsType(P(live2[0]), id) == api[1].omniIsType(P(live2[1]), id), "OmniLight::IsOfType");
         }
 
         // DisplayLight fields
@@ -736,6 +890,7 @@ int main(int argc, char** argv)
                 std::memset(dstBuf[0], 0xCD, 0x200);
                 api[s].parallelPos(dstBuf[0], &pos, &quat, radius, &color, 3);
                 ids[s] = api[s].parallelGetID(P(dstBuf[0]));
+                api[s].ambientDtor(live[s]);
                 api[s].spotPos(live[s], &pos, &quat, radius, cutoff, exponent, &color);
                 types[s] = api[s].spotGetID(P(live[s]));
                 api[s].parallelDtor(dstBuf[0]);
@@ -778,18 +933,22 @@ int main(int argc, char** argv)
 
         // operator== (Light and OmniLight), including a differing field and NaN inputs
         for (int s = 0; s < 2; ++s) {
-            std::memset(live2[0], 0xCD, 0x200);
-            api[s].omniRGB(live2[0], &pos, radius, &color);
-            std::memset(srcBuf[0], 0xCD, 0x200);
-            api[s].omniRGB(srcBuf[0], &pos, radius, &color);
-            std::memset(dstBuf[0], 0xCD, 0x200);
-            api[s].ambientRGB(dstBuf[0], &pos, radius, &color);
+            std::memset(srcBuf[s], 0xCD, 0x200);
+            api[s].omniRGB(srcBuf[s], &pos, radius, &color);
+            std::memset(dstBuf[s], 0xCD, 0x200);
+            api[s].ambientRGB(dstBuf[s], &pos, radius, &color);
         }
-        Check(api[0].lightEq(live[0], dstBuf[0]) == api[1].lightEq(live[1], dstBuf[0]), "Light::operator==");
-        Check(api[0].omniEq(live2[0], srcBuf[0]) == api[1].omniEq(live2[0], srcBuf[0]), "OmniLight::operator==");
-        for (int s = 0; s < 2; ++s) api[s].omniAssign(live2[0], srcBuf[0]);
-        Check(api[0].omniEq(live2[0], srcBuf[0]) == api[1].omniEq(live2[0], srcBuf[0]), "OmniLight::operator== equal");
-        Check(api[0].lightEq(live[0], dstBuf[0]) == api[1].lightEq(live[1], dstBuf[0]), "Light::operator== mixed");
+        Check(api[0].lightEq(live[0], dstBuf[0]) == api[1].lightEq(live[1], dstBuf[1]), "Light::operator== mixed");
+        Check(api[0].omniEq(live2[0], srcBuf[0]) == api[1].omniEq(live2[1], srcBuf[1]), "OmniLight::operator==");
+        for (int s = 0; s < 2; ++s) api[s].omniAssign(live2[s], srcBuf[s]);
+        Check(api[0].omniEq(live2[0], srcBuf[0]) == api[1].omniEq(live2[1], srcBuf[1]), "OmniLight::operator== equal");
+        Check(api[0].lightEq(live2[0], srcBuf[0]) == api[1].lightEq(live2[1], srcBuf[1]), "Light::operator==");
+        for (int s = 0; s < 2; ++s) {
+            api[s].ambientDtor(dstBuf[s]);
+            api[s].omniDtor(srcBuf[s]);
+            api[s].omniDtor(live2[s]);
+            api[s].spotDtor(live[s]);
+        }
 
         // CubeMapLight methods
         {
@@ -848,6 +1007,7 @@ int main(int argc, char** argv)
                       "CubeMapLight vtable slots 10..13");
             CheckMat3(*api[0].cubeGetMatrix(live[0]), *api[1].cubeGetMatrix(live[1]),
                       "CubeMapLight vtable slots 10..13 matrix");
+            for (int s = 0; s < 2; ++s) api[s].cubeDtor(live[s]);
         }
 
         // ParallelLight / SpotLight direction slots and setters
@@ -874,11 +1034,15 @@ int main(int argc, char** argv)
             CheckVec(*api[0].parallelGetDir(live[0]), *api[1].parallelGetDir(live[1]), "ParallelLight vtable slot 4");
             for (int s = 0; s < 2; ++s) api[s].parallelSetDir(live[s], &pos);
             CheckVec(*api[0].parallelGetDir(live[0]), *api[1].parallelGetDir(live[1]), "ParallelLight slot 5");
-            for (int s = 0; s < 2; ++s) api[s].spotAssign(live2[s], live[s]);
+            for (int s = 0; s < 2; ++s) api[s].parallelAssign(live2[s], live[s]);
             CheckVec(*api[0].parallelGetDir(live2[0]), *api[1].parallelGetDir(live2[1]), "SpotLight assignment direction");
             Check(FBits(api[0].getSpotCutoff(live2[0])) == FBits(api[1].getSpotCutoff(live2[1])), "SpotLight cutoff");
             Check(FBits(api[0].getSpotExponent(live2[0])) == FBits(api[1].getSpotExponent(live2[1])),
                   "SpotLight exponent");
+            for (int s = 0; s < 2; ++s) {
+                api[s].spotDtor(live2[s]);
+                api[s].parallelDtor(live[s]);
+            }
         }
 
         // BatchCalculateDiffuse: the colour items, the cache fields at +0x180/+0x1a8 and the lighting-begin flag

@@ -120,11 +120,11 @@ public:
         VertexItemPtr<Vector3, VertexItemPtr<const Vector3, VIPConstHelper>> normals,
         VertexItemPtr<unsigned long, VertexItemPtr<const unsigned long, VIPConstHelper>> colors,
         const Matrix4& world, const Matrix4& view, Material* material) const;
-    // slots 2-5 have no exported name; the base answers 0
-    virtual int __cdecl Slot2() const;
-    virtual int __cdecl Slot3() const;
-    virtual int __cdecl Slot4() const;
-    virtual int __cdecl Slot5() const;
+    // Slots 2..5: the base has no transform; scene lights supply the vectors.
+    virtual void __cdecl SetLightPosition(const Vector3& position);
+    virtual const Vector3& __cdecl GetLightPosition() const;
+    virtual void __cdecl SetLightDirection(const Vector3& direction);
+    virtual const Vector3& __cdecl GetLightDirection() const;
     virtual bool __cdecl operator==(const DisplayLight& o) const;
     virtual DisplayLight& __cdecl operator=(const DisplayLight& o);
 

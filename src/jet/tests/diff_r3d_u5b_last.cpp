@@ -496,6 +496,61 @@ void TestLightInitializers()
     }
 }
 
+void TestTexturedPluginDispatch()
+{
+    using Create = void*(__cdecl*)(void*, void*, void*);
+    using Delete = void*(__thiscall*)(void*, unsigned);
+    auto shutdown = Proc<void(__cdecl*)()>(renderSystem, "?Shutdown@VertexType@Jet@@SAXXZ", "render system");
+    const char* families[] = {"OneTexture", "Bump", "Bump2", "BumpSpec", "BumpSpec2"};
+    HMODULE modules[] = {ours, orig};
+    for (const char* family : families) {
+        const bool one = std::strcmp(family, "OneTexture") == 0;
+        const unsigned registerSlot = one ? 8 : 9;
+        char ctor[96];
+        std::snprintf(ctor, sizeof ctor, "??0MultiPass%sMaterialPlugin@Jet@@QAE@XZ", family);
+        FakePlugin plugins[2]{};
+        Recorder records[2]{};
+        for (int i = 0; i < 2; ++i) {
+            auto& plugin = plugins[i];
+            Proc<void*(__thiscall*)(void*)>(modules[i], ctor, family)(&plugin);
+            // Keep the constructor's dispatch chain except for global program registration.
+            void** live = plugin.vtable;
+            void* slots[17];
+            std::memcpy(slots, live, (one ? 9 : 17) * sizeof(void*));
+            slots[registerSlot] = one ? reinterpret_cast<void*>(&RecRegister<0x20>)
+                                      : reinterpret_cast<void*>(&RecRegister<0x24>);
+            plugin.vtable = slots;
+
+            // Bypass cache creation; a failed first program must stop the factory before allocation.
+            plugin.blendCache = plugin.chunkCache = &g_kernel;
+            initializedType = nullptr;
+            failure = VertexError;
+            g_rec = {};
+            Check(!reinterpret_cast<Create>(slots[5])(&plugin, nullptr, &g_kernel), family);
+            Check(initializedType && initializedType == plugin.vertexType && g_rec.registrations == 1 &&
+                  g_rec.registerSlot == registerSlot * 4 && g_rec.loadCalls == 1 && !g_rec.combinerCalls &&
+                  !plugin.lightRender0 && !plugin.lightRender1, "factory stops at first failed light");
+            plugin.blendCache = plugin.chunkCache = nullptr;
+            shutdown();
+
+            failure = None;
+            g_rec = {};
+            const auto init = reinterpret_cast<InitFn>(slots[one ? 6 : 7]);
+            Check(init(&plugin, &g_kernel), family);
+            Check(g_rec.registrations == 1 && g_rec.loadCalls == 12 && g_rec.combinerCalls == 12,
+                  "two intensity variants for all six lights");
+            records[i] = g_rec;
+            plugin.vtable = live;
+        }
+        CheckBytes(records, records + 1, sizeof g_rec, family);
+        Check(SameLightRender(plugins[0].lightRender0, plugins[1].lightRender0), family);
+        Check(SameLightRender(plugins[0].lightRender1, plugins[1].lightRender1), family);
+        for (auto& plugin : plugins)
+            Check(reinterpret_cast<Delete>(plugin.vtable[2])(&plugin, 0) == &plugin, "plugin destructor");
+        Check(vertexProgram.refs == 1 && textureCombiner.refs == 1, "plugin releases all passes");
+    }
+}
+
 void TestLightRenders()
 {
     const char* names[] = {
@@ -676,6 +731,7 @@ int main(int argc, char** argv)
 
     TestTangent();
     TestLightInitializers();
+    TestTexturedPluginDispatch();
     TestLightRenders();
     TestLoadPrograms();
     TestFixedVertexType();

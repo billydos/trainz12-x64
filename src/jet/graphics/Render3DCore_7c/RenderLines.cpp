@@ -70,12 +70,7 @@ RenderLines::RenderLines()
     sphere.center.y = 0.0f;
     sphere.center.z = 0.0f;
     sphere.radius = 2.0f;
-    void* const volume = *reinterpret_cast<void* const*>(reinterpret_cast<char*>(this) + 0x4c);
-    if (volume) {
-        using Fn = void(__cdecl*)(void*, const Sphere*);
-        void** const table = *reinterpret_cast<void***>(volume);
-        reinterpret_cast<Fn>(table[0x1c / 4])(volume, &sphere);
-    }
+    GetBoundingVolume()->SetLocalVolume(sphere);
 }
 
 // 0x65d10

@@ -291,7 +291,7 @@ target_sources(diff_rdx9_formats PRIVATE graphics/RenderDirectX9_7c/DisplayForma
 # Render3DCore U1a: AxisAlignedBox, ours vs Render3DCore_7c_orig.dll on the same random boxes (raw bytes compared)
 add_executable(diff_r3d_u1 tests/diff_r3d_u1.cpp)
 # Render3DCore parallel workstreams: each unit adds its own test; the target appears once the file exists.
-foreach(t u1b u1c u1d1 u1d2 u2 u3 u3b u4 u4_rem u5a u5a2 u5a_rem u5a_final u5b u5b_rem u5b_final u5b_last u6 u7 u8 u9a u9b u9b2 u9b_rem u10 u10_rem u11 tails tails2 tails3 templates livepaths simple_rem final15)
+foreach(t u1b u1c u1d1 u1d2 u2 u3 u3b u4 u4_rem u5a u5a2 u5a_rem u5a_final u5b u5b_rem u5b_final u5b_last u6 u7 u8 u9a u9b u9b2 u9b_rem u10 u10_rem primitiveabi u11 tails tails2 tails3 templates livepaths simple_rem final15)
     if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/diff_r3d_${t}.cpp")
         add_executable(diff_r3d_${t} "tests/diff_r3d_${t}.cpp")
         target_include_directories(diff_r3d_${t} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")

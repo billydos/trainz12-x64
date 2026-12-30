@@ -10,9 +10,6 @@
 // operator==(Light)); OmniLight adds operator==(OmniLight) as slot 10 and CubeMapLight adds
 // Rotate(Quaternion), Rotate(Matrix3), SelfRotate(Quaternion), SelfRotate(Matrix3) as slots 10..13.
 //
-// DisplayLight's slots 2..5 are the light position/direction accessors. RenderSystem's reconstruction names
-// them Slot2..Slot5, so the overrides here are Slot2..Slot5 as well, and the exported Set/GetLightPosition /
-// Set/GetLightDirection names are produced as aliases of the plain methods (implemented.d `name=symbol`).
 // All virtuals are __cdecl (this on the stack); constructors and the derived assignments are __thiscall, while
 // Light's own assignment is __cdecl, as the mangled names say.
 //
@@ -47,23 +44,18 @@ public:
     virtual void __cdecl SetLightingBegin();
     virtual bool __cdecl operator==(const Light& o) const;
 
-    // the plain accessors; the virtual exports (UAA/UBA) alias these (QAA/QBA)
-    void __cdecl SetLightPosition(const Vector3& position);
-    const Vector3& __cdecl GetLightPosition() const;
-
-    // DisplayLight slots 2 (SetLightPosition) and 3 (GetLightPosition)
-    virtual int __cdecl Slot2() const override;
-    virtual int __cdecl Slot3() const override;
-    // slots 4/5 are the shared empty stubs in the original Light vtable
-    virtual int __cdecl Slot4() const override;
-    virtual int __cdecl Slot5() const override;
+    void __cdecl BatchCalculateDiffuse(Display*, int, LightVertexPtr, LightVertexPtr, LightColorPtr,
+                                       const Matrix4&, const Matrix4&, Material*) const override;
+    void __cdecl SetLightPosition(const Vector3& position) override;
+    const Vector3& __cdecl GetLightPosition() const override;
+    void __cdecl SetLightDirection(const Vector3& direction) override;
+    const Vector3& __cdecl GetLightDirection() const override;
 
     // DisplayLight and Element each declare operator new/delete; name them once here
     JET_HEAP_OBJECT
 
 protected:
     void __cdecl InitInstance(Light& instance) const;
-    void __cdecl AssignLightState(const Light& o);
 
     unsigned char lightingBegin;  // +0x17c
     unsigned char unused17d[3];
@@ -85,12 +77,8 @@ public:
                                                LightVertexPtr normals, LightColorPtr colors, const Matrix4& world,
                                                const Matrix4& view, Material* material) const;
 
-    // slot 4 (SetLightDirection) is the shared empty function, slot 5 (GetLightDirection) the static zero vector
-    virtual int __cdecl Slot4() const override;
-    virtual int __cdecl Slot5() const override;
-
-    void __cdecl SetLightDirection(const Vector3& direction);  // empty, the virtual export aliases this
-    const Vector3& __cdecl GetLightDirection() const;
+    void __cdecl SetLightDirection(const Vector3& direction) override;
+    const Vector3& __cdecl GetLightDirection() const override;
 
     void __cdecl InitInstance(AmbientLight& instance) const;
 };
@@ -111,13 +99,10 @@ public:
                                                LightVertexPtr normals, LightColorPtr colors, const Matrix4& world,
                                                const Matrix4& view, Material* material) const;
 
-    virtual int __cdecl Slot4() const override;
-    virtual int __cdecl Slot5() const override;
+    void __cdecl SetLightDirection(const Vector3& direction) override;
+    const Vector3& __cdecl GetLightDirection() const override;
 
     virtual bool __cdecl operator==(const OmniLight& o) const;  // primary slot 10
-
-    void __cdecl SetLightDirection(const Vector3& direction);  // empty, the virtual export aliases this
-    const Vector3& __cdecl GetLightDirection() const;
 
 protected:
     void __cdecl InitInstance(OmniLight& instance) const;
@@ -144,11 +129,8 @@ public:
                                                LightVertexPtr normals, LightColorPtr colors, const Matrix4& world,
                                                const Matrix4& view, Material* material) const;
 
-    virtual int __cdecl Slot4() const override;
-    virtual int __cdecl Slot5() const override;
-
-    void __cdecl SetLightDirection(const Vector3& direction);
-    const Vector3& __cdecl GetLightDirection() const;
+    void __cdecl SetLightDirection(const Vector3& direction) override;
+    const Vector3& __cdecl GetLightDirection() const override;
 
 protected:
     void __cdecl InitInstance(ParallelLight& instance) const;
@@ -211,11 +193,8 @@ public:
     virtual void __cdecl SelfRotate(const Matrix3& rotation);
     virtual void __cdecl SelfRotate(const Quaternion& rotation);
 
-    virtual int __cdecl Slot4() const override;
-    virtual int __cdecl Slot5() const override;
-
-    void __cdecl SetLightDirection(const Vector3& direction);  // empty, the virtual export aliases this
-    const Vector3& __cdecl GetLightDirection() const;
+    void __cdecl SetLightDirection(const Vector3& direction) override;
+    const Vector3& __cdecl GetLightDirection() const override;
 
     void __cdecl SetTexture(const AutoReference<Texture>& texture);
     const AutoReference<Texture>& __cdecl GetTexture() const;

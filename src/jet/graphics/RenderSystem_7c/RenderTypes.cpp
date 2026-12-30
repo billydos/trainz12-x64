@@ -222,10 +222,14 @@ void DisplayLight::BatchCalculateDiffuse(Display*, int, VertexItemPtr<Vector3, V
                                          const Matrix4&, const Matrix4&, Material*) const
 {
 }
-int DisplayLight::Slot2() const { return 0; }
-int DisplayLight::Slot3() const { return 0; }
-int DisplayLight::Slot4() const { return 0; }
-int DisplayLight::Slot5() const { return 0; }
+
+// 0x1dec0: all four base slots clear EAX, including the two reference returns.
+#define DISPLAY_LIGHT_ZERO { __asm xor eax, eax __asm ret }
+__declspec(naked) void __cdecl DisplayLight::SetLightPosition(const Vector3&) DISPLAY_LIGHT_ZERO
+__declspec(naked) const Vector3& __cdecl DisplayLight::GetLightPosition() const DISPLAY_LIGHT_ZERO
+__declspec(naked) void __cdecl DisplayLight::SetLightDirection(const Vector3&) DISPLAY_LIGHT_ZERO
+__declspec(naked) const Vector3& __cdecl DisplayLight::GetLightDirection() const DISPLAY_LIGHT_ZERO
+#undef DISPLAY_LIGHT_ZERO
 
 bool DisplayLight::operator==(const DisplayLight& o) const
 {
@@ -244,15 +248,20 @@ DisplayLight& DisplayLight::operator=(const DisplayLight& o)
 void DisplayLight::InitInstance(DisplayLight& o) const
 {
     o.type = type;
-    o.ambient = ambient;
-    o.diffuse = diffuse;
-    o.specular = specular;
-    o.constantAttenuation = constantAttenuation;
-    o.linearAttenuation = linearAttenuation;
-    o.quadraticAttenuation = quadraticAttenuation;
-    o.spotExponent = spotExponent;
-    o.spotCutoff = spotCutoff;
-    o.range = range;
+    // 0xb8f0 / 0xbae0 / 0xbde0: copying the 18 floats through x87 quiets signalling NaNs.
+    const Color* src = &ambient;
+    Color* dst = &o.ambient;
+    __asm {
+        mov eax, src
+        mov edx, dst
+        xor ecx, ecx
+    copyField:
+        fld dword ptr [eax + ecx]
+        fstp dword ptr [edx + ecx]
+        add ecx, 4
+        cmp ecx, 48h
+        jb copyField
+    }
 }
 
 DLightTypes DisplayLight::GetLightType() const { return type; }

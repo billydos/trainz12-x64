@@ -174,6 +174,7 @@ void GenericShader_clear_display_state(const void*, Display*);
 void GenericShader_bind(void*, Display*, ViewPort*, unsigned int);
 void GenericShader_unbind(void*, Display*, ViewPort*, unsigned int);
 bool supported_AutoTex(const void*, Display*, PString*);
+bool supported_Reflective(const void*, Display*, PString*);
 void InitOneTextureFields(void*, MaterialManager*);
 unsigned int Reflective_get_num_passes(const void*);
 void Reflective_change_tex_gen(const void*, Display*, bool);
@@ -821,7 +822,10 @@ Material* __cdecl MVHSelectMaterialPlugin::CreateInstance(MaterialManager* manag
     return static_cast<Material*>(material);
 }
 
-bool __cdecl MVHSelectMaterialPlugin::IsSupported(Display*, PString&) { return true; }
+bool __cdecl MVHSelectMaterialPlugin::IsSupported(Display* display, PString& reason)
+{
+    return U5a2::supported_Reflective(this, display, &reason);
+}
 
 // Reflective/Gloss: the one-texture caches plus two context stages {+0x38/+0x3c, count +0x34, display +0x58}.
 void __cdecl ReflectiveMaterialPlugin::CreatePluginResources(RenderKernel* kernel) const
@@ -847,9 +851,7 @@ Material* __cdecl ReflectiveMaterialPlugin::CreateInstance(MaterialManager* mana
 
 bool __cdecl ReflectiveMaterialPlugin::IsSupported(Display* display, PString& reason)
 {
-    if (Slot<bool>(display, 0x1c, 1)) return true;
-    reason = OneTextureMaterial::UNDECORATED_TYPE;
-    return false;
+    return U5a2::supported_Reflective(this, display, &reason);
 }
 
 void __cdecl GlossMaterialPlugin::CreatePluginResources(RenderKernel* kernel) const
