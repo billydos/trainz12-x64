@@ -1,15 +1,18 @@
-// RenderOpenGL_7c: standalone texture and static buffer checks over a real GL context.
+// RenderOpenGL_7c: texture, indexed draw and CgFX checks over a real WGL context.
 #include "DisplayObject.h"
 #include "DisplayTextureOpenGL.h"
 #include "StaticBufferOpenGL.h"
 
 #include <jet/Bitmap.h>
+#include <jet/GfxLanguage.h>
 #include <jet/RenderSystem.h>
 #include <jet/VCall.h>
 
 #include <windows.h>
 
 #include <cstdio>
+#include <cstring>
+#include <memory>
 
 using namespace Jet;
 
@@ -269,7 +272,103 @@ static bool CheckStaticDraw()
     return uploaded && drawn && vertexReleased && indexReleased && glGetError() == GL_NO_ERROR;
 }
 
-int main()
+using CGparameter = struct _CGparameter*;
+extern "C" int cgGetParameterValuefr(CGparameter, int, float*);
+extern "C" CGparameter cgGetArrayParameter(CGparameter, int);
+
+static CGparameter Parameter(CGShaderConstant* constant)
+{
+    return reinterpret_cast<CGparameter*>(constant)[1];  // 61388: CGparameter immediately follows the vptr.
+}
+
+static bool CheckEffect(CGShaderLoader& loader, const char* file)
+{
+    const char* defines[] = {"ELEMENTS", "3", nullptr};
+    if (loader.LoadEffect(nullptr, defines) || loader.LoadEffect(file, nullptr) ||
+        loader.CreateTechnique("Draw") || loader.CreateConstant("value")) return false;
+    if (!loader.LoadEffect(file, defines)) {
+        std::puts("Cg effect failed to load");
+        return false;
+    }
+    bool ok = !loader.LoadEffect(file, defines) && !loader.GetShader("missing") &&
+              !loader.GetShaderConstant("missing");
+    auto* technique = loader.GetShader("Draw");
+    auto* value = loader.GetShaderConstant("value");
+    auto* points = loader.GetShaderConstant("points");
+    auto* matrices = loader.GetShaderConstant("matrices");
+    auto* matrix = loader.GetShaderConstant("transform");
+    ok = ok && technique && technique->IsValid() && technique == loader.GetShader("Draw") &&
+         value && value->IsValid() && value == loader.GetShaderConstant("value") && points && matrices && matrix;
+    if (!ok) std::printf("Cg lookup failed: %s\n", static_cast<const char*>(loader.GetLastError()));
+    if (ok) {
+        float data[32]{}, actual[16]{};
+        for (int i = 0; i < 32; ++i) data[i] = static_cast<float>(i + 1);
+        auto matches = [&](const char* name, CGparameter param, int n, int first = 0, bool columnMajor = false) {
+            const int read = cgGetParameterValuefr(param, n, actual);
+            for (int i = 0; i < n; ++i) {
+                const int src = first + (columnMajor ? 4 * (i % 4) + i / 4 : i);
+                if (read != n || actual[i] != data[src]) {
+                    std::printf("Cg %s: read=%d/%d, [%d]=%g expected=%g\n", name, read, n, i, actual[i], data[src]);
+                    return false;
+                }
+            }
+            return true;
+        };
+        ok = value->Set4f(1, 2, 3, 4) && matches("float4", Parameter(value), 4);
+        ok &= points->SetArray3f(data, 1, 2) && matches("float3[2]", cgGetArrayParameter(Parameter(points), 2), 3);
+        ok &= matrix->SetMatrix4x4(data) && matches("column", Parameter(matrix), 16, 0, true);
+        ok &= matrix->SetMatrix4x4Transpose(data) && matches("row", Parameter(matrix), 16);
+        auto* element = cgGetArrayParameter(Parameter(matrices), 1);
+        ok &= matrices->SetMatrix4x4Index(data, 1) && matches("column[1]", element, 16, 0, true);
+        // The bundled cg.dll (RVA 0x1ca1c) advances the source by first * matrix size too.
+        ok &= matrices->SetMatrix4x4Array(data, 1, 1) && matches("row[1]", element, 16, 16);
+        glDisable(GL_BLEND);
+        if (technique->BeginPass()) {
+            const bool began = glIsEnabled(GL_BLEND);
+            glDisable(GL_BLEND);
+            const bool applied = technique->ApplyPass() && glIsEnabled(GL_BLEND);
+            const bool ended = technique->EndPass() && !glIsEnabled(GL_BLEND);
+            if (!began || !applied || !ended) std::printf("Cg blend: begin=%d apply=%d end=%d\n", began, applied, ended);
+            ok &= began && applied && ended;
+        } else {
+            std::puts("Cg pass failed to start");
+            ok = false;
+        }
+    }
+    loader.Release();
+    loader.UnloadEffect();
+    return ok;
+}
+
+static bool CheckCg(bool retail)
+{
+    std::unique_ptr<CGShaderLoader> loader;
+    if (retail) {
+        const auto module = reinterpret_cast<unsigned char*>(LoadLibraryA(".\\RenderOpenGL_7c_orig.dll"));
+        if (!module || *reinterpret_cast<void**>(module + 0x2d09c + 0x154) != module + 0xb680) return false;
+        loader.reset(reinterpret_cast<CGShaderLoader*(__cdecl*)(void*)>(module + 0xb680)(nullptr));
+    } else {
+        auto* display = static_cast<Display*>(CreateDisplayObject(true));
+        if (!display) return false;
+        loader.reset(VCall<CGShaderLoader*>(display, 0x154));
+        DestroyDisplayObject(display);
+    }
+    char tmp[MAX_PATH], file[MAX_PATH];
+    const auto length = GetTempPathA(MAX_PATH, tmp);
+    if (!loader || !length || length >= MAX_PATH || !GetTempFileNameA(tmp, "jet", 0, file)) return false;
+    const char effect[] =
+        "#if !defined(SPEEDTREE_VERTEX_PROFILE) || !defined(SPEEDTREE_PIXEL_PROFILE)\n#error profiles\n#endif\n"
+        "float4 value; float3 points[ELEMENTS]; float4x4 matrices[ELEMENTS]; float4x4 transform;\n"
+        "technique Draw { pass P { BlendEnable = true; } }\n";
+    bool ok = false;
+    if (FILE* f = std::fopen(file, "wb")) {
+        const bool wrote = std::fputs(effect, f) >= 0;
+        ok = std::fclose(f) == 0 && wrote && CheckEffect(*loader, file);
+    }
+    return DeleteFileA(file) && ok;
+}
+
+int main(int argc, char** argv)
 {
     if (!CheckStaticBuffer(2) || !CheckStaticBuffer(4) || !CheckStaticBuffer(8)) return 2;
     TestContext context;
@@ -281,6 +380,9 @@ int main()
     const bool flat = CheckTexture(0);
     const bool cube = CheckTexture(1);
     const bool line = CheckTexture(3);
+    const bool retail = argc == 2 && !std::strcmp(argv[1], "--retail-cg");
+    const bool cg = CheckCg(retail);
+    std::printf("CgFX (%s): %s\n", retail ? "retail" : "local", cg ? "ok" : "FAILED");
     context.Destroy();
-    return buffers && flat && cube && line ? 0 : 3;
+    return buffers && flat && cube && line && cg ? 0 : 3;
 }

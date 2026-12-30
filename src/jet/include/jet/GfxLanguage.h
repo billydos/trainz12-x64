@@ -851,11 +851,11 @@ public:
     CGShaderTechnique();
     CGShaderTechnique(const CGShaderTechnique& o);
     CGShaderTechnique& operator=(const CGShaderTechnique& o);
-    virtual int __cdecl Slot0();  // 0..4: the API module's
-    virtual int __cdecl Slot1();
-    virtual int __cdecl Slot2();
-    virtual int __cdecl Slot3();
-    virtual int __cdecl Slot4();
+    virtual bool __cdecl BeginPass();
+    virtual bool __cdecl EndPass();
+    virtual bool __cdecl ApplyPass();
+    virtual bool __cdecl Slot3();
+    virtual int __cdecl IsValid();
     JET_HEAP_OBJECT
 
 protected:
@@ -873,15 +873,15 @@ public:
     virtual bool __cdecl Set2f(float x, float y) const;
     virtual bool __cdecl Set3f(float x, float y, float z) const;
     virtual bool __cdecl Set4f(float x, float y, float z, float w) const;
-    virtual bool __cdecl SetArray1f(const float* v, int first, int count) const;
-    virtual bool __cdecl SetArray3f(const float* v, int first, int count) const;
-    virtual bool __cdecl SetArray4f(const float* v, int first, int count) const;
+    virtual bool __cdecl SetArray1f(const float* v, int count, int first) const;
+    virtual bool __cdecl SetArray3f(const float* v, int count, int first) const;
+    virtual bool __cdecl SetArray4f(const float* v, int count, int first) const;
     virtual bool __cdecl SetMatrix4x4(const float* const m) const;
-    virtual bool __cdecl SetMatrix4x4Array(const float* m, unsigned int first, unsigned int count) const;
-    virtual bool __cdecl SetMatrix4x4Index(const float* const m, unsigned int index) const;
     virtual bool __cdecl SetMatrix4x4Transpose(const float* const m) const;
+    virtual bool __cdecl SetMatrix4x4Index(const float* const m, unsigned int index) const;
+    virtual bool __cdecl SetMatrix4x4Array(const float* m, unsigned int first, unsigned int count) const;
     virtual bool __cdecl SetTexture(DisplayTexture* t) const;
-    virtual int __cdecl Slot12();
+    virtual int __cdecl IsValid();
     JET_HEAP_OBJECT
 
 protected:
@@ -914,9 +914,9 @@ public:
     CGShaderLoader(const CGShaderLoader& o);
     CGShaderLoader& operator=(const CGShaderLoader& o);
     virtual ~CGShaderLoader();  // 0
-    virtual int __cdecl Slot1();
-    virtual int __cdecl Slot2();
-    virtual int __cdecl Slot3();
+    virtual bool __cdecl LoadEffect(const char* path, const char* const* defines);
+    virtual String* __cdecl GetProfile(String* result, int stage);  // Win32 hidden result follows this
+    virtual void UnloadEffect();                                 // thiscall
     virtual CGShaderTechnique* CreateTechnique(const char* name);  // 4 (thiscall): 0 here
     virtual CGShaderConstant* CreateConstant(const char* name);    // 5
 

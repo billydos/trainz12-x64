@@ -132,17 +132,17 @@ target_compile_definitions(WaterSystem_7c PRIVATE JET_WS_BUILD)
 target_link_libraries(WaterSystem_7c PRIVATE "${IMPLIB}/RenderSystem_7c.lib")
 # U9: Water/WaterTiled derive from Render3DCore_7c's Particle; the unit imports those methods by name
 target_link_libraries(WaterSystem_7c PRIVATE "${IMPLIB}/Render3DCore_7c.lib")
-# RenderOpenGL_7c: the OpenGL backend; no static imports from its renamed original yet
-target_link_libraries(RenderOpenGL_7c PRIVATE "${IMPLIB}/RenderSystem_7c.lib" "${IMPLIB}/Kernel_7c.lib" "${IMPLIB}/KernelStandard_7c.lib" opengl32 glu32)
-
 # Exercise the same private display and buffer slots as the DLL in a real GL context.
 file(GLOB rogl_sources CONFIGURE_DEPENDS graphics/RenderOpenGL_7c/*.cpp)
 add_executable(rogl_texture_smoke tests/rogl_texture_smoke.cpp ${rogl_sources})
 target_include_directories(rogl_texture_smoke PRIVATE include graphics/RenderOpenGL_7c)
 target_compile_options(rogl_texture_smoke PRIVATE /EHsc /GR /Zc:wchar_t- /Zp8)
 target_compile_definitions(rogl_texture_smoke PRIVATE _CRT_SECURE_NO_WARNINGS)
-target_link_libraries(rogl_texture_smoke PRIVATE "${IMPLIB}/RenderSystem_7c.lib" "${IMPLIB}/KernelStandard_7c.lib"
-                      "${IMPLIB}/Kernel_7c.lib" opengl32 glu32)
+foreach(target RenderOpenGL_7c rogl_texture_smoke)
+    target_link_libraries(${target} PRIVATE "${IMPLIB}/RenderSystem_7c.lib" "${IMPLIB}/Kernel_7c.lib"
+                          "${IMPLIB}/KernelStandard_7c.lib" "${IMPLIB}/cg.lib" "${IMPLIB}/cgGL.lib"
+                          opengl32 glu32)
+endforeach()
 
 # the map lets the diff tests find the parsers' internal entry points (RsTest*)
 target_link_options(RenderSystem_7c PRIVATE /MAP)

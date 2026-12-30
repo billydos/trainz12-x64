@@ -10,6 +10,7 @@
 #include "DisplayTextureOpenGL.h"
 #include "OpenGLExtensions.h"
 #include "RenderOpenGLTypes.h"
+#include "ShaderLoaderOpenGL.h"
 #include "StaticBufferOpenGL.h"
 
 #include <jet/Geometry.h>
@@ -18,7 +19,6 @@
 #include <jet/Plugin.h>
 #include <jet/RenderSystem.h>
 #include <jet/RenderTypes.h>
-#include "ShaderLoaderStub.h"
 
 #include <jet/Window.h>
 
@@ -1272,11 +1272,9 @@ extern "C" bool __cdecl SlotReadDepth(void*, const Jet::Rect* area, void* destin
 
 extern "C" void* __cdecl SlotDescriptor(void* self) { return Bytes(self) + kDescriptorOffset; }
 
-// 0x154: the display makes the effect loader the game's shader path asks for. This backend runs fixed-function
-// GL, so the loader hands out technique/constant objects that accept every value and apply nothing.
 extern "C" void* __cdecl SlotCreateShaderLoader(void*)
 {
-    return CreateShaderLoaderStub();
+    return CreateShaderLoaderOpenGL();
 }
 
 extern "C" void __cdecl SlotCreateVertexType(void* self, int id)

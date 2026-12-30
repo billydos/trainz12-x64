@@ -325,11 +325,25 @@ CGShaderTechnique::CGShaderTechnique() {}
 CGShaderTechnique::CGShaderTechnique(const CGShaderTechnique&) {}
 CGShaderTechnique& CGShaderTechnique::operator=(const CGShaderTechnique&) { return *this; }
 CGShaderTechnique::~CGShaderTechnique() {}
-int __cdecl CGShaderTechnique::Slot0() { return 0; }
-int __cdecl CGShaderTechnique::Slot1() { return 0; }
-int __cdecl CGShaderTechnique::Slot2() { return 0; }
-int __cdecl CGShaderTechnique::Slot3() { return 0; }
-int __cdecl CGShaderTechnique::Slot4() { return 0; }
+// The base slots share RVA 0x1dec0 (zero all of EAX); the GL overrides return only AL.
+#if defined(_M_IX86)
+#define CG_BASE_ZERO { __asm xor eax, eax __asm ret }
+__declspec(naked) bool __cdecl CGShaderTechnique::BeginPass() CG_BASE_ZERO
+__declspec(naked) bool __cdecl CGShaderTechnique::EndPass() CG_BASE_ZERO
+__declspec(naked) bool __cdecl CGShaderTechnique::ApplyPass() CG_BASE_ZERO
+__declspec(naked) bool __cdecl CGShaderTechnique::Slot3() CG_BASE_ZERO
+__declspec(naked) bool __cdecl CGShaderLoader::LoadEffect(const char*, const char* const*) CG_BASE_ZERO
+__declspec(naked) void CGShaderLoader::UnloadEffect() CG_BASE_ZERO
+#undef CG_BASE_ZERO
+#else
+bool __cdecl CGShaderTechnique::BeginPass() { return false; }
+bool __cdecl CGShaderTechnique::EndPass() { return false; }
+bool __cdecl CGShaderTechnique::ApplyPass() { return false; }
+bool __cdecl CGShaderTechnique::Slot3() { return false; }
+bool __cdecl CGShaderLoader::LoadEffect(const char*, const char* const*) { return false; }
+void CGShaderLoader::UnloadEffect() {}
+#endif
+int __cdecl CGShaderTechnique::IsValid() { return 0; }
 
 CGShaderConstant::CGShaderConstant() {}
 CGShaderConstant::CGShaderConstant(const CGShaderConstant&) {}
@@ -343,11 +357,11 @@ bool __cdecl CGShaderConstant::SetArray1f(const float*, int, int) const { return
 bool __cdecl CGShaderConstant::SetArray3f(const float*, int, int) const { return false; }
 bool __cdecl CGShaderConstant::SetArray4f(const float*, int, int) const { return false; }
 bool __cdecl CGShaderConstant::SetMatrix4x4(const float* const) const { return false; }
+bool __cdecl CGShaderConstant::SetMatrix4x4Transpose(const float* const) const { return false; }
 bool __cdecl CGShaderConstant::SetMatrix4x4Array(const float*, unsigned int, unsigned int) const { return false; }
 bool __cdecl CGShaderConstant::SetMatrix4x4Index(const float* const, unsigned int) const { return false; }
-bool __cdecl CGShaderConstant::SetMatrix4x4Transpose(const float* const) const { return false; }
 bool __cdecl CGShaderConstant::SetTexture(DisplayTexture*) const { return false; }
-int __cdecl CGShaderConstant::Slot12() { return 0; }
+int __cdecl CGShaderConstant::IsValid() { return 0; }
 
 // ---------------------------------------------------------------------------------------------------------------
 // CGShaderLoader
@@ -391,9 +405,7 @@ CGShaderLoader::~CGShaderLoader()
     Destroy(techniques);
 }
 
-int __cdecl CGShaderLoader::Slot1() { return 0; }
-int __cdecl CGShaderLoader::Slot2() { return 0; }
-int __cdecl CGShaderLoader::Slot3() { return 0; }
+String* __cdecl CGShaderLoader::GetProfile(String*, int) { return nullptr; }
 CGShaderTechnique* CGShaderLoader::CreateTechnique(const char*) { return nullptr; }
 CGShaderConstant* CGShaderLoader::CreateConstant(const char*) { return nullptr; }
 
