@@ -89,13 +89,14 @@ function Save-Log($Path, $Name, $Marker) {
     return [bool](Get-Content "$out\$Name.log" -Tail 10 | Select-String $Marker)
 }
 
-function Test-GameException($Path, $ProcessId, $Since) {
+function Save-GameException($Path, $ProcessId, $Since, $Destination) {
     if (!(Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
     if ((Get-Item -LiteralPath $Path).LastWriteTimeUtc -lt $Since) { return $false }
     Assert-Local $Path
     $reader = [IO.BinaryReader]::new([IO.File]::OpenRead($Path))
     try {
-        if ($reader.ReadUInt32() -ne 0x504d444d) { return $false }
+        if ($reader.BaseStream.Length -lt 4 -or $reader.ReadUInt32() -ne 0x504d444d) { return $false }
+        if ($reader.BaseStream.Length -lt 32) { throw 'Truncated minidump header' }
         $reader.BaseStream.Position = 8
         $count = $reader.ReadUInt32()
         $directory = $reader.ReadUInt32()
@@ -107,14 +108,75 @@ function Test-GameException($Path, $ProcessId, $Since) {
             $kind = $reader.ReadUInt32()
             $size = $reader.ReadUInt32()
             $offset = $reader.ReadUInt32()
+            if ([long]$offset + $size -gt $reader.BaseStream.Length) { throw 'Truncated minidump stream' }
             if ($kind -eq 6 -and $size -ge 168) { $exception = $true }
             if ($kind -eq 15 -and $size -ge 12) {
                 $reader.BaseStream.Position = $offset + 4
                 $matching = ($reader.ReadUInt32() -band 1) -and ($reader.ReadUInt32() -eq $ProcessId)
             }
         }
-        return $exception -and $matching
+        if (!$exception -or !$matching) { return $false }
+        # Copy the same file we checked. Never replace an earlier capture or modify TEMP.
+        $reader.BaseStream.Position = 0
+        $file = [IO.File]::Open("$Destination.part", 'CreateNew', 'Write', 'None')
+        try {
+            try { $reader.BaseStream.CopyTo($file) } finally { $file.Dispose() }
+            [IO.File]::Move("$Destination.part", $Destination)
+        } finally {
+            [IO.File]::Delete("$Destination.part")
+        }
+        return $true
     } finally { $reader.Dispose() }
+}
+
+function Close-GameReport($GameProcess, $ReporterPath) {
+    $reporters = @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($GameProcess.Id) AND Name='XCrashReport.exe'" |
+        Where-Object ExecutablePath -eq $ReporterPath)
+    if (!$reporters.Count) { return 'absent' }
+    if ($reporters.Count -ne 1) { return 'ambiguous' }
+    $child = $reporters[0]
+    $process = Get-Process -Id $child.ProcessId -ErrorAction SilentlyContinue
+    if (!$process) { return 'exited' }
+    try {
+        [void]$process.Handle
+        # WMI timestamps have microsecond resolution. Reject stale or reused PIDs.
+        if ($process.Path -ne $ReporterPath -or $process.StartTime -lt $GameProcess.StartTime -or
+            $process.StartTime -gt $GameProcess.ExitTime -or
+            [Math]::Abs(($process.StartTime - $child.CreationDate).Ticks) -ge 10) { return 'unverified' }
+        Assert-Local $ReporterPath
+        if (!('TrainzLab.Report' -as [type])) {
+            Add-Type -Namespace TrainzLab -Name Report -MemberDefinition @'
+[DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr w, out uint pid);
+[DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string name);
+[DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr w);
+[DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr w);
+[DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr SendMessageTimeout(IntPtr w, uint msg, IntPtr n, System.Text.StringBuilder text, uint flags, uint ms, out IntPtr result);
+[DllImport("user32.dll")] static extern bool PostMessageW(IntPtr w, uint msg, IntPtr wp, IntPtr lp);
+
+public static bool Decline(System.Diagnostics.Process p) {
+    IntPtr dialog = p.MainWindowHandle;
+    uint pid;
+    if (dialog == IntPtr.Zero || p.MainWindowTitle != "Trainz" ||
+        GetWindowThreadProcessId(dialog, out pid) == 0 || pid != p.Id) return false;
+    // GetWindowText cannot read another process's controls. Never use the default button.
+    IntPtr button = IntPtr.Zero;
+    while ((button = FindWindowEx(dialog, button, "Button", null)) != IntPtr.Zero) {
+        var text = new System.Text.StringBuilder(64);
+        IntPtr length;
+        if (GetWindowThreadProcessId(button, out pid) != 0 && pid == p.Id &&
+            SendMessageTimeout(button, 0x000d, (IntPtr)text.Capacity, text, 2, 500, out length) != IntPtr.Zero &&
+            text.ToString() == "Don't Send" && IsWindowVisible(button) && IsWindowEnabled(button) &&
+            !p.HasExited && GetWindowThreadProcessId(button, out pid) != 0 && pid == p.Id)
+            return PostMessageW(button, 0x00f5, IntPtr.Zero, IntPtr.Zero); // BM_CLICK
+    }
+    return false;
+}
+'@
+        }
+        if (!$process.WaitForInputIdle(5000) -or ![TrainzLab.Report]::Decline($process)) { return 'unverified' }
+        if (!$process.WaitForExit(5000)) { return 'still-open' }
+        return 'declined'
+    } finally { $process.Dispose() }
 }
 
 function Read-Frames($Path, $ProcessId) {
@@ -170,6 +232,19 @@ try {
             if ($gameModules) { "Observed $renderer in PID $($trainz.Id)" }
         }
     } until ($trainz.WaitForExit(1000))
+    $report = $null
+    try { $gameException = Save-GameException "$env:TEMP\CRASH.DMP" $trainz.Id $started "$out\primary.dmp" }
+    catch {
+        $gameException = $null
+        $report = 'dump-error'
+        Write-Warning "Could not verify or save CRASH.DMP: $_"
+    }
+    if ($gameException) {
+        Write-Warning "Trainz PID=$($trainz.Id) exception saved in $out\primary.dmp"
+        try { $report = Close-GameReport $trainz "$bin\XCrashReport.exe" }
+        catch { $report = 'error'; Write-Warning $_ }
+        if ($report -notin 'declined','absent','exited') { Write-Warning "Crash reporter: $report" }
+    }
 } finally {
     if ($monitor -and !$monitor.WaitForExit(5000)) {
         Start-Process $PresentMon -ArgumentList "--session_name $session --terminate_existing_session" -WindowStyle Hidden -Wait
@@ -178,7 +253,7 @@ try {
 }
 $result = [ordered]@{
     trainzExit = $trainz.ExitCode; gameModules = $gameModules
-    gameException = Test-GameException "$env:TEMP\CRASH.DMP" $trainz.Id $started
+    gameException = $gameException; crashReport = $report
     gameEnd = Save-Log "$game\JetLog.txt" trainz '^End\.$'
     daemonPid = $daemon.Id; daemonExit = $null; daemonModules = $dbModules; daemonEnd = $false
 }
@@ -187,7 +262,7 @@ if ($daemon) {
     $result.daemonExit = $daemon.ExitCode
     $result.daemonEnd = Save-Log "$bin\JetLog.txt" TADDaemon 'Terminating\.\.\.'
 }
-$result.cleanShutdown = !$result.gameException -and $null -ne $result.trainzExit -and $result.trainzExit -eq 0 -and
+$result.cleanShutdown = $false -eq $result.gameException -and $null -ne $result.trainzExit -and $result.trainzExit -eq 0 -and
     $null -ne $result.daemonExit -and $result.daemonExit -eq 0 -and $result.gameEnd -and $result.daemonEnd
 $verified = $gameModules -and $dbModules -and $result.cleanShutdown
 if ($PresentMon) {

@@ -207,9 +207,12 @@ presentation check, not scene correctness. Read the actual frame and the exit co
 PresentMon is PID-filtered and limited to 20 minutes, independently of load time. If ETW access
 is denied, check `presentmon.err` and the current Windows logon token; do not elevate the game.
 Missing telemetry fails a measured run even when both processes exit normally.
-`gameException` rejects a fresh `%TEMP%\CRASH.DMP` only when its minidump PID matches
-the recorded game and it has an exception stream. A later exit code of zero does not
-cancel that failure. Preserve a matching dump privately before the next game launch.
+On exit the lab checks `%TEMP%\CRASH.DMP` for a fresh exception stream and the recorded
+Trainz PID. A match is saved as `run-<id>\primary.dmp` **before** dismissing the report.
+`gameException` fails the run even if Trainz exits with code zero. `crashReport: declined`
+means the lab verified its own child `bin\XCrashReport.exe`, clicked **Don't Send** and
+observed its exit. An unrelated process, unrecognized button or ambiguous dialog is left
+alone. No report is sent. Check the warning and `result.json` if a window remains.
 
 On a crash, match the process ID and time in `start.json` to the lab executable path in Windows
 Application Error and any existing local WER dump. Do not enable global dump collection. To compare
