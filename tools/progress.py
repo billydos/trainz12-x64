@@ -190,10 +190,10 @@ def block():
         "|---|---:|---:|---:|---|",
         *rows,
         "",
-        "Local exports do not guarantee a standalone module. [Render3DCore_7c](notes/agents/cutover.md) "
-        "runs without its original DLL on the Win32 test bench. Local OpenGL renders textured terrain "
-        "on Elevated Railroad; distant scenery still differs. DirectX 9 still needs its original display "
-        "plugin. See the [graphics checks](notes/Graphics.md).",
+        "Local exports measure ownership, not behavioral parity. The Win32 DirectX 9 display and Foundation "
+        "ran Elevated Railroad without their original DLLs. Extension passed standalone plugin tests, but "
+        "was not loaded by that session. OpenGL still differs in distant scenery. "
+        "See the [graphics checks](notes/Graphics.md).",
         "",
         "</details>",
         END,

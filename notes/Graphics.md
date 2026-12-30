@@ -1,37 +1,35 @@
-# Partial graphics modules (build 61388)
+# Graphics modules (build 61388)
 
-Win32 Release, 2026-12-30. Four of eight graphics modules remain partial. The [progress
-table](../README.md) measures original function sizes behind local exports, not the percentage
-of a route or renderer that works. In particular, DX9's one remaining export registers the
-backend and reaches most of its private code.
+Win32 Release, 2026-12-31. DirectX 9, Foundation and Extension run without their
+renamed originals. All three pass export/import and thunk checks. The [progress
+table](../README.md) measures code ownership, not behavioral or visual parity.
+OpenGL remains conservatively marked partial.
 
 ## Win32 fixture
 
 Generate one TSV per original DLL with `python tools/dump_exports.py <dll> <out.tsv> <undname.exe>`.
-Use the same [build configuration](../README.md) as the other Jet targets. Build the needed
-DLLs and tests by name; no game installation changes are required.
+Stage the shadow and haze programs with `python -I tools/extract_graphics_programs.py <game-bin> <EXPORTS>`
+before building. The generator verifies each NUL-terminated input. Keep the output with
+the other private [build inputs](../README.md), outside Git.
 
-For comparison, copy the fresh DLL and EXE into an isolated fixture with the matching
-`<module>_orig.dll` and its dependencies. Run from that directory:
+For comparison, copy the fresh DLLs, matching maps, tests and `plugins.ini` into an
+isolated fixture with the three `<module>_orig.dll` controls and their dependencies.
+Run each probe in its own process from that directory:
 
 ```powershell
+Get-ChildItem .\diff_r3df_*.exe, .\diff_r3de_*.exe, .\diff_rdx9_*.exe |
+    Where-Object BaseName -notin 'diff_r3df_bone','diff_r3df_mesh','diff_r3df_shadow' |
+    ForEach-Object { & $_.FullName .; if ($LASTEXITCODE) { throw $_.Name } }
 .\diff_r3df_bone.exe . 500
 .\diff_r3df_mesh.exe . 500
 .\diff_r3df_shadow.exe . 200
-.\diff_r3de_fly.exe .
-.\diff_rdx9_texture.exe .
 .\diff_rdx9_texture.exe . autogen
-.\diff_rdx9_readback.exe .
-.\diff_rdx9_resources.exe .
-.\diff_rdx9_caps.exe .
-.\diff_rdx9_formats.exe .
 .\diff_rdx9_formats.exe . reverse
 .\diff_rdx9_formats.exe . all
-.\diff_rdx9_frame.exe .
-.\rogl_texture_smoke.exe --retail-cg
+if (Test-Path .\rogl_texture_smoke.exe) { .\rogl_texture_smoke.exe --retail-cg }
 ```
 
-Repeat with local RenderSystem and no `RenderSystem_7c_orig.dll`. The two texture runs are
+Repeat with local RenderSystem and Render3DCore and neither renamed dependency. The two texture runs are
 separate processes because the first texture caches device capabilities. Format support is
 also cached across display initializations: run each format order in a fresh process. Copy
 `RenderDirectX9_7c.map` from the **same link** as the local DLL for the private entry points.
@@ -39,17 +37,18 @@ Upload and readback use the system x86 `d3dx9_42.dll`. The optional `--retail-cg
 selects the original Cg loader for comparison, not a second game backend.
 
 For hardware checks, use another fixture with **no** renamed originals. Run
-`rdx9_texture_smoke.exe` and `rogl_texture_smoke.exe` on an interactive Windows desktop.
-The former uses the map and the rebuilt DX9 DLL, creates a hidden D3D9 HAL device and calls
-the local format, extension, anisotropy, device-check and texture slots. It checks pixels at two mip
-levels of a 2D texture and all six cube faces before and after cloning, verifies device
-binding and checks the final device reference count. It does **not** call the plugin export.
-The latter checks textures, an indexed draw and CgFX in a real WGL context. Keep forwarding
+`graphics_plugins.exe`, `rdx9_texture_smoke.exe` and `rogl_texture_smoke.exe` on an interactive Windows desktop.
+The registry check creates and releases the display, checks casts through its virtual
+base, verifies all 155 slots (29 inherited), looks up six resource factories and creates
+a haze material. The DX9 hardware probe uses a hidden D3D9 HAL device. It checks mip
+levels and cube faces before and after cloning, device binding, back-buffer orientation,
+DXT compression down to 1x1 and the final device reference count.
+The GL probe checks textures, an indexed draw and CgFX in a real WGL context. Keep forwarding
 DLLs out of the [game fixture](agents/cutover.md#repeatable-game-checks).
 
 ## Render3DFoundation
 
-74/1,084 exports local. `InfluenceBone` and `InfluenceMesh` cover hierarchy creation, attachment,
+1,084/1,084 exports local. `InfluenceBone` and `InfluenceMesh` cover hierarchy creation, attachment,
 hardware matrices, software vertex updates and per-array frame caching. Frame zero bypasses
 the cache. The six-slot mesh table and the four `InfluenceDefinition` lifetime operations are
 local. Retail copy construction can share owning arrays; it is not a deep clone. Preserve
@@ -57,31 +56,73 @@ the difference between copying, assignment and `InitInstance` when adding caller
 
 `ShadowVolumeGeom` handles face normals, visibility, extension vectors, edge construction
 and degenerate extrusion triangles, including remaps and temporary-array ownership. Invalid
-negative edge indices are skipped rather than read before the array. Tests use NullRender;
-this is not evidence that in-game shadows match. Next: geometry initialization, volume
-generation and hardware/software shadow callers. The remaining mesh and animation classes
-are not covered by the influence tests.
+negative edge indices are skipped rather than read before the array. The remaining probes cover
+geometry files and configuration, animation timing at both x87 precisions, bone loading,
+volume generation, shadow passes, projectors, LOD, movie textures and tiled playback.
+Shadow scissoring preserves the x87 FOV through `FPTAN`. NullRender and callback tests
+are not real hardware shadow or codec tests.
+
+Intentional safety differences: reject out-of-range frame writes and malformed UV or
+influence reads; use the free shader row for four weights instead of overrunning the store;
+return null on shader creation failure. The ownerless movie overload retains its new
+resource before locking. Otherwise both retail and local resource managers dereference
+a missing database at zero references. The player returns to its initial reference count
+on close. Copying owning geometry, material and animation arrays remains shallow.
 
 ## Render3DExtension
 
-21/186 exports local. `FlyThrough` supports named file resolution, config and spline I/O,
+186/186 exports local. `FlyThrough` supports named file resolution, config and spline I/O,
 copying, looping and stepping. Tests compare file bytes, partial writes and failures as
 well as position and quaternion bits. `AddPoint` and `ResetPointArrays` return immediately
-in the original. `TestRender` and `SetSpeed` are still forwarded; investigate the retail
-negative-index write before replacing the latter. Decal and haze classes remain separate work.
+in the original. `TestRender` attaches a red path and blue aim for each track. `SetSpeed(value, -1)`
+updates the active speed without the subsequent retail write through `paths[-1]`.
+Other tests exercise decal clipping, cache order, both haze materials and their render
+passes. An empty haze track preserves its scale instead of copying uninitialized stack data.
+The entry point registers `haze`, not `onetexhaze`. Elevated Railroad did not load this DLL.
 
 ## RenderDirectX9
 
-40/41 exports local. Descriptor and texture lifetimes, the 21-slot texture table, device
+41/41 exports local. Descriptor and texture lifetimes, the 21-slot texture table, device
 capability cache, format selection, sampler state, registration, mip transfers, cloning and
 ARGB/DXT readback are local. The Win32 `GetMipLevelSize` import uses an explicit result pointer.
 The private display now probes device caps, answers extension queries, picks native or
 fallback formats, runs Begin/EndFrame and handles lost devices, reset and texture-buffer
 recreation. The reset tests compare resource and effect callbacks, draw/present failures
-and COM order against retail. They do not prove a live adapter reset. The missing display
-construction, device creation, window and render paths still prevent a local plugin.
-The remaining `JetGetPluginsRenderDirectX9` forwarder must stay out of the game until the
-private display and its factories are local. No DX9 game run here used this partial DLL.
+and COM order against retail. They do not prove a live adapter reset. The local display
+creates the window device, negotiates modes, submits static and dynamic geometry and
+restores cached state. Save the view matrix at +0x1098 before offscreen rendering:
+without it, only vegetation appeared over the loading picture. The smallest compressed
+mips read only the source extent even when the destination occupies a full 4x4 block.
+
+## Win32 comparison, 2026-12-31
+
+The 35 differential invocations passed with each dependency set. Both vtable checks
+matched all 66 exported tables (1,149 slots). The optional RTTI scan still reports
+seven table locations. DX9 constructs its primary display table at runtime. The five
+buffer manager entries (4, 14, 15, 18, 20) jump through local thunks to the same named
+RenderSystem imports as retail. The other five tables are in the owner DLLs:
+RenderSystem's `Texture` and Render3DCore's `ProjectorCache`, `AlphaBlendCache`,
+`ParticleVisibleBoundingBox` and `RenderSpline`. Their slot counts and targets match
+across module boundaries. Do not treat the
+static RTTI scan as clean, or as proof of all dynamic dispatch.
+
+In the [isolated lab](agents/cutover.md#repeatable-game-checks), `dx9-jet31-04` and
+`dx9-jet31-05` differed only in `RenderDirectX9_7c.dll`. Both used the rebuilt
+Foundation, RenderSystem, Render3DCore and WaterSystem. Compare the stationary
+1280x800 client area before moving. Mean absolute differences per RGB channel on
+fixed regions, in 8-bit levels:
+
+| Region | x, y, width, height | Mean | Maximum |
+|---|---|---:|---:|
+| Depot ground | 944, 482, 114, 88 | 0.0192 | 2 |
+| Building | 905, 355, 210, 157 | 0.0113 | 2 |
+| Track | 451, 374, 130, 263 | 0.0190 | 2 |
+| Train | 632, 416, 179, 187 | 0.0173 | 2 |
+
+Foliage moves even with the train stopped. Keep it out of the static score: the
+tree region (290, 290, 100, 219) differed by 6.08 on average. Simulation time and
+background loading were not synchronized. Compare foliage over sequences, not one
+pixel pair. These samples do not imply whole-scene parity.
 
 ## RenderOpenGL
 

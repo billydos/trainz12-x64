@@ -26,15 +26,15 @@ https://discord.gg/DmqMJGtCZ
 ## 📊 Progress
 
 <!-- progress:start -->
-Measured by code size: a finished module counts whole, a partial one by the code behind the exports that are already ours (`tools/progress.py`, 2026-12-30).
+Measured by code size: a finished module counts whole, a partial one by the code behind the exports that are already ours (`tools/progress.py`, 2026-12-31).
 
 ```
-🌍 Whole game         ██████░░░░░░░░░░░░░░░░░░░░░░░░  18.5 %   6,288 KB left of 7,719
+🌍 Whole game         ███████░░░░░░░░░░░░░░░░░░░░░░░  22.1 %   6,010 KB left of 7,719
 
-🧩 Jet engine         ███████████████████░░░░░░░░░░░  64.8 %     777 KB left of 2,208  11/19 modules
+🧩 Jet engine         ███████████████████████░░░░░░░  77.4 %     499 KB left of 2,208  14/19 modules
   🔧 Engine core      ██████████████████████████████ 100.0 %       0 KB left of   378  4/4 modules
   🎮 Input            ██████████████████████████████ 100.0 %       0 KB left of   103  3/3 modules
-  🎨 Graphics         █████████████████████░░░░░░░░░  70.1 %     405 KB left of 1,355  4/8 modules
+  🎨 Graphics         ███████████████████████████░░░  90.6 %     127 KB left of 1,355  7/8 modules
   🪟 User interface   ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░   0.0 %     354 KB left of   354  0/2 modules
   🐞 Debug            ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░   0.0 %      18 KB left of    18  0/2 modules
 
@@ -73,10 +73,10 @@ Plan steps finished: 9 of 11 (`PORT_PLAN.md`). After the 32-bit replacement come
 | Render2DCore_7c | 17 KB | 167 | 85/85 | ✅ done |
 | RenderSystem_7c | 351 KB | 3,628 | 2687/2687 | ✅ done |
 | Render3DCore_7c | 458 KB | 3,168 | 2500/2500 | ✅ done |
-| Render3DFoundation_7c | 194 KB | 1,453 | 74/1084 | 🟡 partial |
-| Render3DExtension_7c | 38 KB | 326 | 21/186 | 🟡 partial |
+| Render3DFoundation_7c | 194 KB | 1,453 | 1084/1084 | ✅ done |
+| Render3DExtension_7c | 38 KB | 326 | 186/186 | ✅ done |
 | RenderOpenGL_7c | 135 KB | 944 | 51/51 | 🟡 partial |
-| RenderDirectX9_7c | 70 KB | 404 | 40/41 | 🟡 partial |
+| RenderDirectX9_7c | 70 KB | 404 | 41/41 | ✅ done |
 | WaterSystem_7c | 92 KB | 714 | 490/490 | ✅ done |
 | 🪟 **User interface** | | | | |
 | InterfaceSystem_7c | 319 KB | 3,358 | 0/2022 | ⬜ not started |
@@ -91,7 +91,7 @@ Plan steps finished: 9 of 11 (`PORT_PLAN.md`). After the 32-bit replacement come
 | Lexer_7c | 18 KB | 233 | 0/185 | ⬜ not started |
 | DSMoviePlayer_7c | 58 KB | 728 | 0/1 | ⬜ not started |
 
-Local exports do not guarantee a standalone module. [Render3DCore_7c](notes/agents/cutover.md) runs without its original DLL on the Win32 test bench. Local OpenGL renders textured terrain on Elevated Railroad; distant scenery still differs. DirectX 9 still needs its original display plugin. See the [graphics checks](notes/Graphics.md).
+Local exports measure ownership, not behavioral parity. The Win32 DirectX 9 display and Foundation ran Elevated Railroad without their original DLLs. Extension passed standalone plugin tests, but was not loaded by that session. OpenGL still differs in distant scenery. See the [graphics checks](notes/Graphics.md).
 
 </details>
 <!-- progress:end -->

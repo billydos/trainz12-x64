@@ -49,7 +49,7 @@ at every step and catches mistakes while they are small.
   compare.
 - A set of sessions with scripted rolling stock run on both, compared by traces.
 
-## Status (2026-12-30)
+## Status (2026-12-31)
 - Phase 0: done. Phase 1: trainz.exe 65.6% of functions named, 850 TrainzScript natives mapped, Jet SDK 1.0
   headers available as a naming reference.
 - Phase 2, Kernel_7c: **done, 256/256 exports ours**, verified by differential probes and in game (Version,
@@ -77,11 +77,11 @@ at every step and catches mistakes while they are small.
 - Phase 2, Render3DCore_7c: **2500/2500 exports local**. Standalone Win32 checks exercise portal
   traversal, stencil passes, factory registration and animation programs without the original module.
   The shader text is staged once, like export metadata. [Scope and checks](notes/agents/cutover.md).
-- Phase 2, [remaining graphics modules](notes/Graphics.md): Foundation has influence bones,
-  meshes and part of shadow extrusion; Extension has FlyThrough file I/O and stepping.
-  DX9 has textures, private display caps, formats, frame and device/reset paths, not
-  a local display plugin. These three DLLs still have forwarders and belong in the
-  differential fixture, not the game.
+- Phase 2, [graphics](notes/Graphics.md): Foundation (1,084 exports), Extension (186)
+  and DirectX 9 (41) have no remaining forwarders. The local DX9 display and Foundation
+  passed Elevated Railroad driving and shutdown. Extension was exercised through the
+  plugin registry and differential fixtures, not loaded by that route. This is Win32
+  build 61388 evidence, not coverage of all assets or an x64 result.
 
 ## Next steps
 Read `MODLOG.md` first. Refresh the README with `python -I tools/progress.py --write`.
@@ -226,7 +226,7 @@ When export ownership changes, also pass `--exports DIR` with the full set of Je
             NullRender, OpenGL and DirectX 9, then passes an offline driving session
             and clean shutdown. Build-time parser tables and vertex recipes still
             use a pristine DLL; removing that input is a separate build milestone.
-    8e. Render3DCore, Render3DFoundation, RenderOpenGL, then InterfaceSystem, WaterSystem (own inventories).
+    8e. Render3DCore, Render3DFoundation, Render3DExtension, RenderOpenGL, then InterfaceSystem, WaterSystem.
         Render3DCore: [Win32 game checks](notes/agents/cutover.md#in-game-checks-build-61388)
         passed without the renamed original on build 61388: driving and shutdown on retail DX9
         and OpenGL, plus a stationary Moscow-Ramenskoe run on DX9. Final DX9 exits used the TNI
@@ -238,11 +238,11 @@ When export ownership changes, also pass `--exports DIR` with the full set of Je
         menu and Railyard with the retail DLL removed from the lab copy. See
         [WaterSystem](notes/WaterSystem.md) for the later ABI checks and the retail
         uninitialized stack component in the vertex program constants.
-   8f. RenderDirectX9_7c, the launcher's other renderer (d3dx9_42; x64 plan: d3dx9_43).
-       The local texture and format paths passed a real D3D9 device test. Loss/reset
-       and presentation have differential coverage. Next recover device creation,
-       presentation parameters, window lifetime and draw/state slots. Keep the plugin
-       forwarded and out of the game until its whole display path is local.
+   8f. ~~RenderDirectX9_7c, the launcher's other renderer.~~ Win32 cutover 2026-12-31.
+       Local device, display, window, shader and draw paths run without the original DLL.
+       Keep the [HAL and Driver checks](notes/Graphics.md) alongside the loss/reset fixtures.
+       Real adapter loss and full-screen transitions remain unverified. Win32 uses
+       d3dx9_42; x64 plan: d3dx9_43.
    8g. ~~InputDirectX_7c, the DirectInput driver (joysticks, wheels, force feedback through InputSystem's
        ForceEffect). Loaded at the menu but keyboard and mouse come from InputWin32; left out of step 5.~~
        Done 2026-11-24: the whole module is ours (1/1 export, `JetGetPluginsInputDirectX`); the game reaches the
@@ -271,8 +271,9 @@ GenericShader loaded-state and stream selection, and cylinder/tube NaN operand o
 2. Keep the RenderSystem original-first mirror test separate from the local-first U13
    teardown test. Retain the depot ground sample, then isolate the remaining
    differences in distant scenery, texture filtering, fog and lighting.
-3. Exercise the partial graphics modules in differential fixtures only. Do not run
-   a forwarding backend as a replacement in the game.
+3. Use a route that requests haze before claiming in-game Extension coverage. Compare
+   stationary geometry separately from moving foliage and streaming assets. Do not
+   run a forwarding backend as a replacement in the game.
 
 ## Honest scale
 trainz.exe alone is ~6.7 MB of x86 (tens of thousands of functions); with the Jet modules ~9 MB.

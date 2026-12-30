@@ -9,10 +9,10 @@ InputDirectX_7c	1	5
 Render2DCore_7c	85	9109
 RenderSystem_7c	2687	231626
 Render3DCore_7c	2500	374010
-Render3DFoundation_7c	1084	12364
-Render3DExtension_7c	186	5546
+Render3DFoundation_7c	1084	160041
+Render3DExtension_7c	186	26334
 RenderOpenGL_7c	51	8029
-RenderDirectX9_7c	41	8027
+RenderDirectX9_7c	41	8032
 WaterSystem_7c	490	72982
 InterfaceSystem_7c	2022	0
 InterfaceResources_7c	169	0

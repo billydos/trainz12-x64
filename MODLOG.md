@@ -4325,3 +4325,21 @@ numbered audit checklists.
   Both GL runs with the corrected water exited without a game exception.
   Local Driver reached 14 km/h and stopped at 34 m. Two 60-frame sequences
   showed no repeat of the grey overlay. No export or completion changes.
+
+## 2026-12-31 — Win32 graphics cutover
+
+- [DirectX 9, Foundation and Extension](notes/Graphics.md) now own 41/41,
+  1,084/1,084 and 186/186 exports. No forwarders or imports of renamed originals.
+  Correct the `Projector::Draw` signature and pass the vertex-weight flag to the
+  display. Stage the verified shadow and haze programs with the other build inputs.
+- Both dependency sets passed 35 differential runs. Standalone activation creates
+  the DX9 display and a haze material and resolves six Foundation resources without
+  renamed originals. The 66 exported vtables match; the seven private RTTI findings
+  and preserved shallow-copy risks are recorded in the module notes.
+- The first Driver attempt left trees over the loading image and required closing
+  the isolated process. Restoring the cached view matrix fixed the scene. The
+  retail Foundation and DX9 controls and the combined runs then exited normally.
+  Final local Elevated Railroad run: 12 km/h observed, stopped at 33 m, cab and
+  chase views, 60 distinct moving frames, 2,464 D3D9 events, Trainz and TADDaemon
+  exit 0. No save. Restored all 37 baseline DLL hashes. Extension was staged but
+  not observed loaded on the route; its coverage is from the isolated probes.
