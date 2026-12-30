@@ -138,31 +138,24 @@ geometry probes (`u5`, `u7`, `u8`, `u9`).
 
 ### M6 — Cg
 
-`CGShaderLoaderOpenGL` (6), `CGShaderTechniqueOpenGL` (5),
-`CGShaderConstantOpenGL` (14), plus `CG.DLL`/`CGGL.DLL` imports.
-
-- Generate import libs for `cg.dll`/`cgGL.dll` (or resolve their exports
-  dynamically). Cg itself is not reimplemented.
-- Port the loader/technique/constant classes; test the shader paths in game.
+`CGShaderLoaderOpenGL` (6), `CGShaderTechniqueOpenGL` (5 plus deleting destructor)
+and `CGShaderConstantOpenGL` (14) are local. Link the Win32 import libraries for
+the bundled `cg.dll` and `cgGL.dll`. The paired effect test and Elevated Railroad
+exercise the loader. See [remaining scene differences](RenderOpenGL.md#win32-status-2026-12-30).
 
 ### M7 — plugin entry and standalone cutover
 
-- `PluginFactoryOf<DisplayOpenGL, Display>` (4), `JetGetPluginsRenderOpenGL`.
-- Move every remaining export out of the forward list.
-- `python tools/check_exports.py ... --forbid-dll RenderOpenGL_7c_orig.dll`
-  must pass; no `GetModuleHandle("RenderOpenGL_7c_orig")`,
-  `GetProcAddress` or fixed retail RVAs at runtime.
-- Remove `RenderOpenGL_7c_orig.dll` from the lab, launch the game, load a
-  route, run TADDaemon, take screenshots.
-- Only then delete the `_orig` forwarders from the `.def`.
+The plugin and all 51 exports are local. The isolated Driver run with no `_orig`
+DLLs in `bin` passed shutdown, **not** visual parity. Do not equate these gates.
+Keep the retail control separate and do not resolve retail entry points in the DLL.
 
 ## Verification per milestone
 
-1. Build all 9+ modules, `check_exports.py` name/ordinal match.
+1. Build the affected DLLs and direct callers; verify name/ordinal matches with `check_exports.py`.
 2. `check_thunks.py` on the module: no accidental `_orig` re-exports.
 3. `compare_vtables.py` for every switched class vtable.
-4. Proxy + `_orig` in `build-trainz32/game-smoke`: menu, route load, TADDaemon,
-   clean exit; screenshots compared with the retail control.
+4. Use the [isolated lab](agents/cutover.md#repeatable-game-checks), no renamed
+   originals: menu, route load, TADDaemon, clean exit and frames compared with retail.
 5. Texture/geometry/material probes: `u6*`, `u7`, `u8`, `u9` where applicable.
 6. At M2/M4 add a temporary GL call trace (`glViewport`, `glClearColor`,
    `glClear`, draw counts) to compare our display with the retail one.

@@ -4258,3 +4258,28 @@ device references. It is not a standalone display test. The DX9 plugin entry rem
 forwarded. Graphics moved from 68.3% to 70.1% by the existing code-size estimate, still
 4/8 modules complete. Count plan steps only inside the Next steps section, not subsequent
 numbered audit checklists.
+
+### Win32 display, material and Driver checks (61388)
+
+- Render3DCore: preserve the Win32 hidden result and EAX through material texture
+  changes and duplication. WaterSystem: queue FresWave and OneTex via the cache's
+  `Add`, not a direct flush. Correct the U7 probe's factory argument convention.
+  `u4`, `u5a2`, `u5a_rem`, `u5a_final`, `final15`, Water `u7` and `u8a` matched with
+  both RenderSystems. Standalone Render3DCore 299 and Water `u5` 13 passed.
+- [DirectX 9](notes/Graphics.md#renderdirectx9): 1,013 caps initializations and
+  35,455 extension queries; format runs 8,149 / 7,949 / 1,087 checks; 251 frame
+  scenarios and 1,119 COM calls; 5,787 resource trace words; 33,586 texture checks
+  per capability mode and 25 readbacks. No mismatches. HAL 2D and cube passed with
+  zero outstanding device references. Keep the plugin forwarded (40/41).
+- [OpenGL](notes/RenderOpenGL.md#win32-status-2026-12-30): replace the null manager
+  buffers and Cg loader, check indexed geometry, 2,264 texture pixels and CgFX on WGL.
+  All three private Cg tables now match the name audit. The broader RTTI sweep still
+  flags differences. RenderSystem U3 passed 1,000 scenarios on the final build. One
+  earlier invocation faulted on teardown after zero mismatches; cause not established.
+- Elevated Railroad on the combined local Win32 stack: driving, stop, exit without
+  saving, both processes 0, 9,181 PresentMon events and no primary exception. No
+  unknown graphics commands or vertex formats remained. White terrain tiles and
+  mottled train textures still fail visual comparison. The separate retail-OpenGL
+  control faulted in `atioglxx.dll` after showing the scene. The lab now rejects a
+  matching first-fault minidump independently of the final process exit code.
+- No export ownership changes: graphics stays at four complete modules out of eight.

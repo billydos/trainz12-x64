@@ -8,8 +8,8 @@ backend and reaches most of its private code.
 ## Win32 fixture
 
 Generate one TSV per original DLL with `python tools/dump_exports.py <dll> <out.tsv> <undname.exe>`.
-Use the same [build configuration](../README.md) as the other Jet targets. Build the three
-DLLs and their tests by name; no game installation changes are required.
+Use the same [build configuration](../README.md) as the other Jet targets. Build the needed
+DLLs and tests by name; no game installation changes are required.
 
 For comparison, copy the fresh DLL and EXE into an isolated fixture with the matching
 `<module>_orig.dll` and its dependencies. Run from that directory:
@@ -22,21 +22,30 @@ For comparison, copy the fresh DLL and EXE into an isolated fixture with the mat
 .\diff_rdx9_texture.exe .
 .\diff_rdx9_texture.exe . autogen
 .\diff_rdx9_readback.exe .
+.\diff_rdx9_resources.exe .
+.\diff_rdx9_caps.exe .
+.\diff_rdx9_formats.exe .
+.\diff_rdx9_formats.exe . reverse
+.\diff_rdx9_formats.exe . all
+.\diff_rdx9_frame.exe .
+.\rogl_texture_smoke.exe --retail-cg
 ```
 
 Repeat with local RenderSystem and no `RenderSystem_7c_orig.dll`. The two texture runs are
-separate processes because the first texture caches device capabilities. The upload and
-readback paths use the system x86 `d3dx9_42.dll`. Keep the original display used for format
-conversion in the differential fixture only.
+separate processes because the first texture caches device capabilities. Format support is
+also cached across display initializations: run each format order in a fresh process. Copy
+`RenderDirectX9_7c.map` from the **same link** as the local DLL for the private entry points.
+Upload and readback use the system x86 `d3dx9_42.dll`. The optional `--retail-cg` switch
+selects the original Cg loader for comparison, not a second game backend.
 
 For hardware checks, use another fixture with **no** renamed originals. Run
 `rdx9_texture_smoke.exe` and `rogl_texture_smoke.exe` on an interactive Windows desktop.
-The former links the rebuilt DX9 DLL, creates a hidden D3D9 HAL device and supplies display
-callbacks for native format, anisotropy and texture creation. It checks pixels at two mip
+The former uses the map and the rebuilt DX9 DLL, creates a hidden D3D9 HAL device and calls
+the local format, extension, anisotropy, device-check and texture slots. It checks pixels at two mip
 levels of a 2D texture and all six cube faces before and after cloning, verifies device
 binding and checks the final device reference count. It does **not** call the plugin export.
-The latter exercises the OpenGL texture sources in a WGL context. Do not copy forwarding DLLs
-to the [game fixture](agents/cutover.md#repeatable-game-checks).
+The latter checks textures, an indexed draw and CgFX in a real WGL context. Keep forwarding
+DLLs out of the [game fixture](agents/cutover.md#repeatable-game-checks).
 
 ## Render3DFoundation
 
@@ -66,11 +75,15 @@ negative-index write before replacing the latter. Decal and haze classes remain 
 40/41 exports local. Descriptor and texture lifetimes, the 21-slot texture table, device
 capability cache, format selection, sampler state, registration, mip transfers, cloning and
 ARGB/DXT readback are local. The Win32 `GetMipLevelSize` import uses an explicit result pointer.
-The tests cover COM event order and failures, not all adapters, loss/reset or render targets.
+The private display now probes device caps, answers extension queries, picks native or
+fallback formats, runs Begin/EndFrame and handles lost devices, reset and texture-buffer
+recreation. The reset tests compare resource and effect callbacks, draw/present failures
+and COM order against retail. They do not prove a live adapter reset. The missing display
+construction, device creation, window and render paths still prevent a local plugin.
 The remaining `JetGetPluginsRenderDirectX9` forwarder must stay out of the game until the
 private display and its factories are local. No DX9 game run here used this partial DLL.
 
 ## RenderOpenGL
 
 51/51 exports local, but private backend work remains. The [current OpenGL results](RenderOpenGL.md#win32-status-2026-12-30)
-separate WGL pixel checks and the textured game menu from 3D scene acceptance.
+separate WGL checks, Cg command handling and driving from visual parity.

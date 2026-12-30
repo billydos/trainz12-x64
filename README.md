@@ -91,7 +91,7 @@ Plan steps finished: 9 of 11 (`PORT_PLAN.md`). After the 32-bit replacement come
 | Lexer_7c | 18 KB | 233 | 0/185 | ⬜ not started |
 | DSMoviePlayer_7c | 58 KB | 728 | 0/1 | ⬜ not started |
 
-Local exports do not guarantee a standalone module. [Render3DCore_7c](notes/agents/cutover.md) runs without its original DLL on the Win32 test bench. RenderOpenGL_7c still counts as partial because its display backend is incomplete.
+Local exports do not guarantee a standalone module. [Render3DCore_7c](notes/agents/cutover.md) runs without its original DLL on the Win32 test bench. Local OpenGL can run Elevated Railroad, but terrain and rolling stock still differ from retail. DirectX 9 still needs its original display plugin. See the [graphics checks](notes/Graphics.md).
 
 </details>
 <!-- progress:end -->
@@ -135,7 +135,9 @@ directories generated from your game files by `tools/dump_exports.py` and `tools
 to the installed `x86-windows-static-md` directory. Set `ORIG_KS`, `ORIG_IS` and `ORIG_RS` to the original
 `KernelStandard_7c.dll`, `InputSystem_7c.dll` and `RenderSystem_7c.dll` files used for build-time tables.
 For the new graphics targets, include export tables for `Render3DFoundation_7c`,
-`Render3DExtension_7c` and `RenderDirectX9_7c`. Keep game files and generated tables out of Git.
+`Render3DExtension_7c` and `RenderDirectX9_7c`. For Win32 OpenGL also generate `cg.lib` and `cgGL.lib`
+with `tools/gen_implib.py` from the export tables of the game's `cg.dll` and `cgGL.dll`. The
+corresponding 32-bit DLLs must be in the test fixture. Keep game files and generated tables out of Git.
 See the [graphics fixture](notes/Graphics.md#win32-fixture) before testing a partial DLL.
 
 Once per build 61388 fixture, extract the `animatedLit` shader from your unmodified Render3DCore DLL

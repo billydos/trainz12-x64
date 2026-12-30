@@ -62,23 +62,25 @@ at every step and catches mistakes while they are small.
   or recorded (MODLOG "Kernel_7c on x64").
 - Phase 3 deps: x64 builds via vcpkg (OpenAL Soft, OpenSSL 3, libjpeg-turbo, nvtt).
   See steps 6 and 7 for the browser, Cg and SpeedTree decisions.
-- Phase 2, RenderOpenGL_7c: 51/51 exports local. Textured menu with either RenderSystem;
-  3D scenes and private display classes still need verification. See
+- Phase 2, RenderOpenGL_7c: 51/51 exports local. CgFX, indexed drawing and clean
+  Elevated Railroad driving verified; ground and rolling stock still differ from retail. See
   [notes/RenderOpenGL.md](notes/RenderOpenGL.md).
 - Phase 2, RenderSystem_7c U16: private `DisplayNull` + 29-entry format table, bitmap
   resource/factories, shared texture data and local vtables/RTTI are implemented. With zero
   `*_orig*` files in `bin`, the game reaches the route/session page and renders its background
   and route thumbnail. Original-first tests can still activate data mirrors. The combined
   menu and shutdown checks passed on local OpenGL and retail DX9 with corrected TNI.
-  Still open: all `diff_rs_*`, a NullRender game launch and a driving session with clean
-  exit on the combined stack. See [RenderSystem](notes/RenderSystem.md).
+  Elevated Railroad driving and shutdown also passed with all four local graphics
+  modules. Still open: the complete `diff_rs_*` audit and a NullRender game launch.
+  See [RenderSystem](notes/RenderSystem.md).
 - Phase 2, Render3DCore_7c: **2500/2500 exports local**. Standalone Win32 checks exercise portal
   traversal, stencil passes, factory registration and animation programs without the original module.
   The shader text is staged once, like export metadata. [Scope and checks](notes/agents/cutover.md).
 - Phase 2, [remaining graphics modules](notes/Graphics.md): Foundation has influence bones,
   meshes and part of shadow extrusion; Extension has FlyThrough file I/O and stepping.
-  DX9 has descriptor and texture objects, not a local display plugin. These three DLLs still
-  have forwarders and belong in the differential fixture, not the game.
+  DX9 has textures, private display caps, formats, frame and device/reset paths, not
+  a local display plugin. These three DLLs still have forwarders and belong in the
+  differential fixture, not the game.
 
 ## Next steps
 Read `MODLOG.md` first. Refresh the README with `python -I tools/progress.py --write`.
@@ -236,9 +238,10 @@ When export ownership changes, also pass `--exports DIR` with the full set of Je
         [WaterSystem](notes/WaterSystem.md) for the later ABI checks and the retail
         uninitialized stack component in the vertex program constants.
    8f. RenderDirectX9_7c, the launcher's other renderer (d3dx9_42; x64 plan: d3dx9_43).
-       The local texture class passed a real D3D9 device test. Port the private display,
-       format and device/reset paths before switching plugin registration; only then verify
-       the local backend in the game with DirectX selected.
+       The local texture and format paths passed a real D3D9 device test. Loss/reset
+       and presentation have differential coverage. Next recover device creation,
+       presentation parameters, window lifetime and draw/state slots. Keep the plugin
+       forwarded and out of the game until its whole display path is local.
    8g. ~~InputDirectX_7c, the DirectInput driver (joysticks, wheels, force feedback through InputSystem's
        ForceEffect). Loaded at the menu but keyboard and mouse come from InputWin32; left out of step 5.~~
        Done 2026-11-24: the whole module is ours (1/1 export, `JetGetPluginsInputDirectX`); the game reaches the
@@ -265,7 +268,8 @@ GenericShader loaded-state and stream selection, and cylinder/tube NaN operand o
 1. Check remaining live Light, MultiPass and RenderPrimitive tables, and distinguish
    dynamically filled Water plugin slots from real dispatch mismatches.
 2. Keep the RenderSystem original-first mirror test separate from the local-first U13
-   teardown test. Verify the combined OpenGL stack in a 3D scene before renderer acceptance.
+   teardown test. Compare the combined OpenGL stack with retail for terrain, train
+   textures and lighting before renderer acceptance; a clean drive does not suffice.
 3. Exercise the partial graphics modules in differential fixtures only. Do not run
    a forwarding backend as a replacement in the game.
 

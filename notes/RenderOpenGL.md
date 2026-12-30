@@ -36,8 +36,8 @@ The local backend showed the textured main menu in the build 61388 fixture, both
 and after the texture changes below. With local Render3DCore and WaterSystem, changing
 from retail to local RenderSystem did not reproduce the earlier white menu. These runs
 used corrected TNI. The loaded module was RenderOpenGL, even though PresentMon reported
-DXGI. Trainz and TADDaemon exited with code 0. No new Railyard or route result, and the
-earlier white menu has not been attributed to a specific change.
+DXGI. Trainz and TADDaemon exited with code 0. The earlier white menu has not been
+attributed to a specific change.
 
 `rogl_texture_smoke` checks actual uploads and RGB readback in a WGL context: 320 2D
 pixels, 1,920 cube pixels and 24 1D pixels, with no mismatches or GL errors. The bind
@@ -45,9 +45,34 @@ target at +0x58 is distinct from a cube image face. The tests include mip/face l
 partial updates and both Bind slots. The DLL no longer installs a diagnostic exception
 handler or writes draw traces and texture dumps to fixed paths.
 
-All 51 exports are local, but this is **not** a complete renderer. Both exported tables
-pass the name check; including private RTTI flags 60/65 tables. Prioritize the private
-vertex program, combiner and Cg paths and a combined 3D scene test.
+The driver keeps a 65,535-index buffer returned by manager slot 6 (`trainz+0x5765d0`).
+It calls `ReleaseReference` unconditionally at `trainz+0x576884`. Returning null passed
+the menu check but crashed on exit from Driver. Slots 5/6 now allocate vertex/index
+buffers; the WGL test checks an indexed draw through display offset `0xe8`, the upload
+offset, reuse and final release.
+
+The effect factory at display offset `0x154` uses the shipped Cg runtime. Command 513
+calls loader slot 1; the old loader always rejected it. The loader owns one effect and
+shares a context. Jet calls `Release` for cached objects and slot 3 for the effect;
+this is not the deleting destructor. Constants use slots 7/8 for column/row matrices,
+9 for a single array element and 10 for the row-major array. The bundled `cg.dll`
+advances the input by the destination offset for the array operation. `rogl_texture_smoke`
+and its `--retail-cg` control check a small independent effect, names, cache hits, matrix
+values and actual blend state transitions with both versions of RenderSystem.
+
+**Elevated Railroad:** with local RenderSystem, Render3DCore, WaterSystem and OpenGL,
+the train moved, stopped and exited without saving. No renamed originals were present.
+The first buffer fix alone left a rejected command 513 and 16,596 unknown vertex-format
+reports. Both were absent with CgFX. The final run reached 12 km/h, stopped at 33 m,
+and exited cleanly (Trainz and TADDaemon 0, no matching exception dump).
+
+**Visual parity is still open.** Ground tiles are white and the train is mottled. In a
+paired control changing only the backend from the pre-Cg run to retail OpenGL, the
+ground, trees and train were textured at the starting camera. That control then faulted
+in `atioglxx.dll+0x15d1348`; this identifies the faulting instruction, not the cause.
+Compare texture stage/combiner and vertex program state before accepting the renderer.
+All 51 exports are local. Both exported tables pass the name check; the RTTI sweep still
+flags 57/65 tables. The three Cg tables now match by this check.
 
 ## Earlier display reconstruction
 
