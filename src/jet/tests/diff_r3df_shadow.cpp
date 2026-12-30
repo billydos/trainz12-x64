@@ -1,4 +1,6 @@
 #include "../graphics/Render3DFoundation_7c/ShadowVolumeGeom.h"
+#include "../graphics/Render3DFoundation_7c/ShadowInfluenceMesh.h"
+#include "../graphics/Render3DFoundation_7c/VolumeMesh.h"
 
 #include <windows.h>
 
@@ -57,6 +59,28 @@ struct Api {
         return result;
     }
 
+    Init init = Resolve<Init>("?Init@ShadowVolumeGeom@Jet@@QAAXPAVRenderKernel@2@PAVVector3@2@HPAUShadowInfluenceData@2@PAGH1HW4AnimatedShadow@2@_N5@Z");
+    Geom*(__thiscall* make)(void*, const PString&) =
+        Resolve<decltype(make)>("??0ShadowVolumeGeom@Jet@@QAE@ABVPString@1@@Z");
+    ShadowInfluenceMesh*(__thiscall* makeInfluence)(void*) =
+        Resolve<decltype(makeInfluence)>("??0ShadowInfluenceMesh@Jet@@QAE@XZ");
+    void(__cdecl* setInfluence)(Geom*, ShadowInfluenceMesh*) =
+        Resolve<decltype(setInfluence)>("?SetInfluenceMesh@ShadowVolumeGeom@Jet@@QAAXPAVShadowInfluenceMesh@2@@Z");
+    GeometryChunk*(__cdecl* chunk)(ShadowInfluenceMesh*) =
+        Resolve<decltype(chunk)>("?GetGeometryChunk@ShadowInfluenceMesh@Jet@@QAAPAVGeometryChunk@2@XZ");
+    AutoReference<GeometryChunk>*(__cdecl* chunks)(ShadowInfluenceMesh*) =
+        Resolve<decltype(chunks)>("?GetChunkArray@ShadowInfluenceMesh@Jet@@QAAPAV?$AutoReference@VGeometryChunk@Jet@@@2@XZ");
+    void(__cdecl* addObserver)(ShadowVolumeGeomObserver*) =
+        Resolve<decltype(addObserver)>("?AddObserver@ShadowVolumeGeom@Jet@@SAXPAVShadowVolumeGeomObserver@2@@Z");
+    void(__cdecl* removeObserver)(ShadowVolumeGeomObserver*) =
+        Resolve<decltype(removeObserver)>("?RemoveObserver@ShadowVolumeGeom@Jet@@SAXPAVShadowVolumeGeomObserver@2@@Z");
+    void(__cdecl* calculate)(Geom*, VolumeMesh&, const Sphere&, const Vector3&, const Vector3&, float, float, bool, bool) =
+        Resolve<decltype(calculate)>("?CalcShadowVolume@ShadowVolumeGeom@Jet@@QAAXAAVVolumeMesh@2@ABVSphere@2@ABVVector3@2@2MM_N3@Z");
+    StaticShadowArray<unsigned>&(__cdecl* remap)() =
+        Resolve<decltype(remap)>("?GetRemapArray@ShadowVolumeGeom@Jet@@SAAAV?$StaticShadowArray@I@2@XZ");
+    unsigned* references = Resolve<unsigned*>("?tempReferenceCount@ShadowVolumeGeom@Jet@@1IA");
+    bool* vertexPrograms = Resolve<bool*>("?vertexProgramSupport@ShadowVolumeGeom@Jet@@1_NA");
+    bool* hwAnimation = Resolve<bool*>("?vertexProgramSupport@ShadowTypes@Jet@@1_NA");
     Triangle triangle = Resolve<Triangle>("?CalcTriNormalNotUnitLength@ShadowVolumeGeom@Jet@@IAAXABVVector3@2@00AAV32@@Z");
     Extension extend = Resolve<Extension>("?CalcExtensionVec@ShadowVolumeGeom@Jet@@IAAXABVVector3@2@0AAV32@M@Z");
     Operation origin = Resolve<Operation>("?CalcOrigin@ShadowVolumeGeom@Jet@@IAAXXZ");
@@ -111,7 +135,6 @@ struct Fixture {
     alignas(void*) unsigned char kernelStorage[0xe8]{};
     RenderKernel* kernel;
     void*(__cdecl* allocate)(unsigned) = Proc<decltype(allocate)>(standard, "?New@Alloc@Jet@@SAPAXI@Z");
-    Init init = Proc<Init>(original, "?Init@ShadowVolumeGeom@Jet@@QAAXPAVRenderKernel@2@PAVVector3@2@HPAUShadowInfluenceData@2@PAGH1HW4AnimatedShadow@2@_N5@Z");
     const PString& name = Proc<const PString&(__cdecl*)(int)>(render,
         "?GetDefaultVertexItemName@VertexType@Jet@@SAABVPString@2@W4VertexItemType@2@@Z")(1);
 
@@ -151,14 +174,20 @@ struct ShadowProbe {
 
     ShadowProbe(const Fixture& fixture, const Api& functions) : api(functions)
     {
-        using Make = Geom*(__thiscall*)(void*, const PString&);
-        object = Proc<Make>(fixture.original, "??0ShadowVolumeGeom@Jet@@QAE@ABVPString@1@@Z")(storage, fixture.name);
+        const unsigned before = *api.references;
+        object = api.make(storage, fixture.name);
+        Check(*api.references == before + 1, "geometry scratch reference acquired");
         Check(static_cast<void*>(object) == storage && guard == 0xabcdef01, "geometry constructor");
         slots = *reinterpret_cast<FARPROC**>(object);
-        Check(slots == Proc<FARPROC*>(fixture.original, "??_7ShadowVolumeGeom@Jet@@6B@"), "geometry vptr");
+        Check(slots == api.Resolve<FARPROC*>("??_7ShadowVolumeGeom@Jet@@6B@"), "geometry vptr");
         const auto base = reinterpret_cast<uintptr_t>(fixture.original);
-        Check(reinterpret_cast<uintptr_t>(slots[0]) == base + 0x310f8, "DeleteThis thunk");
-        Check(reinterpret_cast<uintptr_t>(slots[1]) == base + 0x27f50, "deleting destructor");
+        if (!api.original) {
+            Check(reinterpret_cast<uintptr_t>(slots[0]) == base + 0x310f8, "DeleteThis thunk");
+            Check(reinterpret_cast<uintptr_t>(slots[1]) == base + 0x27f50, "deleting destructor");
+        } else {
+            auto** originalSlots = Proc<FARPROC*>(fixture.original, "??_7ShadowVolumeGeom@Jet@@6B@");
+            Check(slots[1] != originalSlots[1], "local deleting destructor");
+        }
         Check(&api.name(object) == &object->name && api.name(object).node == fixture.name.node, "shadow name");
         Check(api.influence(object) == nullptr && api.animation(object) == 0, "initial animation");
     }
@@ -167,7 +196,9 @@ struct ShadowProbe {
     {
         Check(*reinterpret_cast<FARPROC**>(object) == slots && guard == 0xabcdef01, "geometry boundary and vptr");
         using Destroy = void*(__thiscall*)(Geom*, unsigned);
+        const unsigned before = *api.references;
         Check(reinterpret_cast<Destroy>(slots[1])(object, 0) == storage && guard == 0xabcdef01, "geometry destructor");
+        Check(*api.references == before - 1, "geometry scratch reference released");
     }
 
     Vector3* InitMesh(const Fixture& fixture, const std::vector<Vector3>& input,
@@ -180,8 +211,8 @@ struct ShadowProbe {
         std::memcpy(vertices, input.data(), vertexBytes);
         std::memcpy(indices, triangles.data(), indexBytes);
         const int count = static_cast<int>(triangles.size() / 3);
-        fixture.init(object, fixture.kernel, vertices, static_cast<int>(input.size()), nullptr, indices,
-                     static_cast<int>(triangles.size()), nullptr, count, static_cast<AnimatedShadow>(1), !forward, forward);
+        api.init(object, fixture.kernel, vertices, static_cast<int>(input.size()), nullptr, indices,
+                 static_cast<int>(triangles.size()), nullptr, count, static_cast<AnimatedShadow>(1), !forward, forward);
         Check(api.animation(object) == 1 && api.force(object) == !forward, "software Init");
         Check(object->vertices.data == vertices && object->vertices.count == static_cast<int>(input.size()),
               "retained input vertices");
@@ -211,10 +242,12 @@ void CheckLeaves(const Fixture& fixture, const Api& retail, const Api& local, in
 {
     ShadowProbe original(fixture, retail), replacement(fixture, local);
     for (ShadowProbe* geometry : {&original, &replacement}) {
-        using MakeInfluence = ShadowInfluenceMesh*(__thiscall*)(void*);
-        auto* mesh = Proc<MakeInfluence>(fixture.original, "??0ShadowInfluenceMesh@Jet@@QAE@XZ")(fixture.allocate(0x14));
-        Proc<void(__cdecl*)(Geom*, ShadowInfluenceMesh*)>(fixture.original,
-            "?SetInfluenceMesh@ShadowVolumeGeom@Jet@@QAAXPAVShadowInfluenceMesh@2@@Z")(geometry->object, mesh);
+        const Api& api = geometry->api;
+        auto* mesh = api.makeInfluence(fixture.allocate(sizeof(ShadowInfluenceMesh)));
+        api.setInfluence(geometry->object, mesh);
+        Check(*reinterpret_cast<FARPROC**>(mesh) == api.Resolve<FARPROC*>("??_7ShadowInfluenceMesh@Jet@@6B@"),
+              "influence vptr");
+        Check(!api.chunk(mesh) && !api.chunks(mesh)->Get(), "empty chunk");
         Check(geometry->api.influence(geometry->object) == mesh, "influence pointer");
         geometry->api.origin(geometry->object);
         geometry->api.normals(geometry->object);
@@ -456,6 +489,206 @@ void CheckMesh(const Fixture& fixture, const Api& retail, const Api& local,
     }
 }
 
+struct Observer : ShadowVolumeGeomObserver {
+    Geom* geometry = nullptr;
+    int step = 0;
+    void __cdecl Created(Geom* value) override
+    {
+        Check(step++ == 0 && value->GetReferenceCount() == 1, "observer create");
+        geometry = value;
+    }
+    void __cdecl Initialized(Geom* value) override
+    {
+        Check(step++ == 1 && geometry == value && value->faces.count == 1, "observer initialization");
+    }
+    void __cdecl Destroyed(Geom* value) override
+    {
+        Check(step++ == 2 && geometry == value && value->vertices.count == 3, "observer before cleanup");
+    }
+};
+
+InfluenceMesh* AttachSkeleton(const Fixture& fixture, const Api& api, ShadowInfluenceMesh* mesh)
+{
+    auto* skeleton = api.Resolve<InfluenceMesh*(__thiscall*)(void*)>("??0InfluenceMesh@Jet@@QAE@XZ")(
+        fixture.allocate(sizeof(InfluenceMesh)));
+    api.Resolve<void(__cdecl*)(InfluenceMesh*, unsigned, unsigned)>(
+        "?CreateInfluenceBoneArray@InfluenceMesh@Jet@@QAAXII@Z")(skeleton, 1, 1);
+    api.Resolve<void(__cdecl*)(InfluenceBone*, const Quaternion&)>(
+        "?SetOrientation@InfluenceBone@Jet@@QAAXABVQuaternion@2@@Z")(skeleton->root, {0,0,0,1});
+    api.Resolve<void(__cdecl*)(InfluenceBone*, const Vector3&)>(
+        "?SetPosition@InfluenceBone@Jet@@QAAXABVVector3@2@@Z")(skeleton->root, {0,0,0});
+    api.Resolve<void(__cdecl*)(ShadowInfluenceMesh*, InfluenceMesh*, bool)>(
+        "?SetInfluenceMesh@ShadowInfluenceMesh@Jet@@QAAXPAVInfluenceMesh@2@_N@Z")(mesh, skeleton, true);
+    Check(api.Resolve<InfluenceMesh*(__cdecl*)(const ShadowInfluenceMesh*)>(
+        "?GetInfluenceMesh@ShadowInfluenceMesh@Jet@@QBAPAVInfluenceMesh@2@XZ")(mesh) == skeleton, "owned skeleton");
+    return skeleton;
+}
+
+void CheckHardwareInfluences(const Fixture& fixture, const ShadowProbe& probe)
+{
+    const auto& api = probe.api;
+    auto* mesh = probe.object->influenceMesh;
+    auto* skeleton = AttachSkeleton(fixture, api, mesh);
+    auto* chunk = api.chunk(mesh);
+    Check(chunk && chunk->GetVertexArray(0, 0) == probe.object->buffer->data, "hardware chunk transfer");
+    // Two entries for bone zero; the terminator hides the last byte.
+    const unsigned packed = 0x00fe0000u;
+    std::memcpy(static_cast<unsigned char*>(probe.object->buffer->data) + 16, &packed, sizeof(packed));
+    int* limit = Proc<int*>(fixture.render, "?maxLocalRegs@VertexProgram@Jet@@1HA");
+    const int previous = *limit;
+    *limit = 1; // exercise the insufficient-register path without compiling a shader on NullRender
+    api.Resolve<void(__cdecl*)(ShadowInfluenceMesh*, RenderKernel*, unsigned, AutoReference<GeometryChunk>*,
+                                const InfluenceMesh*)>(
+        "?AssignChunkHardwareInfluences@ShadowInfluenceMesh@Jet@@QAAXPAVRenderKernel@2@IPAV?$AutoReference@VGeometryChunk@Jet@@@2@PBVInfluenceMesh@2@@Z")(
+            mesh, fixture.kernel, 1, api.chunks(mesh), skeleton);
+    *limit = previous;
+    Check(api.Resolve<int(__cdecl*)(const GeometryChunk*)>(
+        "?GetMaxInfluencePerVertex@ShadowHWChunk@Jet@@QBAHXZ")(chunk) == 2, "packed influence count");
+    using Maps = Array<VertexProgram::MatrixMap*, 128>;
+    const auto& maps = Proc<Maps&(__cdecl*)(GeometryChunk*)>(fixture.render,
+        "?GetInfluenceArray@GeometryChunk@Jet@@QAAAAV?$Array@PAUMatrixMap@VertexProgram@Jet@@$0IA@@2@XZ")(chunk);
+    const auto* transform = api.Resolve<const Matrix4*(__cdecl*)(const InfluenceBone*)>(
+        "?GetTransform@InfluenceBone@Jet@@QBAPBVMatrix4@2@XZ")(skeleton->root);
+    Check(maps.count == 1 && maps.data[0]->index == 0 && maps.data[0]->matrix == transform, "bone matrix binding");
+}
+
+void CheckSupportAndObservers(const Fixture& fixture, const Api& api)
+{
+    using Query = bool(__cdecl*)(RenderKernel*);
+    auto support = api.Resolve<Query>("?GetShadowsAvailable@ShadowTypes@Jet@@SA_NPAVRenderKernel@2@@Z");
+    auto volumes = api.Resolve<Query>("?GetVolumeShadowsAvailable@ShadowTypes@Jet@@SA_NPAVRenderKernel@2@@Z");
+    auto hardware = api.Resolve<Query>("?GetShadowVertexProgramSupport@ShadowTypes@Jet@@SA_NPAVRenderKernel@2@@Z");
+    auto animation = api.Resolve<AnimatedShadow(__cdecl*)(AnimatedShadow, RenderKernel*)>(
+        "?CheckHWAnimation@ShadowTypes@Jet@@SA?AW4AnimatedShadow@2@W432@PAVRenderKernel@2@@Z");
+    Check(support(fixture.kernel) && !volumes(nullptr) && !hardware(nullptr), "cached shadow options");
+    Check(animation(static_cast<AnimatedShadow>(2), nullptr) == 1, "hardware animation fallback");
+    Observer observers[15];
+    for (auto& observer : observers) {
+        api.addObserver(&observer);
+        api.addObserver(&observer);
+    }
+    api.removeObserver(&observers[1]);
+    api.removeObserver(&observers[1]);
+    {
+        ShadowProbe probe(fixture, api);
+        probe.InitMesh(fixture, {{1,2,3}, {4,5,6}, {2,3,7}}, {0,1,2}, true);
+        auto* mesh = api.makeInfluence(fixture.allocate(sizeof(ShadowInfluenceMesh)));
+        api.setInfluence(probe.object, mesh);
+        Check(api.chunk(mesh) && api.chunk(mesh) == api.chunks(mesh)->Get(), "software chunk transfer");
+        Check(api.chunk(mesh)->GetVertexArray(0, 0) == probe.object->vertices.data, "shared positions");
+        AttachSkeleton(fixture, api, mesh);
+        auto* display = Proc<Display*(__cdecl*)(RenderKernel*)>(fixture.render,
+            "?GetDisplay@RenderKernel@Jet@@QAAPAVDisplay@2@XZ")(fixture.kernel);
+        api.Resolve<void(__cdecl*)(ShadowInfluenceMesh*, Display*)>(
+            "?UpdateInfluences@ShadowInfluenceMesh@Jet@@QAAXPAVDisplay@2@@Z")(mesh, display);
+        for (int i = 0; i < 3; ++i)
+            Compare({0,0,0}, probe.object->vertices.data[i], "empty influence set cleared software positions");
+    }
+    for (auto& observer : observers) {
+        Check(observer.step == (&observer == &observers[1] ? 0 : 3), "unique observer notifications");
+        api.removeObserver(&observer);
+    }
+}
+
+struct VolumeProbe {
+    alignas(VolumeMesh) unsigned char storage[sizeof(VolumeMesh)]{};
+    VolumeMesh* mesh;
+    Destructor destroy;
+
+    VolumeProbe(const Fixture& fixture, const Api& api)
+    {
+        using Make = VolumeMesh*(__thiscall*)(void*, RenderKernel*, ShadowType, AnimatedShadow);
+        mesh = api.Resolve<Make>("??0VolumeMesh@Jet@@QAE@PAVRenderKernel@1@W4ShadowType@1@W4AnimatedShadow@1@@Z")(
+            storage, fixture.kernel, static_cast<ShadowType>(1), static_cast<AnimatedShadow>(0));
+        destroy = api.Resolve<Destructor>("??1VolumeMesh@Jet@@QAE@XZ");
+    }
+    ~VolumeProbe() { destroy(mesh); }
+};
+
+template <class T>
+void CompareArray(const StaticShadowArray<T>& a, const StaticShadowArray<T>& b, const char* label)
+{
+    Check(a.count == b.count && (!a.count || !std::memcmp(a.data, b.data, a.count * sizeof(T))), label);
+}
+
+void CheckVolumes(const Fixture& fixture, const Api& retail, const Api& local, int animation, bool hardware,
+                  bool oversized)
+{
+    VolumeProbe first(fixture, retail), second(fixture, local);
+    ShadowProbe original(fixture, retail), replacement(fixture, local);
+    const Vector3 points[] = {{2,1,4}, {-1,-2,3}, {4,3,1}, {1,2,3}, {2,1,4}, {1,2.0001f,3},
+                              {-1,3,4}, {1,6,9}, {4,3,2}, {7,1,8}, {-1,-2,3}, {1,3,2}, {0,0,1}};
+    const unsigned short triangles[] = {4,1,2, 2,10,5, 0,2,3, 0,3,1, 6,7,8, 8,7,9, 10,11,12, 12,1,7,
+                                        1,8,3, 2,5,8, 3,6,11, 0,7,9};
+    for (auto* probe : {&original, &replacement}) {
+        const auto& api = probe->api;
+        const int count = oversized ? 4097 : 13;
+        auto* vertices = static_cast<Vector3*>(fixture.allocate(count * sizeof(Vector3)));
+        auto* weights = static_cast<ShadowInfluenceData*>(fixture.allocate(count * sizeof(ShadowInfluenceData)));
+        auto* indices = static_cast<unsigned short*>(fixture.allocate(sizeof(triangles)));
+        for (int i = 0; i < count; ++i) {
+            vertices[i] = points[i % 13];
+            weights[i] = {0x11223000u + i, 0xfefefe00u, {1, 2, 3}};
+        }
+        std::memcpy(indices, triangles, sizeof(triangles));
+        if (animation == 2 && hardware)
+            api.setInfluence(probe->object, api.makeInfluence(fixture.allocate(sizeof(ShadowInfluenceMesh))));
+        *api.vertexPrograms = *api.hwAnimation = hardware;
+        api.init(probe->object, fixture.kernel, vertices, count, weights, indices, 36,
+                 static_cast<Vector3*>(fixture.allocate(12 * sizeof(Vector3))), 12,
+                 static_cast<AnimatedShadow>(animation), true, !oversized);
+        *api.hwAnimation = false;
+        Check((probe->object->buffer != nullptr) == hardware, "shadow vertex buffer selection");
+    }
+    const auto& a = *original.object;
+    const auto& b = *replacement.object;
+    Compare(a.origin, b.origin, "pre-weld origin");
+    CompareArray(a.vertices, b.vertices, "welded positions");
+    CompareArray(a.weights, b.weights, "welded weights");
+    CompareArray(a.faces, b.faces, "welded winding");
+    CompareArray(a.normals, b.normals, "welded normals");
+    CompareArray(retail.remap(), local.remap(), "welded remap");
+    CompareEdges(a.edges, b.edges);
+    if (hardware) {
+        const int stride = animation == 2 ? 32 : 16;
+        Check(a.buffer->vertexCount == b.buffer->vertexCount &&
+              !std::memcmp(a.buffer->data, b.buffer->data, a.buffer->vertexCount * stride), "packed shadow buffer");
+        if (animation == 2) {
+            CheckHardwareInfluences(fixture, original);
+            CheckHardwareInfluences(fixture, replacement);
+        }
+    }
+    const Sphere bounds({2,3,4}, 11);
+    auto& left = *first.mesh;
+    auto& right = *second.mesh;
+    for (int type : {1, 3, 4}) {
+        left.shadowType = right.shadowType = static_cast<ShadowType>(type);
+        for (bool pass : {true, false}) {
+            for (bool cap : {true, false}) {
+                const Vector3 light{0.12f, -3.2f, 4.12f}, apex{-1.3f, 3, 2.8f};
+                retail.calculate(original.object, left, bounds, light, apex, 0.1f, 17.85f, pass, cap);
+                local.calculate(replacement.object, right, bounds, light, apex, 0.1f, 17.85f, pass, cap);
+                Check(left.zPass == right.zPass && left.zPassValid == right.zPassValid &&
+                      left.zFailValid == right.zFailValid && left.distance == right.distance, "volume state");
+                Compare(left.light, right.light, "volume light");
+                Compare(left.apex, right.apex, "volume apex");
+                Check(left.vertexCount == right.vertexCount && left.capVertexCount == right.capVertexCount &&
+                      left.faceCount == right.faceCount && left.capCount == right.capCount, "volume caps");
+                if (left.vertexCount)
+                    Check(!std::memcmp(left.vertices.data, right.vertices.data, left.vertexCount * sizeof(Vector3)),
+                          "volume extrusion bits");
+                if (left.faceCount)
+                    Check(!std::memcmp(left.faces.data, right.faces.data, left.faceCount * sizeof(SVFace)),
+                          "volume face winding");
+                auto& x = pass ? left.zPassIndices : left.zFailIndices;
+                auto& y = pass ? right.zPassIndices : right.zFailIndices;
+                Check(x.count == y.count && (!x.count || !std::memcmp(x.data, y.data, 2 * x.count)), "volume indices");
+            }
+        }
+    }
+    *retail.vertexPrograms = *local.vertexPrograms = false;
+}
+
 }
 
 int main(int argc, char** argv)
@@ -476,11 +709,20 @@ int main(int argc, char** argv)
         Fixture fixture(original);
         Check(fixture.name.node != nullptr, "fixture string");
         const int references = fixture.name.node->refs;
+        CheckSupportAndObservers(fixture, retail);
+        CheckSupportAndObservers(fixture, local);
         CheckLeaves(fixture, retail, local, rounds);
         CheckMesh(fixture, retail, local, {0, 1, 2, 2, 1, 3, 0, 2, 3, 0, 3, 1}, false);
         CheckMesh(fixture, retail, local, {0, 1, 2, 1, 0, 3, 0, 1, 4, 1, 0, 5, 2, 3, 4, 3, 3, 5}, true);
         CheckMesh(fixture, retail, local, {0, 1, 2, 1, 0, 3, 1, 0, 4}, false);
         CheckExtrusions(fixture, retail, local, rounds);
+        CheckVolumes(fixture, retail, local, 0, false, false);
+        CheckVolumes(fixture, retail, local, 0, false, true);
+        CheckVolumes(fixture, retail, local, 2, false, false);
+        CheckVolumes(fixture, retail, local, 0, true, false);
+        CheckVolumes(fixture, retail, local, 1, true, false);
+        CheckVolumes(fixture, retail, local, 2, true, false);
+        Check(Empty(retail.remap()) && Empty(local.remap()), "last reference released remap");
         Check(fixture.name.node->refs == references, "shadow name references released");
     }
     std::printf("ShadowVolumeGeom: %u checks, %d rounds, 0 mismatches\n", checks, rounds);

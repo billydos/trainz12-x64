@@ -1,15 +1,20 @@
 #include "ShadowVolumeGeom.h"
+#include "ShadowInfluenceMesh.h"
+#include "ShadowPass.h"
+#include "VolumeMesh.h"
 
 #include <jet/Render3DCoreGeometry.h>
 #include <jet/Render3DCoreSplines.h>
-
-#include <climits>
-#include <cstring>
-#include <new>
-#include <utility>
+#include <jet/RenderSystem.h>
 
 namespace Jet {
 
+bool ShadowVolumeGeom::supportChecked;
+bool ShadowVolumeGeom::vertexProgramSupport;
+unsigned int ShadowVolumeGeom::tempReferenceCount;
+FastDynamicArray<ShadowVolumeGeomObserver*> ShadowVolumeGeom::observers;
+StaticShadowArray<unsigned int> ShadowVolumeGeom::tempIndexes;
+StaticShadowArray<unsigned int> ShadowVolumeGeom::tempRemap;
 StaticShadowArray<unsigned char> ShadowVolumeGeom::faceVisFlags;
 StaticShadowArray<SVOrigExtIndices> ShadowVolumeGeom::volumeOrigExtIndices;
 StaticShadowArray<SVEdge> ShadowVolumeGeom::tempEdges;
@@ -21,32 +26,68 @@ StaticShadowArray<Vector3> ShadowVolumeGeom::tempVerts;
 StaticShadowArray<ShadowInfluenceData> ShadowVolumeGeom::tempWeights;
 int ShadowVolumeGeom::numUniqueEdges;
 
-template <class Element>
-void StaticShadowArray<Element>::Resize(int size, bool preserve)
+StaticBufferData::~StaticBufferData()
 {
-    if (size == count) return;
-    Element* replacement = nullptr;
-    if (size > 0) {
-        const auto elements = static_cast<unsigned int>(size);
-        const auto bytes = elements > UINT_MAX / sizeof(Element) ? UINT_MAX
-                                                                : static_cast<unsigned int>(elements * sizeof(Element));
-        if (void* storage = Alloc::New(bytes)) replacement = ::new (storage) Element[size];
-    }
-    if (preserve && replacement && data)
-        std::memcpy(replacement, data, (size < count ? size : count) * sizeof(Element));
     if (data) Alloc::Delete(data);
-    data = replacement;
-    count = size;
+    data = nullptr;
+    if (handle) handle->ReleaseReference();
 }
 
-template <class Element>
-void StaticShadowArray<Element>::Take(StaticShadowArray& source, int used)
+ShadowVolumeGeom::ShadowVolumeGeom(const PString& shadowName)
+    : name(shadowName), kernel(nullptr), buffer(nullptr), influenceMesh(nullptr), animation(),
+      splitCount(0), height(0), forceZFail(false)
 {
-    if (data) Alloc::Delete(data);
-    data = std::exchange(source.data, nullptr);
-    count = std::exchange(source.count, 0);
-    if (used > 0 && used < count) Resize(used, true);
+    ++tempReferenceCount;
+    for (auto it = observers.First(); it != observers.End(); ++it) (*it)->Created(this);
 }
+
+ShadowVolumeGeom::~ShadowVolumeGeom()
+{
+    for (auto it = observers.First(); it != observers.End(); ++it) (*it)->Destroyed(this);
+    Destroy();
+}
+
+void ShadowVolumeGeom::ClearGeometry()
+{
+    vertices.Resize(0);
+    weights.Resize(0);
+    faces.Resize(0);
+    edges.Resize(0);
+    normals.Resize(0);
+}
+
+void __cdecl ShadowVolumeGeom::Destroy()
+{
+    if (buffer) buffer->ReleaseReference();
+    ClearGeometry();
+    origin = {0, 0, 0};
+    if (influenceMesh) influenceMesh->ReleaseReference();
+    if (!--tempReferenceCount) {
+        tempVerts.Resize(0);
+        tempWeights.Resize(0);
+        tempIndexes.Resize(0);
+        tempRemap.Resize(0);
+    }
+}
+
+void __cdecl ShadowVolumeGeom::AddObserver(ShadowVolumeGeomObserver* observer)
+{
+    observers.AddUnique(observer);
+}
+
+void __cdecl ShadowVolumeGeom::RemoveObserver(ShadowVolumeGeomObserver* observer)
+{
+    auto it = observers.Find(observer);
+    if (it != observers.End()) observers.Remove(it);
+}
+
+void __cdecl ShadowVolumeGeom::SetInfluenceMesh(ShadowInfluenceMesh* mesh)
+{
+    influenceMesh = mesh;
+    if (vertices.count) mesh->SetGeometryChunk(new ShadowSWChunk(vertices.data, vertices.count));
+}
+
+StaticShadowArray<unsigned int>& __cdecl ShadowVolumeGeom::GetRemapArray() { return tempRemap; }
 
 const PString& __cdecl ShadowVolumeGeom::GetShadowName() const { return name; }
 AnimatedShadow __cdecl ShadowVolumeGeom::GetAnimatedShadowType() const { return animation; }
@@ -205,6 +246,13 @@ void CopyShadowVector(Vector3& destination, const Vector3& source)
     GeometryChunkDetail::CopyNormalX87(&destination, reinterpret_cast<const unsigned char*>(&source));
 }
 
+void CopyInfluence(ShadowInfluenceData& destination, const ShadowInfluenceData& source)
+{
+    destination.packedWeights = source.packedWeights;
+    destination.packedIndices = source.packedIndices;
+    CopyShadowVector(destination.normal, source.normal);
+}
+
 Vector3 ExtrusionNormal(const Vector3& first, const Vector3& second, const Vector3& third)
 {
     using namespace SplinesDetail;
@@ -248,11 +296,7 @@ void __cdecl ShadowVolumeGeom::BuildDegenerateExtrusionTriangles(int count)
             const int source = face.vertices[corner];
             const int target = base + corner;
             cap.vertices[corner] = static_cast<unsigned short>(target);
-            const auto& influence = weights.data[source];
-            auto& output = tempWeights.data[target];
-            output.packedWeights = influence.packedWeights;
-            output.packedIndices = influence.packedIndices;
-            CopyShadowVector(output.normal, influence.normal);
+            CopyInfluence(tempWeights.data[target], weights.data[source]);
             CopyShadowVector(tempVerts.data[target], vertices.data[source]);
         }
         const Vector3* triangle = tempVerts.data + base;
@@ -286,6 +330,314 @@ void __cdecl ShadowVolumeGeom::BuildDegenerateExtrusionTriangles(int count)
     faceEdges.Resize(0);
     faceRemaps.Resize(0);
     tempFaceMap.Resize(0);
+}
+
+namespace {
+
+int ComparePosition(const Vector3& a, const Vector3& b)
+{
+    const auto compare = [](float delta) { return delta < -0.001f ? -1 : delta > 0.001f ? 1 : 0; };
+    if (int x = compare(a.x - b.x)) return x;
+    if (int y = compare(a.y - b.y)) return y;
+    return compare(a.z - b.z);
+}
+
+// The tolerance does not define a strict ordering. Preserve Jet's partitioning and tie order:
+// the first vertex of each welded group supplies its skin weights.
+void SortPositions(unsigned* order, const Vector3* positions, int first, int last)
+{
+    const auto less = [positions](unsigned a, unsigned b) {
+        return ComparePosition(positions[a], positions[b]) < 0;
+    };
+    while (last - first >= 10) {
+        const int middle = (first + last) / 2;
+        const unsigned a = order[first], b = order[middle], c = order[last];
+        const unsigned pivot = less(a, b) ? (less(b, c) ? b : less(a, c) ? c : a)
+                                           : (less(a, c) ? a : less(b, c) ? c : b);
+        int left = first, right = last;
+        for (;;) {
+            while (less(order[left], pivot)) ++left;
+            while (less(pivot, order[right])) --right;
+            if (left >= right) break;
+            std::swap(order[left++], order[right--]);
+        }
+        if (middle < left) {
+            SortPositions(order, positions, left, last);
+            last = left - 1;
+        } else {
+            SortPositions(order, positions, first, right);
+            first = right + 1;
+        }
+    }
+    for (int i = first + 1; i <= last; ++i) {
+        const unsigned value = order[i];
+        int j = i;
+        while (j > first && less(value, order[j - 1])) {
+            order[j] = order[j - 1];
+            --j;
+        }
+        order[j] = value;
+    }
+}
+
+void ReplaceWithBounds(Vector3* points, int count, unsigned short* indices)
+{
+    Vector3 low = points[0], high = low;
+    for (int i = 1; i < count; ++i) {
+        const auto& p = points[i];
+        if (p.x < low.x) low.x = p.x;
+        if (p.y < low.y) low.y = p.y;
+        if (p.z < low.z) low.z = p.z;
+        if (p.x > high.x) high.x = p.x;
+        if (p.y > high.y) high.y = p.y;
+        if (p.z > high.z) high.z = p.z;
+    }
+    for (int i = 0; i < 8; ++i)
+        points[i] = {i & 4 ? high.x : low.x, i & 2 ? high.y : low.y, i & 1 ? high.z : low.z};
+    constexpr unsigned short box[] = {1,0,2, 1,2,3, 4,5,7, 4,7,6, 2,0,4, 2,4,6,
+                                       1,3,7, 1,7,5, 3,2,6, 3,6,7, 0,1,5, 0,5,4};
+    std::memcpy(indices, box, sizeof(box));
+}
+
+}
+
+void ShadowVolumeGeom::WeldVertices(bool withWeights)
+{
+    const int count = vertices.count;
+    tempIndexes.Resize(count);
+    for (int i = 0; i < count; ++i) tempIndexes.data[i] = i;
+    SortPositions(tempIndexes.data, vertices.data, 0, count - 1);
+    tempRemap.Resize(count);
+    tempVerts.Resize(count);
+    if (withWeights) tempWeights.Resize(count);
+    int used = 0;
+    for (int i = 0; i < count; ++i) {
+        const unsigned source = tempIndexes.data[i];
+        const auto& point = vertices.data[source];
+        if (!used || ComparePosition(tempVerts.data[used - 1], point)) {
+            CopyShadowVector(tempVerts.data[used], point);
+            if (withWeights) CopyInfluence(tempWeights.data[used], weights.data[source]);
+            ++used;
+        }
+        tempRemap.data[source] = used - 1;
+    }
+    vertices.Resize(used);
+    if (used) std::memcpy(vertices.data, tempVerts.data, used * sizeof(Vector3));
+    if (withWeights) {
+        weights.Resize(used);
+        if (used) std::memcpy(weights.data, tempWeights.data, used * sizeof(ShadowInfluenceData));
+    }
+}
+
+void __cdecl ShadowVolumeGeom::Init(RenderKernel* renderKernel, Vector3* points, int vertexCount,
+    ShadowInfluenceData* influences, unsigned short* indices, int indexCount, Vector3* faceNormals,
+    int faceCount, AnimatedShadow animated, bool force, bool forward)
+{
+    if (indexCount > 12288 || vertexCount > 4096 || faceCount > 4096) {
+        if (vertexCount < 8 || faceCount < 12 || indexCount < 36) return;
+        ReplaceWithBounds(points, vertexCount, indices);
+        vertexCount = 8;
+        indexCount = 36;
+        faceCount = 12;
+    }
+    if (!supportChecked) {
+        vertexProgramSupport = ShadowTypes::GetShadowVertexProgramSupport(nullptr);
+        supportChecked = true;
+    }
+    kernel = renderKernel;
+    forceZFail = force;
+    animation = ShadowTypes::CheckHWAnimation(animated, nullptr);
+    vertices.Resize(0);
+    vertices.data = points;
+    vertices.count = vertexCount;
+    if (influences) {
+        weights.Resize(0);
+        weights.data = influences;
+        weights.count = vertexCount;
+    }
+    CalcOrigin();
+    faces.Resize(indexCount / 3, true);
+    if (animation != 1) WeldVertices(influences != nullptr);
+    const int triangles = animation == 1 ? faceCount : indexCount / 3;
+    for (int i = 0; i < triangles; ++i) {
+        for (int j = 0; j < 3; ++j) {
+            const auto v = indices[3 * i + j];
+            faces.data[i].vertices[forward ? j : 2 - j] =
+                animation == 1 ? v : static_cast<unsigned short>(tempRemap.data[v]);
+        }
+    }
+    if (faceNormals) Alloc::Delete(faceNormals);
+    if (animation == 2) {
+        BuildDegenerateExtrusionTriangles(faceCount);
+    } else {
+        normals.Resize(faces.count);
+        CalcFaceNormals();
+        ConstructEdgeList(nullptr);
+    }
+    if (vertexProgramSupport) BuildBuffer();
+    if (indices) Alloc::Delete(indices);
+    for (auto it = observers.First(); it != observers.End(); ++it) (*it)->Initialized(this);
+}
+
+void ShadowVolumeGeom::BuildBuffer()
+{
+    buffer = new StaticBufferData;
+    buffer->display = kernel->GetDisplay();
+    const int count = animation == 2 ? vertices.count : 2 * vertices.count + 1;
+    buffer->vertexCount = count;
+    const int stride = animation == 2 ? 32 : 16;
+    if (animation != 1) buffer->handle = VCall<StaticBuffer*>(buffer->display, 0x104, count, stride);
+    buffer->data = Alloc::New(count * stride);
+    if (animation == 2) {
+        auto* packed = static_cast<PackedVertexPWb4IN*>(buffer->data);
+        for (int i = 0; i < count; ++i) {
+            struct PackedShadowVertex {
+                Vector3 position;
+                ShadowInfluenceData influence;
+            } vertex;
+            static_assert(sizeof(vertex) == sizeof(PackedVertexPWb4IN));
+            CopyInfluence(vertex.influence, weights.data[i]);
+            CopyShadowVector(vertex.position, vertices.data[i]);
+            std::memcpy(packed[i].v, &vertex, sizeof(vertex));
+        }
+        auto* chunk = new ShadowHWChunk(packed, count);
+        AutoReferenceArray<unsigned short> indices;
+        indices.block = indices.Make(3 * faces.count);
+        if (faces.count) std::memcpy(indices.Data(), faces.data, faces.count * sizeof(SVFace));
+        chunk->SetIndexArray(indices);
+        influenceMesh->SetGeometryChunk(chunk);
+        ClearGeometry();
+    } else {
+        auto* pairs = static_cast<Vector4*>(buffer->data);
+        for (int i = 0; i < vertices.count; ++i) {
+            Vector3 p;
+            CopyShadowVector(p, vertices.data[i]);
+            pairs[2 * i] = {p.x, p.y, p.z, 1};
+            pairs[2 * i + 1] = {p.x, p.y, p.z, 0};
+        }
+        pairs[count - 1] = {0, 0, 0, 0};
+    }
+}
+
+namespace {
+
+Vector3 Scale(const Vector3& v, float scale)
+{
+    return {v.x * scale, v.y * scale, v.z * scale};
+}
+
+Vector3 UnitDirection(Vector3 v, bool cap = false)
+{
+    // The inlined cap loop sums the squares in reverse order.
+    const float squared = cap ? (v.z * v.z + v.y * v.y) + v.x * v.x
+                              : (v.x * v.x + v.y * v.y) + v.z * v.z;
+    const volatile float inverse = StdMath::InvSqrt(squared);
+    return Scale(v, inverse);
+}
+
+template <class Emit>
+void Silhouette(const StaticShadowArray<SVEdge>& edges, const unsigned char* visible, Emit emit)
+{
+    for (int i = 0; i < edges.count; ++i) {
+        const auto& edge = edges.data[i];
+        if (visible[edge.firstFace]) {
+            if (edge.secondFace < 0 || !visible[edge.secondFace]) emit(edge.start, edge.end);
+        } else if (edge.secondFace >= 0 && visible[edge.secondFace]) {
+            emit(edge.end, edge.start);
+        }
+    }
+}
+
+}
+
+void __cdecl ShadowVolumeGeom::CalcShadowVolume(VolumeMesh& mesh, const Sphere& sphere, const Vector3& light,
+    const Vector3& apex, float minimumHeight, float distance, bool pass, bool cap)
+{
+    const bool directional = mesh.shadowType == 4 || mesh.shadowType == 3;
+    const Vector3 direction = UnitDirection(directional ? light :
+        Vector3{origin.x - light.x, origin.y - light.y, origin.z - light.z});
+    if (influenceMesh && animation == 1) influenceMesh->UpdateInfluences(kernel->GetDisplay());
+    if (animation == 2) {
+        mesh.SetRenderData(pass, light, sphere, apex, buffer, minimumHeight, distance);
+        return;
+    }
+    CalcFaceVisFlags(directional, faces.count, light, direction);
+    if (vertexProgramSupport) {
+        CalculateHardwareShadow(mesh, light, sphere, direction, apex, minimumHeight, distance, directional, pass, cap);
+    } else {
+        ResetVolumeOrigExtIndexArray(vertices.count);
+        CalculateSoftwareShadow(mesh, light, sphere, direction, apex, minimumHeight, distance, directional, pass);
+    }
+}
+
+void __cdecl ShadowVolumeGeom::CalculateHardwareShadow(VolumeMesh& mesh, const Vector3& light,
+    const Sphere& sphere, const Vector3& direction, const Vector3& apex, float minimumHeight,
+    float distance, bool directional, bool pass, bool cap)
+{
+    auto& indices = mesh.GetIndexArray(pass);
+    indices.count = 0;
+    const auto tip = static_cast<unsigned short>(buffer->vertexCount - 1);
+    Silhouette(edges, faceVisFlags.data, [&](int first, int second) {
+        const auto a = static_cast<unsigned short>(first * 2);
+        const auto b = static_cast<unsigned short>(second * 2);
+        if (!pass && !directional) {
+            indices.Add(a);
+            indices.Add(static_cast<unsigned short>(a + 1));
+            indices.Add(static_cast<unsigned short>(b + 1));
+            indices.Add(static_cast<unsigned short>(b + 1));
+        } else {
+            indices.Add(tip);
+        }
+        indices.Add(b);
+        indices.Add(a);
+    });
+    if (!pass || cap) {
+        for (int i = 0; i < faces.count; ++i) {
+            if (!faceVisFlags.data[i]) continue;
+            for (auto v : faces.data[i].vertices) indices.Add(static_cast<unsigned short>(2 * v));
+        }
+    }
+    mesh.SetRenderData(pass, directional ? Scale(direction, 1000) : light,
+                       sphere, apex, buffer, minimumHeight, distance);
+}
+
+void __cdecl ShadowVolumeGeom::CalculateSoftwareShadow(VolumeMesh& mesh, const Vector3& light,
+    const Sphere& sphere, const Vector3& direction, const Vector3& apex, float minimumHeight,
+    float distance, bool directional, bool pass)
+{
+    const Vector3 offset = Scale(apex, distance);
+    mesh.vertices.Resize(2 * vertices.count, true);
+    mesh.faces.Resize(2 * (edges.count + faces.count), true);
+    mesh.vertexCount = mesh.faceCount = 0;
+    const auto vertex = [&](unsigned short source, bool cap) {
+        int& index = volumeOrigExtIndices.data[source].index;
+        if (index < 0) {
+            const auto& v = vertices.data[source];
+            index = mesh.vertexCount;
+            mesh.vertices.data[mesh.vertexCount++] = v;
+            const auto delta = directional ? offset :
+                Scale(UnitDirection({v.x - light.x, v.y - light.y, v.z - light.z}, cap), distance);
+            mesh.vertices.data[mesh.vertexCount++] = {v.x + delta.x, v.y + delta.y, v.z + delta.z};
+        }
+        return static_cast<unsigned short>(index);
+    };
+    Silhouette(edges, faceVisFlags.data, [&](unsigned short first, unsigned short second) {
+        const auto a = vertex(first, false);
+        const auto b = vertex(second, false);
+        const auto extended = static_cast<unsigned short>(b + 1);
+        mesh.faces.data[mesh.faceCount++] = {{a, static_cast<unsigned short>(a + 1), extended}};
+        mesh.faces.data[mesh.faceCount++] = {{extended, b, a}};
+    });
+    mesh.capVertexCount = mesh.vertexCount;
+    mesh.capCount = mesh.faceCount;
+    for (int i = 0; i < faces.count; ++i) {
+        if (faceVisFlags.data[i]) continue;
+        auto& face = mesh.faces.data[mesh.faceCount++];
+        for (int j = 0; j < 3; ++j)
+            face.vertices[j] = static_cast<unsigned short>(vertex(faces.data[i].vertices[j], true) + 1);
+    }
+    mesh.SetRenderData(pass, directional ? Scale(direction, 9999999) : light,
+                       sphere, apex, buffer, minimumHeight, distance);
 }
 
 }
