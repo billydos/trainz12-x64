@@ -143,8 +143,9 @@ All module state (statics, vtables and the shader strings `aVswatermat*`/`aPswat
   FresWave's slot 2 stays the original's: its lifetime exports are still forwarded in this batch.
 - `diff_ws_u7` loads the original first so the mirror initialiser can read it. It patches the imported base
   methods, plugin-type thunks and bare `CreateInstance` in both modules, compares allocation logs and object
-  bytes, calls virtuals through the real `__thiscall` convention, and checks the mirror words. 41 scenarios,
-  0 mismatches. `CreateInstance` factories and the `WaterMaterial` base remain U7b work.
+  bytes and checks the mirror words. The four ordinary virtuals use `__cdecl` with the factory on the
+  stack; only the deleting destructor uses `__thiscall`. At RVA `0x15a70` the display is `[esp+8]`.
+  The earlier `__thiscall` probe passed the fallback string there and could disagree even on identical DLLs.
 
 ## U7b: WaterMaterial state (2026-11-23)
 

@@ -133,9 +133,9 @@ struct BaseFake {
 };
 
 struct ThunkFake {
-    void __thiscall AddRef() { Log("  addref %c\n", Tag(this)); }
-    void __thiscall Release() { Log("  release %c\n", Tag(this)); }
-    void* __thiscall CreateBare()
+    void __cdecl AddRef() { Log("  addref %c\n", Tag(this)); }
+    void __cdecl Release() { Log("  release %c\n", Tag(this)); }
+    void* __cdecl CreateBare()
     {
         Log("  createBare %c\n", Tag(this));
         return nullptr;
@@ -181,9 +181,9 @@ static T Fn(int s, const char* name)
 static void CallVirtuals(void* p)
 {
     void** vt = At<void**>(p, 0);
-    reinterpret_cast<void(__thiscall*)(void*)>(vt[0])(p);
-    reinterpret_cast<void(__thiscall*)(void*)>(vt[1])(p);
-    reinterpret_cast<void*(__thiscall*)(void*)>(vt[3])(p);
+    reinterpret_cast<void(__cdecl*)(void*)>(vt[0])(p);
+    reinterpret_cast<void(__cdecl*)(void*)>(vt[1])(p);
+    reinterpret_cast<void*(__cdecl*)(void*)>(vt[3])(p);
 }
 
 static bool CallSupported(void* p, unsigned char a, unsigned char b)
@@ -193,7 +193,8 @@ static bool CallSupported(void* p, unsigned char a, unsigned char b)
     At<unsigned char>(display, 0x212) = b;
     unsigned char fallback[4] = {};
     void** vt = At<void**>(p, 0);
-    bool const r = reinterpret_cast<bool(__thiscall*)(void*, void*, void*)>(vt[4])(p, display, fallback);
+    bool const r = reinterpret_cast<bool(__cdecl*)(void*, void*, void*)>(vt[4])(p, display, fallback);
+    Check(r == (a && b), "Bump/Ocean require vertex programs and texture combiners");
     Log("  supported %u,%u -> %d\n", a, b, r ? 1 : 0);
     HookDelete(display);
     return r;
