@@ -3,6 +3,7 @@
 
 #include <jet/Bitmap.h>
 #include <jet/RenderSystem.h>
+#include <jet/VCall.h>
 
 #include <windows.h>
 
@@ -54,14 +55,65 @@ struct TestContext {
 };
 }  // namespace
 
-static bool CheckTexture(bool cube)
+static bool CheckBinding(DisplayTexture& texture, GLenum target, GLenum binding)
 {
-    DisplayTextureOpenGL texture(nullptr);
+    glBindTexture(target, 0);
+    const auto linear = static_cast<TextureFilter>(1);
+    const auto clamp = static_cast<TextureWrap>(1);
+    if (!VCall<bool>(&texture, 0x1c, 0u, false, 1.0f, clamp, clamp, linear, linear, linear)) return false;
+    GLint name = 0, filter = 0, wrap = 0;
+    glGetIntegerv(binding, &name);
+    glGetTexParameteriv(target, GL_TEXTURE_MIN_FILTER, &filter);
+    glGetTexParameteriv(target, GL_TEXTURE_WRAP_S, &wrap);
+    if (name != static_cast<GLint>(static_cast<DisplayTextureOpenGL&>(texture).apiTexture) ||
+        filter != GL_LINEAR_MIPMAP_LINEAR || wrap != 0x812F) return false;
+    glBindTexture(target, 0);
+    if (!VCall<bool>(&texture, 0x20, 0u)) return false;
+    GLint restored = 0;
+    glGetIntegerv(binding, &restored);
+    glGetTexParameteriv(target, GL_TEXTURE_MIN_FILTER, &filter);
+    glGetTexParameteriv(target, GL_TEXTURE_WRAP_S, &wrap);
+    return restored == name && filter == GL_NEAREST && wrap == GL_REPEAT;
+}
+
+static bool CheckSingleLevel(DisplayTexture& texture, unsigned dimension)
+{
+    const bool cube = dimension == 1;
+    const unsigned face = cube ? 5 : 6;
+    const Size size{4, dimension == 3 ? 1 : 4};
     DisplayFormat format(DFORMAT_DEFAULT);
     RenderTextureConstruct construct;
-    Size const size{16, 16};
+    const auto nearest = static_cast<TextureFilter>(0);
+    const auto repeat = static_cast<TextureWrap>(2);
+    if (!texture.Create(size, format, static_cast<TextureDimension>(dimension), cube ? 0 : 2,
+                        static_cast<TextureAutoMip>(0), 0, 1.0f, static_cast<TextureHint>(cube ? 0 : 1),
+                        nearest, nearest, nearest, repeat, repeat, construct)) return false;
+    Bitmap bitmap(size, Bitmap::ARGB, nullptr);
+    bitmap.Pixel({0, 0}, PackedColor{0x5a122335u});
+    if (texture.GetNumMipLevels() != 1 || texture.GetCanMip() || !texture.Load(1, format, bitmap, face) ||
+        static_cast<DisplayTextureOpenGL&>(texture).firstLevel != ~0u || !texture.Load(0, format, bitmap, face))
+        return false;
+    DisplayFormat output;
+    Bitmap* read = texture.GetBitmap(0, face, output, DFORMAT_DEFAULT);
+    const bool valid = read && read->Pixel({0, 0}).argb == 0x5a122335u;
+    delete read;
+    Bitmap* rejected = texture.GetBitmap(cube ? 0 : 1, 6, output, DFORMAT_DEFAULT);
+    const bool bounds = !rejected;
+    delete rejected;
+    return valid && bounds && glGetError() == GL_NO_ERROR;
+}
+
+static __declspec(noinline) bool CheckTexture(DisplayTexture& texture, unsigned dimension)
+{
+    DisplayFormat format(DFORMAT_DEFAULT);
+    RenderTextureConstruct construct;
+    const bool cube = dimension == 1;
+    const bool line = dimension == 3;
+    const GLenum target = cube ? 0x8513 : line ? GL_TEXTURE_1D : GL_TEXTURE_2D;
+    const GLenum binding = cube ? 0x8514 : line ? GL_TEXTURE_BINDING_1D : GL_TEXTURE_BINDING_2D;
+    Size const size{16, line ? 1 : 16};
     const unsigned faces = cube ? 6 : 1;
-    if (!texture.Create(size, format, static_cast<TextureDimension>(cube ? 1 : 0), 2,
+    if (!texture.Create(size, format, static_cast<TextureDimension>(dimension), 2,
                         static_cast<TextureAutoMip>(0), faces, 1.0f,
                         static_cast<TextureHint>(0), static_cast<TextureFilter>(GL_NEAREST),
                         static_cast<TextureFilter>(GL_NEAREST), static_cast<TextureFilter>(GL_NEAREST),
@@ -70,8 +122,12 @@ static bool CheckTexture(bool cube)
         return false;
     }
 
-    auto colour = [](unsigned level, unsigned face, int column, int row) {
-        return PackedColor{0xff000000u | (level << 23) | (face << 16) | (column << 8) | row};
+    const auto& backend = static_cast<const DisplayTextureOpenGL&>(texture);
+    if (backend.textureTarget != target || texture.GetNumMipLevels() != 2 || !texture.GetCanMip()) return false;
+    if (glIsTexture(backend.apiTexture) != (target == GL_TEXTURE_2D)) return false;
+    auto colour = [line](unsigned level, unsigned face, int column, int row) {
+        const unsigned alpha = line ? 0x80u + column : 0xffu;
+        return PackedColor{(alpha << 24) | (level << 23) | (face << 16) | (column << 8) | row};
     };
     auto rejected = [&](unsigned level, unsigned face) {
         DisplayFormat output;
@@ -81,8 +137,19 @@ static bool CheckTexture(bool cube)
         return valid;
     };
     const bool unloaded = rejected(0, 0);
+    const Rect last{7, line ? 0 : 7, 1, 1};
+    const Rect pastWidth{8, 0, 1, 1};
+    const Rect pastHeight{0, last.y + 1, 1, 1};
+    Bitmap patch({1, 1}, Bitmap::ARGB, nullptr);
+    patch.Pixel({0, 0}, PackedColor{0x473814dau});
+    const bool skipped = texture.Load(2, format, patch, faces) &&
+                         texture.SubLoad(2, pastWidth, format, patch, faces) && rejected(0, 0);
+    const bool invalidFace = !cube || (!texture.Load(0, format, patch, 6) &&
+                                      !texture.SubLoad(1, last, format, patch, 6) &&
+                                      !texture.SubloadFromFrame(1, {0, 0}, last, 6) && rejected(0, 0));
+    if (!skipped || !invalidFace || glGetError() != GL_NO_ERROR) return false;
     for (unsigned level = 0; level < 2; ++level) {
-        const Size region{size.w >> level, size.h >> level};
+        const Size region{size.w >> level, line ? 1 : size.h >> level};
         Bitmap bitmap(region, Bitmap::ARGB, nullptr);
         for (unsigned face = 0; face < faces; ++face) {
             for (int row = 0; row < region.h; ++row)
@@ -91,8 +158,11 @@ static bool CheckTexture(bool cube)
             if (!texture.Load(level, format, bitmap, face)) return false;
         }
     }
-    const bool bound = texture.Bind(0);
-    const bool bounds = rejected(2, 0) && rejected(0, faces);
+    const bool bound = texture.Bind(0) && CheckBinding(texture, target, binding);
+    const bool bounds = rejected(2, 0) && rejected(0, faces) &&
+                        !texture.SubLoad(1, pastWidth, format, patch, 0) &&
+                        !texture.SubLoad(1, pastHeight, format, patch, 0) &&
+                        !texture.SubloadFromFrame(1, {0, 0}, pastWidth, 0);
     unsigned pixels = 0;
     unsigned errors = 0;
     for (unsigned level = 0; level < 2; ++level) {
@@ -101,7 +171,7 @@ static bool CheckTexture(bool cube)
             Bitmap* read = texture.GetBitmap(level, face, output, DFORMAT_DEFAULT);
             if (!read) return false;
             const Rect extent = static_cast<Rect>(*read);
-            if (extent.w != size.w >> level || extent.h != size.h >> level || output.id != DFORMAT_DEFAULT)
+            if (extent.w != size.w >> level || extent.h != (line ? 1 : size.h >> level) || output.id != DFORMAT_DEFAULT)
                 ++errors;
             for (int row = 0; row < extent.h; ++row) {
                 for (int column = 0; column < extent.w; ++column) {
@@ -112,11 +182,28 @@ static bool CheckTexture(bool cube)
             delete read;
         }
     }
+    if (!texture.SubLoad(1, last, format, patch, faces - 1)) return false;
+    for (unsigned face = 0; face < faces; ++face) {
+        DisplayFormat output;
+        Bitmap* read = texture.GetBitmap(1, face, output, DFORMAT_DEFAULT);
+        if (!read) return false;
+        const auto expected = face == faces - 1 ? patch.Pixel({0, 0}) : colour(1, face, last.x, last.y);
+        if (read->Pixel({last.x, last.y}).argb != expected.argb ||
+            read->Pixel({last.x - 1, last.y}).argb != colour(1, face, last.x - 1, last.y).argb) ++errors;
+        delete read;
+    }
     const GLenum error = glGetError();
-    std::printf("faces=%u unloaded=%d bounds=%d bound=%d pixels=%u errors=%u glerr=%u\n",
-                faces, unloaded, bounds, bound, pixels, errors, error);
+    std::printf("dimension=%u faces=%u unloaded=%d bounds=%d bound=%d pixels=%u errors=%u glerr=%u\n",
+                dimension, faces, unloaded, bounds, bound, pixels, errors, error);
     texture.Destroy();
-    return unloaded && bounds && bound && !errors && error == GL_NO_ERROR && rejected(0, 0);
+    return unloaded && bounds && bound && !errors && error == GL_NO_ERROR && rejected(0, 0) &&
+           CheckSingleLevel(texture, dimension);
+}
+
+static bool CheckTexture(unsigned dimension)
+{
+    DisplayTextureOpenGL texture(nullptr);
+    return CheckTexture(texture, dimension);
 }
 
 int main()
@@ -126,8 +213,9 @@ int main()
         std::printf("context failed\n");
         return 1;
     }
-    const bool flat = CheckTexture(false);
-    const bool cube = CheckTexture(true);
+    const bool flat = CheckTexture(0);
+    const bool cube = CheckTexture(1);
+    const bool line = CheckTexture(3);
     context.Destroy();
-    return flat && cube ? 0 : 3;
+    return flat && cube && line ? 0 : 3;
 }

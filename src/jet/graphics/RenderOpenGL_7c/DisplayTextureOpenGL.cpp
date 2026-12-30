@@ -9,17 +9,15 @@
 #include <windows.h>
 
 #include <cstdint>
-#include <cstring>
+#include <new>
 
 // GL 1.2+ / vendor tokens that the Windows 1.1 header does not carry
 namespace {
 constexpr GLenum kTextureCubeMap = 0x8513;
 constexpr GLenum kTextureCubeMapPositiveX = 0x8515;
-constexpr GLenum kTextureMaxLevel = 0x813D;
 constexpr GLenum kGenerateMipmap = 0x8191;
 constexpr GLenum kTextureMaxAnisotropy = 0x84FE;
 constexpr GLenum kCompressedRgbDxt1 = 0x83F0;
-constexpr GLenum kCompressedRgbaDxt1 = 0x83F1;
 constexpr GLenum kCompressedRgbaDxt3 = 0x83F2;
 constexpr GLenum kCompressedRgbaDxt5 = 0x83F3;
 constexpr GLenum kBgra = 0x80E1;
@@ -41,29 +39,10 @@ constexpr GLenum kTexture3D = 0x806F;
 constexpr GLenum kMaxTextureUnits = 0x84E2;
 constexpr GLenum kUnsignedShort565 = 0x8363;
 constexpr GLenum kRgb5A1 = 0x8057;
-constexpr GLenum kSgisGenerateMipmap = 0x8191;
 }  // namespace
 
 namespace Jet {
 namespace {
-
-struct BmpDesc {
-    GLenum format;
-    GLenum type;
-    int bytes;
-};
-
-BmpDesc Describe(const Bitmap& bitmap)
-{
-    switch (bitmap.GetFormat()) {
-    case Bitmap::RGB: return {kBgr, GL_UNSIGNED_BYTE, 3};
-    case Bitmap::ARGB: return {kBgra, GL_UNSIGNED_BYTE, 4};
-    case Bitmap::XRGB: return {kBgra, GL_UNSIGNED_BYTE, 4};
-    case Bitmap::RGB565: return {GL_RGB, kUnsignedShort565, 2};
-    case Bitmap::INDEX: return {GL_LUMINANCE, GL_UNSIGNED_BYTE, 1};
-    default: return {kBgra, GL_UNSIGNED_BYTE, 4};
-    }
-}
 
 struct GlFormat {
     GLint internalFormat;
@@ -102,25 +81,54 @@ GlFormat MapFormat(int id)
 
 Size MipSize(Size size, unsigned level)
 {
-    int w = size.w;
-    int h = size.h;
-    for (unsigned i = 0; i < level; ++i) {
-        if (w > 1) w >>= 1;
-        if (h > 1) h >>= 1;
-    }
-    return Size{w > 0 ? w : 1, h > 0 ? h : 1};
+    size.w >>= level & 31;
+    size.h >>= level & 31;
+    if (size.w > 0 && !size.h) size.h = 1;
+    if (size.h > 0 && !size.w) size.w = 1;
+    return size;
 }
 
-unsigned Logo2(int value)
+bool FitsMip(Size size, unsigned level, const Rect& area)
 {
-    unsigned p = 0;
-    while (p < 31 && (1u << p) < static_cast<unsigned>(value)) ++p;
-    return p;
+    const Size extent = MipSize(size, level);
+    return area.x + area.w <= extent.w && area.y + area.h <= extent.h;
 }
 
-GLenum FaceTarget(unsigned face)
+GLenum ImageTarget(GLenum target, unsigned face)
 {
-    return face < 6 ? static_cast<GLenum>(kTextureCubeMapPositiveX + face) : GL_TEXTURE_2D;
+    if (target == kTextureCubeMap) return face < 6 ? kTextureCubeMapPositiveX + face : 0;
+    return target == GL_TEXTURE_1D || target == GL_TEXTURE_2D ? target : 0;
+}
+
+TextureFilter Filter(TextureFilter filter, bool mipmapped = false, TextureFilter mip = {})
+{
+    static constexpr GLenum filters[] = {GL_NEAREST, GL_LINEAR};
+    static constexpr GLenum mipFilters[] = {GL_NEAREST_MIPMAP_NEAREST, GL_NEAREST_MIPMAP_LINEAR,
+                                            GL_LINEAR_MIPMAP_NEAREST, GL_LINEAR_MIPMAP_LINEAR};
+    if (static_cast<unsigned>(filter) > 1) return filter;
+    return static_cast<TextureFilter>(mipmapped ? mipFilters[filter * 2 + (mip == 1)] : filters[filter]);
+}
+
+TextureWrap Wrap(TextureWrap wrap)
+{
+    static constexpr GLenum modes[] = {GL_CLAMP, kClampToEdge, GL_REPEAT};
+    return static_cast<unsigned>(wrap) < 3 ? static_cast<TextureWrap>(modes[wrap]) : wrap;
+}
+
+void SetUnpack(const Bitmap& bitmap, const DisplayFormat& format)
+{
+    const unsigned bytes = format.bits >> 3;
+    const unsigned pitch = bitmap.GetPitch();
+    glPixelStorei(GL_UNPACK_ROW_LENGTH, bytes ? pitch / bytes : 0);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, pitch % 4 ? 1 : 4);
+}
+
+using PBufferImage = BOOL(WINAPI*)(HANDLE, int);
+
+float LimitAnisotropy(Display* display, float requested)
+{
+    if (display && requested > VCall<float>(display, 0x28)) return VCall<float>(display, 0x28);
+    return requested;
 }
 
 }  // namespace
@@ -134,8 +142,8 @@ unsigned DisplayTextureOpenGL::maxTextureUnits = 1;
 DisplayTextureOpenGL::DisplayTextureOpenGL(Display* display)
     : DisplayTexture(display), apiTexture(0xffffffff), renderContext(0), firstLevel(0xffffffff),
       minFilter(static_cast<TextureFilter>(GL_NEAREST)), magFilter(static_cast<TextureFilter>(GL_NEAREST)),
-      wrapS(static_cast<TextureWrap>(GL_REPEAT)), wrapT(static_cast<TextureWrap>(GL_REPEAT)), unused54(0), textureTarget(0),
-      formatId(0), dirty(false), bound61(false), bindCount(0), flag68(true)
+      wrapS(static_cast<TextureWrap>(GL_REPEAT)), wrapT(static_cast<TextureWrap>(GL_REPEAT)), internalFormat(0),
+      textureTarget(0), formatId(0), dirty(false), bound61(false), bindCount(0), flag68(true)
 {
     if (numObjects++ == 0) {
         GL::LoadExtensions();
@@ -151,14 +159,21 @@ DisplayTextureOpenGL::DisplayTextureOpenGL(Display* display)
 
 DisplayTextureOpenGL::DisplayTextureOpenGL(const DisplayTextureOpenGL& o)
     : DisplayTexture(o), apiTexture(o.apiTexture), renderContext(o.renderContext), firstLevel(o.firstLevel),
-      minFilter(o.minFilter), magFilter(o.magFilter), wrapS(o.wrapS), wrapT(o.wrapT), unused54(o.unused54),
+      minFilter(o.minFilter), magFilter(o.magFilter), wrapS(o.wrapS), wrapT(o.wrapT), internalFormat(o.internalFormat),
       textureTarget(o.textureTarget), formatId(o.formatId), dirty(o.dirty), bound61(o.bound61), bindCount(o.bindCount),
       flag68(o.flag68)
 {
     ++numObjects;
 }
 
-DisplayTextureOpenGL::~DisplayTextureOpenGL() { Destroy(); }
+DisplayTextureOpenGL::~DisplayTextureOpenGL()
+{
+    Destroy();
+    if (--numObjects == 0) {
+        delete[] bound;
+        bound = nullptr;
+    }
+}
 
 DisplayTextureOpenGL& DisplayTextureOpenGL::operator=(const DisplayTextureOpenGL& o)
 {
@@ -171,7 +186,7 @@ DisplayTextureOpenGL& DisplayTextureOpenGL::operator=(const DisplayTextureOpenGL
     magFilter = o.magFilter;
     wrapS = o.wrapS;
     wrapT = o.wrapT;
-    unused54 = o.unused54;
+    internalFormat = o.internalFormat;
     textureTarget = o.textureTarget;
     formatId = o.formatId;
     dirty = o.dirty;
@@ -195,49 +210,58 @@ void __cdecl DisplayTextureOpenGL::InitInstance(DisplayTextureOpenGL&) const {}
 
 void __cdecl DisplayTextureOpenGL::BindTexture(unsigned int unit) const
 {
-    if (GL::ext.ActiveTexture) GL::ext.ActiveTexture(0x84C0 + unit);
-    if (unit >= maxTextureUnits || !bound) {
-        glBindTexture(GL_TEXTURE_2D, apiTexture);
-        return;
+    glBindTexture(textureTarget, apiTexture);
+    if (unit >= maxTextureUnits || !bound) return;
+    if (renderContext && bound[unit] != this && !bound61 && GL::ext.BindTexImage) {
+        const auto* context = reinterpret_cast<const char*>(GetRenderContext());
+        if (context[4]) {
+            const auto bind = reinterpret_cast<PBufferImage>(GL::ext.BindTexImage);
+            bind(*reinterpret_cast<HANDLE const*>(context + 0x10), flag68 ? 0x2083 : 0x20A7);
+            bound61 = true;
+        }
     }
-    if (bound[unit] != this) {
-        if (bound[unit]) bound[unit]->UnbindRenderTexture(unit);
-        bound[unit] = this;
-    }
-    glBindTexture(dimension == static_cast<TextureDimension>(1) ? kTextureCubeMap : GL_TEXTURE_2D, apiTexture);
+    if (bound[unit]) --bound[unit]->bindCount;
+    bound[unit] = this;
+    ++bindCount;
 }
 
 void __cdecl DisplayTextureOpenGL::UnbindRenderTexture(unsigned int unit) const
 {
-    (void)unit;
-    glBindTexture(dimension == static_cast<TextureDimension>(1) ? kTextureCubeMap : GL_TEXTURE_2D, 0);
+    if (unit >= maxTextureUnits || !bound) return;
+    const auto* previous = bound[unit];
+    if (!previous || previous == this || !previous->renderContext || !previous->bound61) return;
+    if (GL::ext.ReleaseTexImage) {
+        const auto* context = reinterpret_cast<const char*>(previous->GetRenderContext());
+        const auto release = reinterpret_cast<PBufferImage>(GL::ext.ReleaseTexImage);
+        release(*reinterpret_cast<HANDLE const*>(context + 0x10), previous->flag68 ? 0x2083 : 0x20A7);
+        previous->bound61 = false;
+    }
 }
 
 void __cdecl DisplayTextureOpenGL::SetBasicState() const
 {
     if (apiTexture == 0xffffffff) return;
-    if (GL::ext.ActiveTexture) GL::ext.ActiveTexture(0x84C0);
-    if (dimension == static_cast<TextureDimension>(1)) {
-        glTexParameteri(kTextureCubeMap, GL_TEXTURE_MIN_FILTER, minFilter);
-        glTexParameteri(kTextureCubeMap, GL_TEXTURE_MAG_FILTER, magFilter);
-        glTexParameteri(kTextureCubeMap, GL_TEXTURE_WRAP_S, wrapS);
-        glTexParameteri(kTextureCubeMap, GL_TEXTURE_WRAP_T, wrapT);
-    } else {
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, minFilter);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, magFilter);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, wrapS);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, wrapT);
-        glTexParameteri(GL_TEXTURE_2D, kTextureMaxLevel, static_cast<GLint>(mipLevels ? mipLevels - 1 : 0));
+    if (autoMip) {
+        static constexpr GLenum hints[] = {GL_DONT_CARE, GL_DONT_CARE, GL_FASTEST, GL_NICEST};
+        glTexParameteri(textureTarget, kGenerateMipmap, 1);
+        if (static_cast<unsigned>(autoMip) < 4) glHint(0x8192, hints[autoMip]);
     }
-    if (anisotropySupport && requestedAnisotropy > 1.0f) {
-        glTexParameterf(GL_TEXTURE_2D, kTextureMaxAnisotropy, requestedAnisotropy);
-    }
-    if (canAutoMip && autoMip) glTexParameteri(GL_TEXTURE_2D, kGenerateMipmap, 1);
+    if (anisotropySupport) glTexParameterf(textureTarget, kTextureMaxAnisotropy, anisotropy);
+    glTexParameteri(textureTarget, GL_TEXTURE_WRAP_S, wrapS);
+    glTexParameteri(textureTarget, GL_TEXTURE_WRAP_T, wrapT);
+    glTexParameteri(textureTarget, GL_TEXTURE_MIN_FILTER, minFilter);
+    glTexParameteri(textureTarget, GL_TEXTURE_MAG_FILTER, magFilter);
     dirty = false;
 }
 
 void __cdecl DisplayTextureOpenGL::Destroy()
 {
+    for (unsigned unit = 0; bound && unit < maxTextureUnits && bindCount; ++unit) {
+        if (bound[unit] == this) {
+            bound[unit] = nullptr;
+            --bindCount;
+        }
+    }
     if (mipLevels != 0 || apiTexture != 0xffffffff) {
         if (apiTexture != 0xffffffff) {
             GLuint id = apiTexture;
@@ -257,148 +281,194 @@ bool __cdecl DisplayTextureOpenGL::Create(const Size& size, const DisplayFormat&
                                           TextureWrap wrapT_, const RenderTextureConstruct& construct)
 {
     Destroy();
-    DisplayFormat local = format;
-    local.Classify();
-    formatId = local.id;
+    static constexpr GLenum targets[] = {GL_TEXTURE_2D, kTextureCubeMap, kTexture3D, GL_TEXTURE_1D};
+    textureTarget = static_cast<unsigned>(dimension_) < 4 ? targets[dimension_] : 0;
+    state = 2;
+    const bool renderTarget = construct.GetRenderType() != 0;
+    if (!textureTarget || textureTarget == kTexture3D || (renderTarget && textureTarget == GL_TEXTURE_1D))
+        return false;
+    if ((size.w & (size.w - 1)) || (size.h & (size.h - 1))) return false;
+    format.Classify();
+    formatId = format.id;
+    const GlFormat mapped = MapFormat(formatId);
+    internalFormat = mapped.internalFormat;
     this->size = size;
     dimension = dimension_;
     depthLevels = depth;
-    mipLevels = mips ? mips : static_cast<unsigned>(DisplayTexture::GetNumMipLevels(size));
-    requestedAnisotropy = anisotropy;
-    minFilter = minFilter_;
-    magFilter = magFilter_;
-    wrapS = wrapS_;
-    wrapT = wrapT_;
-    autoMip = static_cast<char>(autoMip_);
-    (void)hint;
-    (void)construct;
-    (void)mipFilter;
-    (void)format;
+    const bool mipmapped = hint != 1 && mips > 1;
+    mipLevels = mipmapped ? mips : 1;
+    flags = static_cast<unsigned char>((flags & ~3) | (mapped.compressed ? 1 : 0) | (mipmapped ? 2 : 0));
+    autoMip = mipmapped && canAutoMip ? static_cast<char>(autoMip_) : 0;
+    requestedAnisotropy = anisotropy == 0.0f ? TextureResource::GetDefaultAnisotropyFilterLevel() : anisotropy;
+    this->anisotropy = LimitAnisotropy(display, requestedAnisotropy);
+    if (this->anisotropy < 1.0f) this->anisotropy = 1.0f;
+    if (minFilter_ == 2) minFilter_ = TextureResource::GetDefaultMinFilter();
+    if (magFilter_ == 2) magFilter_ = TextureResource::GetDefaultMagFilter();
+    if (mipFilter == 2) mipFilter = TextureResource::GetDefaultMipFilter();
+    minFilter = Filter(minFilter_, mipmapped, mipFilter);
+    magFilter = Filter(magFilter_);
+    wrapS = Wrap(wrapS_);
+    wrapT = Wrap(wrapT_);
+    dirty = true;
 
+    glGetError();
     GLuint id = 0;
     glGenTextures(1, &id);
-    if (!id) return false;
+    if (glGetError() != GL_NO_ERROR || !id) return false;
     apiTexture = id;
 
-    static constexpr GLenum targets[] = {GL_TEXTURE_2D, kTextureCubeMap, kTexture3D, GL_TEXTURE_1D};
-    textureTarget = static_cast<unsigned>(dimension) < 4 ? targets[dimension] : 0;
-    GLenum const target = dimension == static_cast<TextureDimension>(1) ? kTextureCubeMap : GL_TEXTURE_2D;
-    glBindTexture(target, id);
-    if (!GL::ext.ActiveTexture) glBindTexture(target, id);
-
-    int const levels = static_cast<int>(mipLevels ? mipLevels : 1);
-    GlFormat const mapped = MapFormat(formatId);
-    for (int level = 0; level < levels; ++level) {
-        Size const levelSize = MipSize(size, level);
-        int const width = levelSize.w > 0 ? levelSize.w : 1;
-        int const height = levelSize.h > 0 ? levelSize.h : 1;
-        if (dimension == static_cast<TextureDimension>(1)) {
-            for (unsigned face = 0; face < 6; ++face) {
-                glTexImage2D(FaceTarget(face), level, kRgba8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
-            }
-        } else if (mapped.compressed && GL::ext.CompressedTexImage2D) {
-            int const blocks = ((width + 3) / 4) * ((height + 3) / 4);
-            int const bytes = blocks * (mapped.internalFormat == kCompressedRgbDxt1 ? 8 : 16);
-            GL::ext.CompressedTexImage2D(GL_TEXTURE_2D, level, mapped.internalFormat, width, height, 0, bytes,
-                                         nullptr);
-        } else {
-            glTexImage2D(GL_TEXTURE_2D, level, mapped.internalFormat, width, height, 0, mapped.format,
-                         mapped.type, nullptr);
-        }
+    if (this->construct && this->construct != &construct) {
+        this->construct->~RenderTextureConstruct();
+        Alloc::Delete(this->construct);
+        this->construct = nullptr;
     }
-    dirty = true;
-    SetBasicState();
+    if (renderTarget) {
+        if (!this->construct) {
+            void* const memory = Alloc::New(sizeof(RenderTextureConstruct));
+            if (!memory) return false;
+            this->construct = ::new (memory) RenderTextureConstruct(construct);
+        }
+        glBindTexture(textureTarget, id);
+        const unsigned faces = textureTarget == kTextureCubeMap ? depth : 1;
+        for (unsigned face = 0; face < faces && face < 6; ++face)
+            glTexImage2D(ImageTarget(textureTarget, face), 0, internalFormat, size.w, size.h, 0, mapped.format,
+                         mapped.type, nullptr);
+        SetBasicState();
+        firstLevel = 0;
+    } else if (textureTarget == GL_TEXTURE_2D && mipmapped && !autoMip_) {
+        glBindTexture(textureTarget, id);
+        glTexImage2D(textureTarget, 0, internalFormat, size.w, size.h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    }
+    state = 1;
     return true;
 }
 
 bool __cdecl DisplayTextureOpenGL::Load(unsigned int level, DisplayFormat& format, const Bitmap& bitmap,
                                         unsigned int face)
 {
-    if (apiTexture == 0xffffffff || !bitmap.IsValid()) return false;
-    DisplayFormat local = format;
-    local.Classify();
-    formatId = local.id;
-    if (level < firstLevel) firstLevel = level;
-    BmpDesc const desc = Describe(bitmap);
-    int const pitch = static_cast<int>(bitmap.GetPitch());
-    int const bpp = static_cast<int>(bitmap.GetBytesPerPixel());
-    glPixelStorei(GL_UNPACK_ROW_LENGTH, bpp ? pitch / bpp : 0);
-    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-    GLenum const target = dimension == static_cast<TextureDimension>(1) ? kTextureCubeMap : GL_TEXTURE_2D;
-    glBindTexture(target, apiTexture);
-    GLenum const uploadTarget = dimension == static_cast<TextureDimension>(1) ? FaceTarget(face) : GL_TEXTURE_2D;
-    Rect const area = static_cast<Rect>(bitmap);
-    GlFormat const mapped = MapFormat(formatId);
-    if (mapped.compressed && GL::ext.CompressedTexSubImage2D) {
-        int const blocks = ((area.w + 3) / 4) * ((area.h + 3) / 4);
-        int const bytes = blocks * (mapped.internalFormat == kCompressedRgbDxt1 ? 8 : 16);
-        GL::ext.CompressedTexSubImage2D(uploadTarget, static_cast<GLint>(level), 0, 0, area.w, area.h,
-                                        mapped.internalFormat, bytes, bitmap.GetPtr());
+    if (apiTexture == 0xffffffff) return false;
+    if (level >= mipLevels) return true;
+    const GLenum target = ImageTarget(textureTarget, face);
+    if (!target || !bitmap.IsValid()) return false;
+    format.Classify();
+    const GlFormat mapped = MapFormat(format.id);
+    glBindTexture(textureTarget, apiTexture);
+    glGetError();
+    if (dirty) SetBasicState();
+    if (mapped.compressed) {
+        if (target == GL_TEXTURE_1D) {
+            using CompressedImage1D = void(APIENTRY*)(GLenum, GLint, GLenum, GLsizei, GLint, GLsizei, const void*);
+            const auto upload = reinterpret_cast<CompressedImage1D>(wglGetProcAddress("glCompressedTexImage1DARB"));
+            if (!upload) return false;
+            upload(target, level, mapped.internalFormat, bitmap.width, 0, bitmap.GetNumBytes(), bitmap.GetPtr());
+        } else {
+            if (!GL::ext.CompressedTexImage2D) return false;
+            GL::ext.CompressedTexImage2D(target, level, mapped.internalFormat, bitmap.width, bitmap.height, 0,
+                                          bitmap.GetNumBytes(), bitmap.GetPtr());
+        }
+    } else if (target == GL_TEXTURE_1D) {
+        glTexImage1D(target, level, internalFormat, bitmap.width, 0, mapped.format, mapped.type, bitmap.GetPtr());
     } else {
-        glTexSubImage2D(uploadTarget, static_cast<GLint>(level), 0, 0, area.w, area.h, desc.format, desc.type,
-                        bitmap.GetPtr());
+        glPushClientAttrib(GL_CLIENT_PIXEL_STORE_BIT);
+        SetUnpack(bitmap, format);
+        glTexImage2D(target, level, internalFormat, bitmap.width, bitmap.height, 0, mapped.format, mapped.type,
+                     bitmap.GetPtr());
+        glPopClientAttrib();
     }
-    glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
-    dirty = true;
+    if (glGetError() != GL_NO_ERROR) return false;
+    if (level < firstLevel) firstLevel = level;
+    SetDataLost(false);
     return true;
 }
 
 bool __cdecl DisplayTextureOpenGL::SubLoad(unsigned int level, const Rect& area, DisplayFormat& format,
                                            const Bitmap& bitmap, unsigned int face)
 {
-    if (apiTexture == 0xffffffff || !bitmap.IsValid()) return false;
-    DisplayFormat local = format;
-    local.Classify();
-    formatId = local.id;
-    BmpDesc const desc = Describe(bitmap);
-    int const pitch = static_cast<int>(bitmap.GetPitch());
-    int const bpp = static_cast<int>(bitmap.GetBytesPerPixel());
-    glPixelStorei(GL_UNPACK_ROW_LENGTH, bpp ? pitch / bpp : 0);
-    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-    glBindTexture(dimension == static_cast<TextureDimension>(1) ? kTextureCubeMap : GL_TEXTURE_2D, apiTexture);
-    GLenum const target = dimension == static_cast<TextureDimension>(1) ? FaceTarget(face) : GL_TEXTURE_2D;
-    glTexSubImage2D(target, static_cast<GLint>(level), area.x, area.y, area.w, area.h, desc.format, desc.type,
-                    bitmap.GetPtr());
-    glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
-    dirty = true;
+    if (apiTexture == 0xffffffff) return false;
+    if (level >= mipLevels) return true;
+    const GLenum target = ImageTarget(textureTarget, face);
+    if (!target || !FitsMip(size, level, area) || !bitmap.IsValid()) return false;
+    format.Classify();
+    const GlFormat mapped = MapFormat(format.id);
+    if (mapped.compressed) return false;
+    glBindTexture(textureTarget, apiTexture);
+    glPushClientAttrib(GL_CLIENT_PIXEL_STORE_BIT);
+    SetUnpack(bitmap, format);
+    if (target == GL_TEXTURE_1D)
+        glTexSubImage1D(target, level, area.x, area.w, mapped.format, mapped.type, bitmap.GetPtr());
+    else
+        glTexSubImage2D(target, level, area.x, area.y, area.w, area.h, mapped.format, mapped.type, bitmap.GetPtr());
+    glPopClientAttrib();
+    SetDataLost(false);
     return true;
 }
 
 bool __cdecl DisplayTextureOpenGL::SubloadFromFrame(unsigned int level, const Point& at, const Rect& area,
                                                     unsigned int face)
 {
-    if (apiTexture == 0xffffffff) return false;
-    glBindTexture(dimension == static_cast<TextureDimension>(1) ? kTextureCubeMap : GL_TEXTURE_2D, apiTexture);
-    GLenum const target = dimension == static_cast<TextureDimension>(1) ? FaceTarget(face) : GL_TEXTURE_2D;
-    glCopyTexSubImage2D(target, static_cast<GLint>(level), at.x, at.y, area.x, area.y, area.w, area.h);
-    dirty = true;
+    const GLenum target = ImageTarget(textureTarget, face);
+    if (apiTexture == 0xffffffff || !target || !FitsMip(size, level, area)) return false;
+    glBindTexture(textureTarget, apiTexture);
+    if (static_cast<int>(level) < 0) {
+        if (autoMip) glTexParameteri(textureTarget, kGenerateMipmap, 1);
+        level = 0;
+    }
+    if (level < firstLevel) firstLevel = level;
+    if (area.w && area.h)
+        glCopyTexSubImage2D(target, level, area.x, area.y, at.x, at.y, area.w, area.h);
+    else
+        glCopyTexSubImage2D(target, level, 0, 0, at.x, at.y, size.w, size.h);
+    SetDataLost(false);
     return true;
 }
 
 bool __cdecl DisplayTextureOpenGL::CreateRenderContext() { return true; }
 
-bool __cdecl DisplayTextureOpenGL::Bind(unsigned int unit, bool, float anisotropy, TextureWrap wrapS_,
+bool __cdecl DisplayTextureOpenGL::Bind(unsigned int unit, bool keep, float anisotropy, TextureWrap wrapS_,
                                         TextureWrap wrapT_, TextureFilter minFilter_, TextureFilter magFilter_,
-                                        TextureFilter)
+                                        TextureFilter mipFilter)
 {
     if (apiTexture == 0xffffffff) return false;
-    if (anisotropy != requestedAnisotropy || wrapS_ != wrapS || wrapT_ != wrapT || minFilter_ != minFilter ||
-        magFilter_ != magFilter) {
-        requestedAnisotropy = anisotropy;
-        wrapS = wrapS_;
-        wrapT = wrapT_;
-        minFilter = minFilter_;
-        magFilter = magFilter_;
+    const auto oldMin = minFilter, oldMag = magFilter;
+    const auto oldWrapS = wrapS, oldWrapT = wrapT;
+    const float oldAnisotropy = this->anisotropy;
+    if (flags & 2) {
+        if (minFilter_ == 2)
+            minFilter_ = static_cast<TextureFilter>(minFilter != GL_NEAREST_MIPMAP_NEAREST &&
+                                                    minFilter != GL_NEAREST_MIPMAP_LINEAR);
+        if (mipFilter == 2)
+            mipFilter = static_cast<TextureFilter>(minFilter == GL_NEAREST_MIPMAP_LINEAR ||
+                                                   minFilter == GL_LINEAR_MIPMAP_LINEAR);
+        minFilter = Filter(minFilter_, true, mipFilter);
+    } else if (minFilter_ != 2) {
+        minFilter = Filter(minFilter_);
+    }
+    if (magFilter_ != 2) magFilter = Filter(magFilter_);
+    wrapS = Wrap(wrapS_);
+    wrapT = Wrap(wrapT_);
+    if (anisotropy >= 0.0f) this->anisotropy = LimitAnisotropy(display, anisotropy);
+    dirty = true;
+    const bool result = Bind(unit);
+    if (!keep) {
+        minFilter = oldMin;
+        magFilter = oldMag;
+        wrapS = oldWrapS;
+        wrapT = oldWrapT;
+        this->anisotropy = oldAnisotropy;
         dirty = true;
     }
-    Bind(unit);
-    if (dirty) SetBasicState();
-    return true;
+    return result;
 }
 
 bool __cdecl DisplayTextureOpenGL::Bind(unsigned int unit) const
 {
     if (apiTexture == 0xffffffff) return false;
+    if (GL::ext.ActiveTexture) GL::ext.ActiveTexture(0x84C0 + unit);
+    if (firstLevel == 0xffffffff) {
+        if (display) VCall<void>(display, 0xa0, unit);
+        return true;
+    }
+    UnbindRenderTexture(unit);
     BindTexture(unit);
     if (dirty) SetBasicState();
     return true;
@@ -410,33 +480,37 @@ void __cdecl DisplayTextureOpenGL::CopyMipToMip(DisplayTexture* from, int fromLe
     auto* source = static_cast<DisplayTextureOpenGL*>(from);
     auto* dest = static_cast<DisplayTextureOpenGL*>(to);
     if (!source || !dest || source->apiTexture == 0xffffffff || dest->apiTexture == 0xffffffff) return;
-    Size const size = MipSize(source->size, static_cast<unsigned>(fromLevel));
-    if (size.w <= 0 || size.h <= 0) return;
-    GLenum const sourceTarget =
-        source->dimension == static_cast<TextureDimension>(1) ? kTextureCubeMap : GL_TEXTURE_2D;
-    GLenum const destTarget = dest->dimension == static_cast<TextureDimension>(1) ? kTextureCubeMap : GL_TEXTURE_2D;
+    const GLenum sourceTarget = source->textureTarget;
+    const GLenum destTarget = dest->textureTarget;
     glBindTexture(sourceTarget, source->apiTexture);
     GLint compressed = 0;
-    glGetTexLevelParameteriv(sourceTarget, fromLevel, 0x86A0, &compressed);
+    GLint storage = 0;
+    Size size{};
+    glGetTexLevelParameteriv(sourceTarget, fromLevel, 0x86A1, &compressed);
+    glGetTexLevelParameteriv(sourceTarget, fromLevel, GL_TEXTURE_INTERNAL_FORMAT, &storage);
+    glGetTexLevelParameteriv(sourceTarget, fromLevel, GL_TEXTURE_WIDTH, &size.w);
+    glGetTexLevelParameteriv(sourceTarget, fromLevel, GL_TEXTURE_HEIGHT, &size.h);
+    if (size.w <= 0 || size.h <= 0) return;
     if (!compressed) {
         void* const data = Alloc::New(static_cast<unsigned>(size.w * size.h * 4));
         if (!data) return;
         glGetTexImage(sourceTarget, fromLevel, kBgra, GL_UNSIGNED_BYTE, data);
         glBindTexture(destTarget, dest->apiTexture);
-        glTexSubImage2D(destTarget, toLevel, 0, 0, size.w, size.h, kBgra, GL_UNSIGNED_BYTE, data);
+        glTexImage2D(destTarget, toLevel, storage, size.w, size.h, 0, kBgra, GL_UNSIGNED_BYTE, data);
         Alloc::Delete(data);
     } else {
         GLint bytes = 0;
         glGetTexLevelParameteriv(sourceTarget, fromLevel, 0x86A0, &bytes);
-        if (bytes <= 0 || !GL::ext.GetCompressedTexImage || !GL::ext.CompressedTexSubImage2D) return;
+        if (bytes <= 0 || !GL::ext.GetCompressedTexImage || !GL::ext.CompressedTexImage2D) return;
         void* const data = Alloc::New(static_cast<unsigned>(bytes));
         if (!data) return;
         GL::ext.GetCompressedTexImage(sourceTarget, fromLevel, data);
         glBindTexture(destTarget, dest->apiTexture);
-        GL::ext.CompressedTexSubImage2D(destTarget, toLevel, 0, 0, size.w, size.h, source->formatId,
-                                        bytes, data);
+        GL::ext.CompressedTexImage2D(destTarget, toLevel, storage, size.w, size.h, 0, bytes, data);
         Alloc::Delete(data);
     }
+    glBindTexture(destTarget, 0);
+    if (static_cast<unsigned>(toLevel) < dest->firstLevel) dest->firstLevel = toLevel;
 }
 
 
@@ -448,13 +522,15 @@ DisplayTexture* __cdecl DisplayTextureOpenGL::CreateInstance() const
     format.Set(static_cast<DFormatId>(formatId));
     RenderTextureConstruct construct;
     if (!created->Create(this->size, format, dimension, mipLevels, static_cast<TextureAutoMip>(autoMip), depthLevels,
-                         requestedAnisotropy, static_cast<TextureHint>(0), minFilter, magFilter,
-                         static_cast<TextureFilter>(0), wrapS, wrapT, construct)) {
+                         anisotropy, static_cast<TextureHint>(0), static_cast<TextureFilter>(0),
+                         static_cast<TextureFilter>(0), static_cast<TextureFilter>(0), static_cast<TextureWrap>(2),
+                         static_cast<TextureWrap>(2), construct)) {
         delete created;
         return nullptr;
     }
     created->dirty = true;
     created->requestedAnisotropy = requestedAnisotropy;
+    created->anisotropy = anisotropy;
     created->minFilter = minFilter;
     created->magFilter = magFilter;
     created->wrapS = wrapS;
@@ -469,7 +545,7 @@ Bitmap* __thiscall DisplayTextureOpenGL::GetBitmap(unsigned int level, unsigned 
     if (construct && construct->GetRenderType() != 0) return nullptr;
     switch (dimension) {
     case 0: return GetTextureBitmap(GL_TEXTURE_2D, level, format, as);
-    case 1: return face < 6 ? GetTextureBitmap(FaceTarget(face), level, format, as) : nullptr;
+    case 1: return face < 6 ? GetTextureBitmap(ImageTarget(kTextureCubeMap, face), level, format, as) : nullptr;
     case 3: return GetTextureBitmap(GL_TEXTURE_1D, level, format, as);
     default: return nullptr;
     }
@@ -512,7 +588,7 @@ Bitmap* __cdecl DisplayTextureOpenGL::GetTextureBitmap(int target, unsigned int 
     return bitmap;
 }
 
-bool __cdecl DisplayTextureOpenGL::GetDataLost() const { return false; }
+bool __cdecl DisplayTextureOpenGL::GetDataLost() const { return DisplayTexture::GetDataLost(); }
 
 DFormatId __cdecl DisplayTextureOpenGL::GetJetFormat() const { return static_cast<DFormatId>(formatId); }
 
@@ -521,6 +597,7 @@ void __cdecl DisplayTextureOpenGL::CopySamplerAttributesFrom(DisplayTexture* fro
     auto* source = dynamic_cast<DisplayTextureOpenGL*>(from);
     if (!source) return;
     requestedAnisotropy = source->requestedAnisotropy;
+    anisotropy = source->anisotropy;
     minFilter = source->minFilter;
     magFilter = source->magFilter;
     wrapS = source->wrapS;
@@ -528,7 +605,15 @@ void __cdecl DisplayTextureOpenGL::CopySamplerAttributesFrom(DisplayTexture* fro
     dirty = true;
 }
 
-void __cdecl DisplayTextureOpenGL::RefreshFromChangedSettings() { dirty = true; }
+void __cdecl DisplayTextureOpenGL::RefreshFromChangedSettings()
+{
+    anisotropy = LimitAnisotropy(display, requestedAnisotropy);
+    if (anisotropy < 1.0f) anisotropy = 1.0f;
+    if (apiTexture == 0xffffffff) return;
+    glBindTexture(textureTarget, apiTexture);
+    SetBasicState();
+    glBindTexture(textureTarget, 0);
+}
 
 void* __cdecl DisplayTextureOpenGL::GetAPITexture() const
 {

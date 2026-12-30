@@ -9,6 +9,8 @@
 #include <jet/RenderTypes.h>
 #include <jet/Texture.h>
 
+#include <cstddef>
+
 namespace Jet {
 
 class DisplayOpenGL;
@@ -86,7 +88,7 @@ public:
     TextureFilter magFilter;      // +0x48
     TextureWrap wrapS;            // +0x4c
     TextureWrap wrapT;            // +0x50
-    int unused54;                 // +0x54
+    GLint internalFormat;         // +0x54
     unsigned int textureTarget;   // +0x58
     int formatId;                 // +0x5c
     mutable bool dirty;           // +0x60
@@ -95,5 +97,7 @@ public:
     bool flag68;                  // +0x68
 };
 JET_LAYOUT32(sizeof(DisplayTextureOpenGL) == 0x6c);
+JET_LAYOUT32(offsetof(DisplayTextureOpenGL, internalFormat) == 0x54);
+JET_LAYOUT32(offsetof(DisplayTextureOpenGL, textureTarget) == 0x58);
 
 }  // namespace Jet
