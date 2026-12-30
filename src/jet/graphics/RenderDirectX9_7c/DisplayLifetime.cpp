@@ -2,6 +2,8 @@
 #include "DisplayCaps.h"
 #include "DisplayFormats.h"
 #include "DisplayResources.h"
+#include "DisplayRtti.h"
+#include <jet/RenderSystem.h>
 #include <jet/Plugin.h>
 #include <jet/VCall.h>
 #include <jet/Window.h>
@@ -9,8 +11,25 @@
 #include <array>
 #include <new>
 
+using Jet::Alloc;
+
+class StateManagerD3D9 final {
+public:
+    JET_HEAP_OBJECT
+    virtual ~StateManagerD3D9() { if (device) device->Release(); }
+
+    unsigned char state[0x2a74];
+    IDirect3DDevice9* device = nullptr;
+};
+JET_LAYOUT32(sizeof(StateManagerD3D9) == 0x2a7c);
+
 namespace Jet {
 void __cdecl DX9InstallDisplaySlots(void** slots);
+
+class DisplayDirectX9 {
+public:
+    static Display* Create();
+};
 
 namespace DX9 {
 namespace {
@@ -18,6 +37,22 @@ namespace {
 // Win32 virtual base layout: PluginInstance at +4, vtordisp at +4694, ReferenceCount at +4698.
 constexpr unsigned reference = 0x4698;
 constexpr int vbtable[] = {0, reference - 4};
+
+extern const Hierarchy referenceClass, pluginClass, displayClass, dxClass;
+const Base referenceBase{&typeid(ReferenceCount), 0, 0, -1, 0, 0x40, &referenceClass};
+const Base pluginBase{&typeid(PluginInstance), 1, 0, -1, 0, 0x40, &pluginClass};
+const Base pluginReference{&typeid(ReferenceCount), 0, 0, 0, 4, 0x50, &referenceClass};
+const Base displayBase{&typeid(Display), 2, 0, -1, 0, 0x40, &displayClass};
+const Base displayPlugin{&typeid(PluginInstance), 1, 4, -1, 0, 0x40, &pluginClass};
+const Base displayReference{&typeid(ReferenceCount), 0, 0, 4, 4, 0x50, &referenceClass};
+const Base dxBase{&typeid(DisplayDirectX9), 3, 0, -1, 0, 0x40, &dxClass};
+const Base* const refBases[] = {&referenceBase};
+const Base* const pluginBases[] = {&pluginBase, &pluginReference};
+const Base* const bases[] = {&dxBase, &displayBase, &displayPlugin, &displayReference};
+const Hierarchy referenceClass{0, 0, 1, refBases}, pluginClass{0, 0, 2, pluginBases};
+const Hierarchy displayClass{0, 0, 3, bases + 1}, dxClass{0, 0, 4, bases};
+const Locator primary{0, 0, 0, dxBase.type, &dxClass}, secondary{0, reference, 4, dxBase.type, &dxClass};
+
 using Constructor = Display*(__thiscall*)(void*, bool, int);
 using Destructor = void(__thiscall*)(void*);
 using Init = bool(__cdecl*)(Display*, OS*);
@@ -27,7 +62,6 @@ extern "C" Destructor DX9DisplayDtor, DX9ReferenceDtor;
 extern "C" Init DX9BaseInit;
 extern "C" Open DX9BaseOpen;
 extern "C" void (__cdecl* DX9DeletePlugin)(void*);
-extern "C" void (__cdecl* DX9AssignPlugin)(void*, const PluginType*);
 extern "C" int* DX9ColorFormat;
 #pragma comment(linker, "/alternatename:_DX9DisplayCtor=__imp_??0Display@Jet@@IAE@_N@Z")
 #pragma comment(linker, "/alternatename:_DX9DisplayDtor=__imp_??1Display@Jet@@MAE@XZ")
@@ -35,7 +69,6 @@ extern "C" int* DX9ColorFormat;
 #pragma comment(linker, "/alternatename:_DX9BaseInit=__imp_?Init@Display@Jet@@UAA_NPAVOS@2@@Z")
 #pragma comment(linker, "/alternatename:_DX9BaseOpen=__imp_?Open@Display@Jet@@UAA_NPBVOptions@2@_N@Z")
 #pragma comment(linker, "/alternatename:_DX9DeletePlugin=__imp_?DeleteThis@PluginInstance@Jet@@MBAXXZ")
-#pragma comment(linker, "/alternatename:_DX9AssignPlugin=__imp_?Assign@PluginInstance@Jet@@AAAXPBVPluginFactory@2@@Z")
 #pragma comment(linker, "/alternatename:_DX9ColorFormat=__imp_?internalColorFormat@Display@Jet@@1W4DFormatId@2@A")
 
 bool __cdecl Initialize(Display* d, OS* os)
@@ -159,13 +192,6 @@ void Release(void* d, unsigned offset)
     object = nullptr;
 }
 
-void* __fastcall DeleteCache(void* cache, void*, unsigned flags)
-{
-    Release(cache, 0x2a78);
-    if (flags & 1) Alloc::Delete(cache);
-    return cache;
-}
-
 bool ReleaseDevice(Display* d)
 {
     Field<DisplayDescriptorDirectX9>(d, 0x1be8).Destroy();
@@ -205,7 +231,7 @@ void* __fastcall DeleteDisplay(unsigned char* base, void*, unsigned flags)
         window->ClearWindowHook(d);
     }
     if (ReleaseDevice(d)) delete Field<DynamicLibrary*>(d, 0xf00);
-    Release(d, 0x468c);
+    Field<StateManagerD3D9>(d, 0x1c14).~StateManagerD3D9();
     Field<DisplayDescriptorDirectX9>(d, 0x1be8).~DisplayDescriptorDirectX9();
     DX9RegisteredTextures(d).~DX9TextureRegistry();
     DX9DisplayDtor(base - 0x3794);
@@ -214,54 +240,64 @@ void* __fastcall DeleteDisplay(unsigned char* base, void*, unsigned flags)
     return d;
 }
 
-struct DisplayFactory final : PluginType {
-    DisplayFactory() : PluginType(PString("DirectX9"), UId("052FEC1E-3F30-483a-AC6A-7E2285AF3D95"),
-                                 UId("FA4A2250-6BCC-4642-ADE6-FCDA23A80123")) {}
-    virtual Display* __cdecl Create() const
-    {
-        auto* bytes = static_cast<unsigned char*>(Alloc::New(0x46a0));
-        if (!bytes) return nullptr;
-        Field<const int*>(bytes, 4) = vbtable;
-        Field<int>(bytes, reference + 4) = 1;
-        auto* d = DX9DisplayCtor(bytes, true, 0);
-        static const auto table = [d] {
-            std::array<void*, 155> result;
-            std::copy_n(Field<void**>(d, 0), 151, result.begin());
-            DX9InstallDisplaySlots(result.data());
-            return result;
-        }();
-        static void* references[] = {reinterpret_cast<void*>(DeleteInstance), reinterpret_cast<void*>(DeleteDisplay)};
-        static void* cache[] = {reinterpret_cast<void*>(DeleteCache)};
-        Field<void* const*>(d, 0) = table.data();
-        Field<int>(d, reference - 4) = 0;
-        Field<void**>(d, reference) = references;
-        ::new (bytes + 0x1be4) DX9TextureRegistry;
-        ::new (bytes + 0x1be8) DisplayDescriptorDirectX9;
-        Field<void**>(d, 0x1c14) = cache;
-        std::memset(bytes + 0x38a4, 0, 16 * 12);
-        Field<unsigned>(d, 0x3964) = Field<unsigned>(d, 0x468c) = 0;
-        *DX9ColorFormat = 1;
-        Field<bool>(d, 0x49) = false;
-        for (auto offset : {0x1071, 0x1074, 0x1078}) bytes[offset] &= ~1;
-        std::memset(bytes + 0xf00, 0, 0x14);
-        Field<unsigned>(d, 0xf14) = 1;
-        Field<D3DVIEWPORT9>(d, 0x1048) = {0, 0, 1, 1, 0, 1};
-        Field<unsigned>(d, 0x1060) = 0x100;
-        Field<unsigned>(d, 0x1064) = Field<unsigned>(d, 0x1068) = 0;
-        Field<float>(d, 0x106c) = 1;
-        bytes[0x1070] = 6;
-        bytes[0x1072] = bytes[0x1073] = bytes[0x1075] = bytes[0x1077] = bytes[0x1079] = bytes[0x107a] = 0;
-        bytes[0x1076] = 1;
-        std::memset(bytes + 0x107c, 0, 0x1c);
-        Field<int>(d, 0x1080) = 1;
-        Field<unsigned>(d, 0x19d0) = 0;
-        Field<float>(d, 0x1bdc) = Field<float>(d, 0x1be0) = 1;
-        bytes[0x1c0c] = bytes[0x1c0d] = bytes[0x4690] = 0;
-        Field<unsigned>(d, 0x1c10) = 0;
-        DX9AssignPlugin(bytes + 4, this);
-        return d;
-    }
-};
+}
+}
+
+Display* DisplayDirectX9::Create()
+{
+    using namespace DX9;
+    auto* bytes = static_cast<unsigned char*>(Alloc::New(0x46a0));
+    if (!bytes) return nullptr;
+    Field<const int*>(bytes, 4) = vbtable;
+    Field<int>(bytes, reference + 4) = 1;
+    auto* d = DX9DisplayCtor(bytes, true, 0);
+    static const auto table = [d] {
+        Table<155> result{&primary};
+        std::copy_n(Field<void**>(d, 0), 151, result.slots);
+        DX9InstallDisplaySlots(result.slots);
+        return result;
+    }();
+    static const Table<2> references{&secondary,
+        {reinterpret_cast<void*>(DeleteInstance), reinterpret_cast<void*>(DeleteDisplay)}};
+    Field<void* const*>(d, 0) = table.slots;
+    Field<int>(d, reference - 4) = 0;
+    Field<void* const*>(d, reference) = references.slots;
+    ::new (bytes + 0x1be4) DX9TextureRegistry;
+    ::new (bytes + 0x1be8) DisplayDescriptorDirectX9;
+    ::new (bytes + 0x1c14) StateManagerD3D9;
+    std::memset(bytes + 0x38a4, 0, 16 * 12);
+    Field<unsigned>(d, 0x3964) = 0;
+    *DX9ColorFormat = 1;
+    Field<bool>(d, 0x49) = false;
+    for (auto offset : {0x1071, 0x1074, 0x1078}) bytes[offset] &= ~1;
+    std::memset(bytes + 0xf00, 0, 0x14);
+    Field<unsigned>(d, 0xf14) = 1;
+    Field<D3DVIEWPORT9>(d, 0x1048) = {0, 0, 1, 1, 0, 1};
+    Field<unsigned>(d, 0x1060) = 0x100;
+    Field<unsigned>(d, 0x1064) = Field<unsigned>(d, 0x1068) = 0;
+    Field<float>(d, 0x106c) = 1;
+    bytes[0x1070] = 6;
+    bytes[0x1072] = bytes[0x1073] = bytes[0x1075] = bytes[0x1077] = bytes[0x1079] = bytes[0x107a] = 0;
+    bytes[0x1076] = 1;
+    std::memset(bytes + 0x107c, 0, 0x1c);
+    Field<int>(d, 0x1080) = 1;
+    Field<unsigned>(d, 0x19d0) = 0;
+    Field<float>(d, 0x1bdc) = Field<float>(d, 0x1be0) = 1;
+    bytes[0x1c0c] = bytes[0x1c0d] = bytes[0x4690] = 0;
+    Field<unsigned>(d, 0x1c10) = 0;
+    return d;
+}
+
+template<>
+Display* __cdecl PluginFactoryOf<DisplayDirectX9, Display>::CreateInstance() const
+{
+    auto* display = DisplayDirectX9::Create();
+    if (display) AssignFactory(reinterpret_cast<PluginInstance*>(reinterpret_cast<unsigned char*>(display) + 4));
+    return display;
+}
+
+namespace DX9 {
+namespace {
 
 bool __cdecl Available() { return true; }
 bool __cdecl Unsupported() { return false; }
@@ -280,7 +316,12 @@ void InstallLifetime(void** slots)
     slots[84] = reinterpret_cast<void*>(Descriptor);
 }
 
-extern "C" void __cdecl JetGetPluginsRenderDirectX9() { new DisplayFactory; }
-
 }
+
+extern "C" void __cdecl JetGetPluginsRenderDirectX9()
+{
+    new PluginFactoryOf<DisplayDirectX9, Display>(PString("DirectX9"),
+        UId("052FEC1E-3F30-483a-AC6A-7E2285AF3D95"), UId("FA4A2250-6BCC-4642-ADE6-FCDA23A80123"));
+}
+
 }

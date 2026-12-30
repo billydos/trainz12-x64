@@ -9,7 +9,9 @@
 #include <array>
 #include <cstdint>
 #include <cstdlib>
+#include <string_view>
 #include <vector>
+#include <typeinfo>
 
 namespace {
 using namespace Jet;
@@ -162,6 +164,9 @@ void Run(bool original, unsigned failure)
     auto construct = reinterpret_cast<Construct>(retail + 0x10660);
     auto* manager = original ? construct(reinterpret_cast<void*>(2), Alloc::New(0xb8)) : createLocal(2);
     Require(manager && (At<void*>(manager, 0) == retail + 0x1539c) == original, "manager table");
+    auto* base = static_cast<VertexBufferManager*>(manager);
+    Require(std::string_view(typeid(*base).raw_name()) == ".?AVVertexBufferManagerDirectX9@Jet@@" &&
+            dynamic_cast<void*>(base) == manager, "manager RTTI");
     trace.clear();
     allocations = 0;
     failCreation = failure;
@@ -227,6 +232,8 @@ void Run(bool original, unsigned failure)
 
     auto* vertex = VCall<StaticBuffer*>(manager, 0x14, 8u, 4u);
     auto* index = VCall<StaticBuffer*>(manager, 0x18, 8u, true);
+    Require(std::string_view(typeid(*vertex).raw_name()) == ".?AVStaticBufferData@VertexBufferManagerDirectX9@Jet@@" &&
+            typeid(*vertex) == typeid(*index), "vertex and index buffer RTTI");
     const auto uploadVB = [&](unsigned n, bool force) {
         record(VCall<bool>(manager, 0x20, &type, vertex, data, n, force, &first, true));
         trace.push_back(vertex->GetReferenceCount());

@@ -13,9 +13,10 @@
 Jet::VertexProgramBasic::VPSymbol::VPSymbol() : indexed(false), number(0) {}
 Jet::VertexProgramBasic::VPSymbol::~VPSymbol() = default;
 
-namespace Jet::DX9 {
+namespace Jet {
+using namespace DX9;
 
-HRESULT AssembleShader(const AnsiString& text, ID3DXBuffer** code, ID3DXBuffer** errors, DWORD flags)
+HRESULT DX9::AssembleShader(const AnsiString& text, ID3DXBuffer** code, ID3DXBuffer** errors, DWORD flags)
 {
     using Assemble = HRESULT(WINAPI*)(const char*, UINT, const void*, void*, DWORD, ID3DXBuffer**, ID3DXBuffer**);
     static const auto assemble = reinterpret_cast<Assemble>(D3DXProc("D3DXAssembleShader"));
@@ -31,6 +32,7 @@ R EffectCall(ID3DXEffect* effect, unsigned offset, A... args)
 {
     using Method = R(WINAPI*)(ID3DXEffect*, A...);
     return (*reinterpret_cast<Method**>(effect))[offset / 4](effect, args...);
+}
 }
 
 class CGShaderTechniqueDirectX9 final : public CGShaderTechnique {
@@ -81,6 +83,8 @@ public:
         return EffectCall(effect, 0x88, param, &v) == S_OK;
     }
     // Only the four-component array setter is implemented by this backend (0x13b0).
+    bool __cdecl SetArray1f(const float*, int, int) const override { return false; }
+    bool __cdecl SetArray3f(const float*, int, int) const override { return false; }
     bool __cdecl SetArray4f(const float* v, int count, int first) const override
     {
         const Handle start = first > 0 ? Element(first) : param;
@@ -169,6 +173,7 @@ private:
 };
 JET_LAYOUT32(sizeof(CGShaderLoaderDirectX9) == 0x24);
 
+namespace {
 CGShaderLoader* __cdecl CreateShaderLoader(Display* display) { return new CGShaderLoaderDirectX9(display); }
 
 // The writable VertexProgramBasic exports have the original const-qualified data names.
@@ -219,6 +224,8 @@ void InitializeParameters(Display* display)
     Parameter<int>("?numLocalParameters@VertexProgramBasic@Jet@@1HA") = caps.MaxVertexShaderConst;
     Parameter<int>("?numTotalParameters@VertexProgramBasic@Jet@@1HA") = caps.MaxVertexShaderConst;
     Environment() = static_cast<Vector4*>(Alloc::New(caps.MaxVertexShaderConst * sizeof(Vector4)));
+}
+
 }
 
 class VertexProgramDirectX9 final : public VertexProgramBasic {
@@ -436,6 +443,7 @@ __declspec(naked) int __cdecl VertexProgramDirectX9::Slot21() { __asm jmp SetSym
 __declspec(naked) int __cdecl VertexProgramDirectX9::Slot22() { __asm jmp SetSymbols }
 __declspec(naked) int __cdecl VertexProgramDirectX9::Slot25() { __asm jmp SetLocalRange }
 
+namespace {
 VertexProgram* __cdecl CreateVertexProgram(Display* display, VertexType* type)
 {
     return Field<bool>(display, 0x211) ? new VertexProgramDirectX9(display, type) : nullptr;
@@ -454,11 +462,11 @@ void __cdecl SetAlphaToCoverage(Display* display, bool enabled)
 
 } // namespace
 
-void InstallShaders(void** slots)
+void DX9::InstallShaders(void** slots)
 {
     slots[81] = reinterpret_cast<void*>(CreateVertexProgram);
     slots[85] = reinterpret_cast<void*>(CreateShaderLoader);
     slots[86] = reinterpret_cast<void*>(SetAlphaToCoverage);
 }
 
-} // namespace Jet::DX9
+} // namespace Jet

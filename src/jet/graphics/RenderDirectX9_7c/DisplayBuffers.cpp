@@ -1,11 +1,13 @@
 #include "DisplayDX9.h"
+#include "DisplayRtti.h"
 
 #include <jet/Geometry.h>
 #include <jet/VCall.h>
 
 #include <cstring>
 
-namespace Jet::DX9 {
+namespace Jet {
+using namespace DX9;
 namespace {
 using VB = IDirect3DVertexBuffer9;
 using IB = IDirect3DIndexBuffer9;
@@ -18,7 +20,7 @@ struct Guard {
 };
 
 template <class Buffer>
-struct DynamicBuffer {
+struct DynamicStreamBuffer {
     JET_HEAP_ARRAYS
     Buffer* resource;
     unsigned capacity; // Vertex bytes or index count.
@@ -40,24 +42,7 @@ struct DynamicBuffer {
         return buffer;
     }
 };
-JET_LAYOUT32(sizeof(DynamicBuffer<VB>) == 0x1c);
-
-struct StaticBufferData final : StaticBuffer {
-    ~StaticBufferData() override;
-    IDirect3DResource9* resource = nullptr;
-    unsigned capacity;
-    unsigned stride;
-    bool dirty;
-    bool vertex;
-};
-JET_LAYOUT32(sizeof(StaticBufferData) == 0x18);
-
-struct StreamEntry {
-    const void* data;
-    StaticBufferData* buffer;
-    unsigned char dirty;
-};
-JET_LAYOUT32(sizeof(StreamEntry) == 12);
+JET_LAYOUT32(sizeof(DynamicStreamBuffer<VB>) == 0x1c);
 
 struct Binding {
     VB* source;
@@ -71,9 +56,21 @@ struct Binding {
 };
 
 // The base header has untyped slots. Supply the actual 30-entry DX9 table at construction.
-struct __declspec(novtable) Manager : VertexBufferManager {
-    explicit Manager(unsigned streams);
-    ~Manager() override;
+}
+class __declspec(novtable) VertexBufferManagerDirectX9 : public VertexBufferManager {
+public:
+    explicit VertexBufferManagerDirectX9(unsigned streams);
+    ~VertexBufferManagerDirectX9() override;
+
+    class StaticBufferData final : public StaticBuffer {
+    public:
+        ~StaticBufferData() override;
+        IDirect3DResource9* resource = nullptr;
+        unsigned capacity;
+        unsigned stride;
+        bool dirty;
+        bool vertex;
+    };
 
     using VertexBufferManager::dynamicBufferSize;
     using VertexBufferManager::dynamicIndexSize;
@@ -89,9 +86,9 @@ struct __declspec(novtable) Manager : VertexBufferManager {
     unsigned indexSize = 2;
     bool lost = false;
     bool manualOffset = false;
-    DynamicBuffer<VB>* vertices;
+    DynamicStreamBuffer<VB>* vertices;
     FastDynamicArray<StaticBufferData*> buffers;
-    DynamicBuffer<IB> indices;
+    DynamicStreamBuffer<IB> indices;
 
     void BindStream(unsigned stream, VB* resource, unsigned offset, unsigned stride)
     {
@@ -108,18 +105,30 @@ struct __declspec(novtable) Manager : VertexBufferManager {
         }
     }
 };
+using Manager = VertexBufferManagerDirectX9;
+using StaticBufferData = Manager::StaticBufferData;
+JET_LAYOUT32(sizeof(StaticBufferData) == 0x18);
+
+struct StreamEntry {
+    const void* data;
+    StaticBufferData* buffer;
+    unsigned char dirty;
+};
+JET_LAYOUT32(sizeof(StreamEntry) == 12);
+
 JET_LAYOUT32(sizeof(Manager) == 0xb8);
 JET_LAYOUT32(offsetof(Manager, vertices) == 0x94);
 JET_LAYOUT32(offsetof(Manager, indices) == 0x9c);
 
 Manager* activeManager; // RVA 0x1be54, shared by all static buffers.
 
-StaticBufferData::~StaticBufferData()
+VertexBufferManagerDirectX9::StaticBufferData::~StaticBufferData()
 {
     auto* buffer = this;
     VCall<void>(activeManager, vertex ? 0x54 : 0x58, &buffer);
 }
 
+namespace {
 // RVA 0x11680 / 0x11790: charge the requested size before creation, even when it fails.
 VB* __cdecl CreateVertex(Manager* m, unsigned size, unsigned pool, bool dynamic)
 {
@@ -149,12 +158,12 @@ VB* __cdecl CreateStaticVertex(Manager* m, unsigned size, unsigned pool)
     return VCall<VB*>(m, 0x64, size, pool, false);
 }
 
-VB* __cdecl CreateDynamicVertex(Manager* m, DynamicBuffer<VB>* buffer, unsigned size, unsigned pool)
+VB* __cdecl CreateDynamicVertex(Manager* m, DynamicStreamBuffer<VB>* buffer, unsigned size, unsigned pool)
 {
     return buffer->Initialize(VCall<VB*>(m, 0x64, size, pool, true), size, true, pool);
 }
 
-IB* __cdecl CreateDynamicIndex(Manager* m, DynamicBuffer<IB>* buffer, unsigned kind, unsigned count, unsigned pool)
+IB* __cdecl CreateDynamicIndex(Manager* m, DynamicStreamBuffer<IB>* buffer, unsigned kind, unsigned count, unsigned pool)
 {
     return buffer->Initialize(VCall<IB*>(m, 0x6c, count, kind == 1), count, false, pool);
 }
@@ -461,7 +470,13 @@ void* __fastcall DeleteManager(Manager* m, void*, unsigned flags)
 }
 
 // RVA 0x1539c. The base's FlushState and Update are at slots 4 and 18 respectively.
-void* const managerSlots[] = {
+extern const Hierarchy managerClass, parentClass;
+const Base derived{&typeid(Manager), 1, 0, -1, 0, 0x40, &managerClass};
+const Base parent{&typeid(VertexBufferManager), 0, 0, -1, 0, 0x40, &parentClass};
+const Base* const ancestry[] = {&derived, &parent};
+const Hierarchy managerClass{0, 0, 2, ancestry}, parentClass{0, 0, 1, ancestry + 1};
+const Locator locator{0, 0, 0, &typeid(Manager), &managerClass};
+const Table<30> managerSlots{&locator, {
     reinterpret_cast<void*>(DeleteManager), reinterpret_cast<void*>(Initialize),
     reinterpret_cast<void*>(Lose), reinterpret_cast<void*>(Restore),
     reinterpret_cast<void*>(Flush), reinterpret_cast<void*>(AllocateVertex),
@@ -477,12 +492,13 @@ void* const managerSlots[] = {
     reinterpret_cast<void*>(CreateDynamicVertex), reinterpret_cast<void*>(CreateVertex),
     reinterpret_cast<void*>(CreateDynamicIndex), reinterpret_cast<void*>(CreateIndex),
     reinterpret_cast<void*>(ReleaseBuffers), reinterpret_cast<void*>(CreateDynamicBuffers)
-};
+}};
+}
 
-Manager::Manager(unsigned streams) : streamCount(static_cast<int>(streams))
+VertexBufferManagerDirectX9::VertexBufferManagerDirectX9(unsigned streams) : streamCount(static_cast<int>(streams))
 {
-    Field<void* const*>(this, 0) = managerSlots;
-    vertices = new DynamicBuffer<VB>[streams];
+    Field<void* const*>(this, 0) = managerSlots.slots;
+    vertices = new DynamicStreamBuffer<VB>[streams];
     for (int i = 0; i < streamCount; ++i) {
         vertices[i].capacity = 0;
         vertices[i].resource = nullptr;
@@ -490,18 +506,17 @@ Manager::Manager(unsigned streams) : streamCount(static_cast<int>(streams))
     indices.resource = nullptr;
 }
 
-Manager::~Manager()
+VertexBufferManagerDirectX9::~VertexBufferManagerDirectX9()
 {
     ReleaseBuffers(this, true);
     delete[] vertices;
     vertices = nullptr;
     activeManager = nullptr;
 }
-}
 
-void* CreateBufferManager(unsigned streams)
+void* DX9::CreateBufferManager(unsigned streams)
 {
     return new Manager(streams);
 }
 
-} // namespace Jet::DX9
+} // namespace Jet
