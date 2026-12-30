@@ -419,6 +419,37 @@ static R SC(const void* c, int slot, T... args)
     return (*static_cast<Fn* const*>(c))[slot](c, args...);
 }
 
+// Retail 4868d..48866 sizes both halves for one nominal face, then appends all actual faces.
+// Only its two imports get extra space. Keep the retail codec, ratio and every successful output.
+static unsigned char*(__cdecl* GetBuffer)(void*, unsigned);
+static unsigned(__fastcall* CompressBlock)(void*, void*, void*, unsigned, const void*, unsigned, unsigned);
+static const void* saving;
+static unsigned char* __cdecl ReferenceBuffer(void* pad, unsigned bytes)
+{
+    if (!saving) return GetBuffer(pad, bytes);
+    int size[2];
+    SC<void*>(saving, 24, size);
+    // Exports and conversions use at most four bytes/pixel; stored blocks can be larger.
+    const auto pixels = 4ull * size[0] * size[1] * SC<unsigned>(saving, 23);
+    const auto bound = std::max<unsigned long long>(pixels, SC<unsigned>(saving, 16));
+    if (bound > 0x7ffffff0u) {
+        std::printf("retail scratch allocation overflow\n");
+        std::exit(2);
+    }
+    return GetBuffer(pad, std::max(bytes, static_cast<unsigned>(2 * bound + 1)));
+}
+
+static unsigned __fastcall ReferenceCompress(void* codec, void*, void* dst, unsigned cap, void* src, unsigned len,
+                                            unsigned ratio)
+{
+    if (cap > len) return CompressBlock(codec, nullptr, dst, cap, src, len, ratio);
+    auto* out = static_cast<unsigned char*>(src) + len;
+    unsigned n = cap ? CompressBlock(codec, nullptr, out, cap, src, len, ratio) : 0;
+    if (!n) n = CompressBlock(codec, nullptr, out, len + 1, src, len, ratio);
+    std::memmove(dst, out, n);
+    return n;
+}
+
 static unsigned FloatBits(float f)
 {
     unsigned u;
@@ -583,10 +614,13 @@ static void RunTex(int s, unsigned seed)
         case 6: case 7: {  // Save (slot 30), the file compared
             if (!info && !rr.exportKind) break;
             char path[MAX_PATH];
-            std::snprintf(path, sizeof path, "%s\\u6_%d_%d.texture", std::getenv("TEMP"), s, savedFiles[s]++);
+            std::snprintf(path, sizeof path, "%s\\u6_%lu_%d_%d.texture", std::getenv("TEMP"),
+                          GetCurrentProcessId(), s, savedFiles[s]++);
             DeleteFileA(path);
             const bool withDisplay = r() % 4 != 0;
+            if (s == 1) saving = p;
             const bool ok = SC<bool>(p, 30, path, withDisplay ? static_cast<void*>(displayObj) : nullptr);
+            saving = nullptr;
             std::string content;
             if (FILE* f = std::fopen(path, "rb")) {
                 char buf[65536];
@@ -766,7 +800,7 @@ static void RunTex(int s, unsigned seed)
                 bytes.insert(0x74, block);
             }
             char path[MAX_PATH];
-            std::snprintf(path, sizeof path, "%s\\u6c_%d.texture", std::getenv("TEMP"), s);
+            std::snprintf(path, sizeof path, "%s\\u6c_%lu_%d.texture", std::getenv("TEMP"), GetCurrentProcessId(), s);
             if (FILE* fp = std::fopen(path, "wb")) {
                 std::fwrite(bytes.data(), 1, bytes.size(), fp);
                 std::fclose(fp);
@@ -828,6 +862,176 @@ static void RunTex(int s, unsigned seed)
         DestroyResource(rr.p);
         if (bmp) FreeBitmap(bmp);
     }
+}
+
+// Check the local writer independently of the retail comparison, including the 2x8 six-face crash.
+static void CheckCompression()
+{
+    const Api& a = api[0];
+    auto check = [](bool ok, const char* what) {
+        if (!ok) {
+            std::printf("LZSS failure: %s\n", what);
+            ++bad;
+        }
+    };
+    const HMODULE kernel = GetModuleHandleA("Kernel_7c.dll");
+    const auto create = As<void*(__cdecl*)(const void*)>(Proc(kernel, "?CreateInstance@Compress@Jet@@SAPAV12@ABVPString@2@@Z"));
+    const auto unpack = As<unsigned(__fastcall*)(void*, void*, void*, unsigned, const void*, unsigned)>(
+        Proc(kernel, "?DecompressBlock@Compress@Jet@@QAEKPAXKPBXK@Z"));
+    const auto getPad = As<unsigned*(__cdecl*)()>(Proc(ks, "?GetAccess@SharedScratchPad@Jet@@SAPAV12@XZ"));
+    unsigned* pad = getPad();
+    const unsigned refs = pad[1];
+    void* name = CreateNode(*cache, reinterpret_cast<const unsigned char*>("LZSS"));
+    void* codec = create(&name);
+    void* x = TestNew(0xa8, "X%d", 0);
+    a.xCtor(x, nullptr, &name);
+    DestroyNode(*cache, name);
+    auto** xi = reinterpret_cast<Info**>(static_cast<char*>(x) + 0x5c);
+    *xi = static_cast<Info*>(TestNew(sizeof(Info), "XI%d", 0));
+    std::memset(*xi, 0, sizeof(Info));
+    const int size[] = {2, 8};
+    unsigned char data[64];
+    for (unsigned k = 0; k < sizeof data; ++k) data[k] = static_cast<unsigned char>(k * 73 + 5);
+    void* bmp = TestNew(0x44, "BM%d", 0);
+    bitmapCtor(bmp, nullptr, size, 2, data);
+    a.xSetData(x, bmp, 25);
+    a.xSet[2](x, 2);
+    a.xSet[4](x, 6);
+    a.xSet[13](x, 7);
+    void* comp;
+    ansiCtor(&comp, nullptr, "LZSS");
+    a.xSetCompression(x, &comp);
+    ansiDtor(&comp, nullptr);
+    char path[MAX_PATH];
+    std::snprintf(path, sizeof path, "%s\\u6_lzss_%lu.texture", std::getenv("TEMP"), GetCurrentProcessId());
+    auto save = [&](void* r) {
+        DeleteFileA(path);
+        return SC<bool>(r, 30, path, nullptr);
+    };
+    const bool saved = save(x);
+    check(saved == (codec != nullptr), "named compressor availability");
+    if (codec) {
+        unsigned file[256] = {};
+        auto read = [&]() {
+            FILE* f = std::fopen(path, "rb");
+            if (!f) return size_t(0);
+            const size_t n = std::fread(file, 1, sizeof file, f);
+            std::fclose(f);
+            return n;
+        };
+        const size_t n = read();
+        unsigned char decoded[384];
+        const bool valid = n > 0x80 && file[0x74 / 4] == 0x50414d4d && file[0x78 / 4] == n - 0x7c &&
+                           file[0x7c / 4] == sizeof decoded &&
+                           unpack(codec, nullptr, decoded, sizeof decoded, file + 0x80 / 4,
+                                  static_cast<unsigned>(n - 0x80)) == sizeof decoded;
+        check(valid, "MMAP framing and independent decode");
+        if (valid)
+            for (unsigned f = 0; f < 6; ++f)
+                check(!std::memcmp(decoded + f * 64, data, 64), "six intact faces");
+
+        void* key;
+        stringCtor(&key, nullptr);
+        auto load = [&](Info& info, int first, int last) {
+            a.infoCtor(&info, nullptr);
+            int result = -7;
+            a.loadStatic(&result, dbObj, path, &key, &first, &last, &info);
+            return result == 0;
+        };
+        auto reject = [&](unsigned offset, unsigned value, size_t count) {
+            const unsigned old = file[offset / 4];
+            file[offset / 4] = value;
+            FILE* f = std::fopen(path, "wb");
+            check(f && std::fwrite(file, 1, count, f) == count, "writing damaged input");
+            if (f) std::fclose(f);
+            file[offset / 4] = old;
+            Info info{};
+            check(!load(info, 0, 1), "invalid MMAP accepted");
+            a.infoDtor(&info, nullptr);
+        };
+        if (valid) {
+            reject(0x20, 0x40000000, n);  // block table overflow
+            reject(0x78, 3, n);           // short length field
+            reject(0x78, ~0u, n);         // packed + unpacked overflow
+            reject(0x7c, 390, n);         // codec output shorter than advertised
+            reject(0x7c, 384, n - 1);     // truncated payload
+        }
+        a.xSet[4](x, ~0u);
+        check(!save(x), "face count overflow");
+        a.xSet[4](x, 1);
+        a.xSet[13](x, 0);
+        const auto* payload = reinterpret_cast<const unsigned char*>(file) + 0x80;
+        check(save(x) && read() == 0x80 + 65 && file[0x7c / 4] == 64 && !payload[0] &&
+                  !std::memcmp(payload + 1, data, 64), "stored LZSS expansion");
+        a.xSet[2](x, 10);
+        check(!save(x), "missing conversion display");
+        // The converted block is neither the nominal target area nor the input bitmap's byte count.
+        void* convertedVt[0x60] = {};
+        convertedVt[0x148 / 4] = reinterpret_cast<void*>(+[](void*, void** out, const void*, int, int) {
+            const int extent[] = {2, 1};
+            static unsigned char pixels[8] = {13, 42, 97, 8, 1, 2, 3, 5};
+            *out = TestNew(0x44, "CV%d", 0);
+            bitmapCtor(*out, nullptr, extent, 2, pixels);
+            return true;
+        });
+        void** display = convertedVt;
+        DeleteFileA(path);
+        check(SC<bool>(x, 30, path, &display) && read() == 0x80 + 9 && file[0x7c / 4] == 8 &&
+                  !payload[0] && payload[1] == 13 && payload[8] == 5, "compressed display conversion");
+        a.xSet[2](x, 2);
+
+        // Save a real TextureResource with distinct faces and two levels, then stream one level at a time.
+        a.xSet[4](x, 6);
+        a.xSet[0](x, 2);
+        check(save(x), "two-level export");
+        void* r = TestNew(0x64, "R%d", 0);
+        void* empty = nullptr;
+        a.ctor(r, nullptr, &empty, dbObj);
+        auto*& source = *reinterpret_cast<Info**>(static_cast<char*>(r) + 0x5c);
+        source = static_cast<Info*>(TestNew(sizeof(Info), "I%d", 0));
+        bool complete = load(*source, 0, 1) && source->w[2] == 2 && source->w[3] == 6 && source->blocks;
+        for (unsigned k = 0; complete && k < 12; ++k)
+            complete = source->blocks[k] && *source->blocks[k] == (k < 6 ? 64 : 16);
+        if (complete) {
+            std::mt19937 colors(421);
+            for (unsigned k = 0; k < 12; ++k) {
+                unsigned* face = source->blocks[k];
+                for (unsigned i = 1; i <= *face / 4; ++i) face[i] = colors();
+            }
+            check(save(r), "stored faces");
+            for (int level = 0; level < 2; ++level) {
+                Info part{};
+                const bool ok = load(part, level, level);
+                check(ok, "partial mip load");
+                if (ok) {
+                    for (int k = 0; k < 12; ++k) {
+                        const unsigned* block = part.blocks[k];
+                        const unsigned* expected = source->blocks[k];
+                        check(k / 6 == level ? !block : block && *block == *expected &&
+                              !std::memcmp(block + 1, expected + 1, *expected), "level and face order");
+                    }
+                }
+                a.infoDtor(&part, nullptr);
+            }
+            unsigned* missing = source->blocks[8];
+            source->blocks[8] = nullptr;
+            check(!save(r), "missing face");
+            source->blocks[8] = missing;
+        } else {
+            check(false, "two-level reload");
+        }
+        DestroyResource(r);
+        stringDtor(&key, nullptr);
+        auto* vb = static_cast<char*>(codec) + 4;
+        ReleaseRef(vb + (*reinterpret_cast<int**>(vb))[1]);
+    }
+    check(pad[1] == refs, "scratch reference leak");
+    ReleaseRef(pad);
+    DeleteFileA(path);
+    DestroyResource(x);
+    FreeBitmap(bmp);
+    check(blockSize[0].empty(), "texture allocation leak");
+    std::printf("LZSS: %s\n", codec ? "round-trip and error paths" : "missing plugin path");
 }
 
 // ---- running
@@ -948,6 +1152,15 @@ int main(int argc, char** argv)
         PatchImport(mod[s], "?New@Alloc@Jet@@SAPAXI@Z", reinterpret_cast<void*>(&HookNew));
         PatchImport(mod[s], "?Delete@Alloc@Jet@@SAXPAX@Z", reinterpret_cast<void*>(&HookDelete));
     }
+    const char* bufferName = "?GetBuffer@SharedScratchPad@Jet@@QAAPAEI@Z";
+    const char* compressName = "?CompressBlock@Compress@Jet@@QAEKPAXKPBXKI@Z";
+    GetBuffer = As<decltype(GetBuffer)>(Proc(ks, bufferName));
+    CompressBlock = As<decltype(CompressBlock)>(Proc(GetModuleHandleA("Kernel_7c.dll"), compressName));
+    PatchImport(mod[1], bufferName, reinterpret_cast<void*>(&ReferenceBuffer));
+    PatchImport(mod[1], compressName, reinterpret_cast<void*>(&ReferenceCompress));
+    cur = 0;
+    CheckCompression();
+    cur = -1;
     for (int k = 0; k < 9; ++k) startDefaults[k] = api[1].defGet[k]();
     startAniso = api[1].defGetAniso();
     for (int round = 0; round < rounds; ++round) {

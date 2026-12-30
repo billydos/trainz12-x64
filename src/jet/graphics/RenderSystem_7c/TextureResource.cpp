@@ -1,7 +1,7 @@
 // Unit U6a of RenderSystem_7c: TextureResource (0x10001030..0x100015d0, 0x10008de0, 0x10046ff0..0x10048ee8) and
 // BinaryTextureResourceExport (0x10007cc0..0x10008360, its getters folded elsewhere). Behaviour follows the TS12
 // assembly (addresses per function), quirks included: the INFO block of version 0x103 comes out as version 0x105,
-// a failed write in SaveMipMap leaves its compressor referenced, the export's GetMip ignores the level and face.
+// and the export's GetMip ignores the level and face. Compression buffers must hold every face, unlike retail.
 // The defaults and the TextureManager limits stay the original's statics.
 #include <jet/Texture.h>
 #include <jet/VCall.h>
@@ -20,22 +20,29 @@ constexpr unsigned long kMMAP = 0x50414d4d;  // 'MMAP'
 // the compressed display formats (DXT and friends)
 bool Compressed(int f) { return f == 10 || f == 11 || f == 12 || f == 0x19 || f == 0x1a || f == 0x1b || f == 0x1c; }
 
-// a multiplication with the original's overflow check (all bits set on overflow)
-unsigned int Times(unsigned int n, unsigned int size)
-{
-    const unsigned long long b = static_cast<unsigned long long>(n) * size;
-    return b >> 32 ? 0xffffffffu : static_cast<unsigned int>(b);
-}
+// Alloc::New adds the allocation tag and rounds up to eight bytes.
+constexpr unsigned int kMaxAllocation = ~0u - 11;
 
-// a PString node made from 8 (or more: the text need not end within them) bytes
-PStringCache::Node* AnsiNode(const char* text)
-{
-    return PString::Cache()->CreateANSI(reinterpret_cast<const unsigned char*>(text), -1);
-}
-void DropNode(PStringCache::Node* n)
-{
-    if (n && PString::Cache()) PString::Cache()->Destroy(n);
-}
+struct MipCompression {
+    Compress* codec = nullptr;
+    SharedScratchPad* pad = nullptr;
+
+    bool Open(const char* compression)
+    {
+        if (!compression[0]) return true;
+        char name[9] = {};
+        std::memcpy(name, compression, 8);  // the INFO field need not be terminated
+        codec = Compress::CreateInstance(PString(name));
+        if (codec) pad = SharedScratchPad::GetAccess();
+        return pad != nullptr;
+    }
+
+    ~MipCompression()
+    {
+        if (codec) static_cast<const ReferenceCount*>(codec)->ReleaseReference();
+        if (pad) pad->ReleaseReference();
+    }
+};
 
 // the bitmap format of an image format id
 Bitmap::Format BitmapFormat(int f)
@@ -45,8 +52,6 @@ Bitmap::Format BitmapFormat(int f)
     if (f == 5) return Bitmap::RGB;
     return Bitmap::UNSPECIFIED;
 }
-
-const ReferenceCount* Ref(const Compress* c) { return c; }
 
 void DeleteBitmap(const Bitmap* b)
 {
@@ -329,7 +334,9 @@ Size TextureResource::GetMipSizeAtReverseLevel(int level) const
 // 0x10048a20: a Bitmap over the stored block (the block is not copied)
 const Bitmap* __cdecl TextureResource::GetMip(unsigned int level, unsigned int face, const Size& size) const
 {
+    if (!info->blocks || level >= info->mipLevels || face >= info->depth) return nullptr;
     unsigned int* const b = info->blocks[face + GetDepth() * level];
+    if (!b) return nullptr;
     const unsigned int bytes = *b;
     auto* const bmp = new (Alloc::New(0x44)) Bitmap();
     bmp->Init(size, 0, BitmapFormat(GetImageFormatId()), reinterpret_cast<unsigned char*>(b + 1),
@@ -355,7 +362,7 @@ const Bitmap* __cdecl TextureResource::GetBitmap(unsigned int level, unsigned in
 {
     GetMipLock();
     const Bitmap* const b = GetMip(level, face, size);
-    b->DetachAlias();
+    if (b) b->DetachAlias();
     GetMipUnlock();
     return b;
 }
@@ -444,9 +451,11 @@ TextureResource::Result __cdecl TextureResource::Load(const ResourceDatabase* db
     }
     const unsigned int levels = info->mipLevels, depth = info->depth;
     if ((info->dimension == 1 && depth < 6) || !levels || !depth) return Result(1);
+    if (levels > kMaxAllocation / sizeof(*info->blocks) / depth) return Result(1);
     info->levelsOnDisk = static_cast<int>(levels);
-    info->blocks = static_cast<unsigned int**>(Alloc::New(Times(depth * levels, 4)));
-    std::memset(info->blocks, 0, info->depth * info->mipLevels * 4);
+    const unsigned int tableBytes = levels * depth * sizeof(*info->blocks);
+    info->blocks = static_cast<unsigned int**>(Alloc::New(tableBytes));
+    std::memset(info->blocks, 0, tableBytes);
     const int top = static_cast<int>(info->mipLevels) - 1;
     if (first < 0)
         first = 0;
@@ -457,21 +466,13 @@ TextureResource::Result __cdecl TextureResource::Load(const ResourceDatabase* db
     else if (last > top)
         last = top;
     const bool single = info->mipLevels == 1;
-    Compress* compressor = nullptr;
-    SharedScratchPad* pad = nullptr;
-    if (info->compression[0]) {
-        PStringCache::Node* const node = AnsiNode(info->compression);
-        PString compressionName;
-        compressionName.node = node;
-        compressor = Compress::CreateInstance(compressionName);
-        if (!compressor) return Result(1);
-        pad = SharedScratchPad::GetAccess();
-    }
+    MipCompression compression;
+    if (!compression.Open(info->compression)) return Result(1);
     for (int i = 0; i <= last;) {
         const bool skip = !single && i < first;
         unsigned long id;
         unsigned int size;
-        if (file.ReadBlockHeader(id, size).code != 0) return Result(1);
+        if (file.Read(&id, 4) != 4 || file.Read(&size, 4) != 4) return Result(1);
         if (id != kMMAP) {
             if (!size || file.SeekCur(static_cast<long>(size)) == 0xffffffffu) return Result(1);
             continue;
@@ -482,8 +483,9 @@ TextureResource::Result __cdecl TextureResource::Load(const ResourceDatabase* db
             continue;
         }
         unsigned int** const level = info->blocks + (levels - 1 - i) * depth;
-        if (!compressor) {
+        if (!compression.codec) {
             const unsigned int each = size / depth;
+            if (each > kMaxAllocation - 4) return Result(1);
             for (unsigned int f = 0; f < depth; ++f) {
                 level[f] = static_cast<unsigned int*>(Alloc::New(each + 4));
                 *level[f] = each;
@@ -491,12 +493,15 @@ TextureResource::Result __cdecl TextureResource::Load(const ResourceDatabase* db
             }
         } else {
             unsigned long unpacked;
-            file.Read(&unpacked, 4);
+            if (size <= 4 || file.Read(&unpacked, 4) != 4) return Result(1);
             size -= 4;
-            unsigned char* const buffer = pad->GetBuffer(unpacked + size);
+            if (static_cast<unsigned long long>(unpacked) + size > kMaxAllocation ||
+                unpacked > kMaxAllocation - 4 || unpacked % depth) return Result(1);
+            unsigned char* const buffer = compression.pad->GetBuffer(unpacked + size);
+            if (!buffer || file.Read(buffer, size) != size) return Result(1);
             unsigned char* const to = buffer + size;
-            file.Read(buffer, size);
-            const unsigned int each = compressor->DecompressBlock(to, unpacked, buffer, size) / depth;
+            if (compression.codec->DecompressBlock(to, unpacked, buffer, size) != unpacked) return Result(1);
+            const unsigned int each = unpacked / depth;
             const unsigned char* from = to;
             for (unsigned int f = 0; f < depth; ++f) {
                 level[f] = static_cast<unsigned int*>(Alloc::New(each + 4));
@@ -506,10 +511,6 @@ TextureResource::Result __cdecl TextureResource::Load(const ResourceDatabase* db
             }
         }
         ++i;
-    }
-    if (compressor) {
-        Ref(compressor)->ReleaseReference();
-        pad->ReleaseReference();
     }
     return result;
 }
@@ -532,8 +533,9 @@ TextureResource::Result __cdecl TextureResource::Load(const char* name)
     info->mipLevels = static_cast<unsigned int>(last + 1);
     const unsigned int depth = loaded.depth;
     info->FreeBlocks();
-    info->blocks = static_cast<unsigned int**>(Alloc::New(Times(static_cast<unsigned int>(last + 1) * depth, 4)));
-    std::memset(info->blocks, 0, static_cast<unsigned int>(last + 1) * depth * 4);
+    const unsigned int tableBytes = info->mipLevels * depth * sizeof(*info->blocks);
+    info->blocks = static_cast<unsigned int**>(Alloc::New(tableBytes));
+    std::memset(info->blocks, 0, tableBytes);
     int to = last;
     for (int i = first; i <= last; ++i, --to) {
         for (unsigned int f = 0; f < depth; ++f) {
@@ -692,7 +694,8 @@ bool TextureResource::SaveLockedInternal(JIRFFile& file, Display* display) const
 {
     const Size size = GetSize();
     const unsigned int levels = GetNumMipLevels();
-    bool ok;
+    // A failed size lock can leave an ASCII texture with zero levels. Retail still writes INFO and tries mip 0.
+    if (levels > 32) return false;
     {
         JIRFWriteBlock block(file, kINFO);
         TextureInfo out;
@@ -715,11 +718,10 @@ bool TextureResource::SaveLockedInternal(JIRFFile& file, Display* display) const
         GetFileCompression(out.compression);
         out.normalMapHint = GetNormalMapHint();
         out.averageColor = GetAverageColor();
-        file.Write(&out, 0x60);
+        if (file.Write(&out, 0x60) != 0x60) return false;
         out.blocks = nullptr;
     }
-    ok = SaveMipMap(file, 0, static_cast<int>(levels), size, size, display);
-    return ok;
+    return SaveMipMap(file, 0, static_cast<int>(levels), size, size, display);
 }
 
 // 0x100484a0: the smaller levels first (recursing), then this level's faces as one MMAP block: converted by the
@@ -740,25 +742,33 @@ bool __cdecl TextureResource::SaveMipMap(JIRFFile& file, int level, int levels, 
     char compression[8];
     GetFileCompression(compression);
     const bool convert = image != target && Compressed(target);
-    Compress* compressor = nullptr;
-    SharedScratchPad* pad = nullptr;
-    unsigned char* start = nullptr;
-    unsigned char* write = nullptr;
-    unsigned char* packed = nullptr;
-    unsigned int capacity = 0;
-    if (compression[0]) {
-        PString compressionName;
-        compressionName.node = AnsiNode(compression);
-        compressor = Compress::CreateInstance(compressionName);
-        if (!compressor) return false;
-        pad = SharedScratchPad::GetAccess();
-        const DisplayFormat format(target);
-        capacity = (format.bits >> 3) * size.h * size.w;
-        start = pad->GetBuffer(capacity * 2);
-        packed = start + capacity;
-        write = start;
-    }
+    MipCompression packing;
+    if (!packing.Open(compression)) return false;
     const unsigned int faces = GetDepth();
+    if (!faces) return false;
+    unsigned int faceBytes = 0, length = 0, capacity = 0;
+    unsigned char* pixels = nullptr;
+    auto writeFace = [&](const Bitmap* data, unsigned int face) {
+        const unsigned int bytes = data->dataSize;
+        if (!packing.codec) return file.Write(data->GetPtr(), bytes) == bytes;
+        if (!face) {
+            // Pitch, block compression and display conversion can all change the actual face size.
+            if (bytes > (kMaxAllocation - 1) / 2 / faces) return false;
+            faceBytes = bytes;
+            length = bytes * faces;
+            const auto area = static_cast<unsigned long long>(size.w) * size.h;
+            const unsigned int bpp = DisplayFormat(target).bits >> 3;
+            if (bpp && area > (kMaxAllocation - length) / bpp) return false;
+            capacity = static_cast<unsigned int>(area * bpp);
+            // LZSS stores incompressible pixels verbatim with a one-byte header.
+            if (capacity <= length) capacity = length + 1;
+            pixels = packing.pad->GetBuffer(length + capacity);
+            if (!pixels) return false;
+        }
+        if (bytes != faceBytes) return false;  // MMAP has no individual face lengths
+        if (bytes) std::memcpy(pixels + face * bytes, data->GetPtr(), bytes);
+        return true;
+    };
     for (unsigned int f = 0; f < faces; ++f) {
         const Bitmap* const b = GetMip(static_cast<unsigned int>(level), f, size);
         if (!b) return false;
@@ -771,28 +781,15 @@ bool __cdecl TextureResource::SaveMipMap(JIRFFile& file, int level, int levels, 
             }
             data = converted;
         }
-        const unsigned int bytes = data->dataSize;
-        if (compressor) {
-            std::memcpy(write, data->GetPtr(), bytes);
-            write += bytes;
-        } else if (file.Write(data->GetPtr(), bytes) != bytes) {
-            if (converted) {
-                DeleteBitmap(converted);  // (the source bitmap is left, as in TS12)
-                return false;
-            }
-            DeleteBitmap(b);
-            return false;
-        }
+        const bool ok = writeFace(data, f);
         if (converted) DeleteBitmap(converted);
         DeleteBitmap(b);
+        if (!ok) return false;
     }
-    if (compressor) {
-        unsigned long length = static_cast<unsigned long>(write - start);
-        const unsigned long n = compressor->CompressBlock(packed, capacity, start, length, GetFileCompressionRatio());
-        file.Write(&length, 4);
-        if (file.Write(packed, n) != n) return false;  // (the compressor stays referenced, as in TS12)
-        Ref(compressor)->ReleaseReference();
-        pad->ReleaseReference();
+    if (packing.codec) {
+        unsigned char* const packed = pixels + length;
+        const unsigned long n = packing.codec->CompressBlock(packed, capacity, pixels, length, GetFileCompressionRatio());
+        if (!n || n > capacity || file.Write(&length, 4) != 4 || file.Write(packed, n) != n) return false;
     }
     return true;
 }
