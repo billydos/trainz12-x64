@@ -124,6 +124,72 @@ tree region (290, 290, 100, 219) differed by 6.08 on average. Simulation time an
 background loading were not synchronized. Compare foliage over sequences, not one
 pixel pair. These samples do not imply whole-scene parity.
 
+## DX9 quality settings (61388)
+
+The launcher and Driver use different files. In the 88-byte version 4 `Trainz.cfg`
+at the game root, Shadows is a 32-bit value at file offset `0x24` and MSAA at
+`0x4c`. `Launcher.exe` offers **2 and 4** (`0x48bdf2`); it reads the controls at
+`0x49021b` and `0x490293`, writes the fields at `0x4a115a` and `0x4a0f20`,
+and emits `-multiSample=N` and, for unchecked Shadows, `-DisableStencil`
+(`0x4a0a40`). The version 4 reader in `bin/trainz.exe` accepts 2 or 4 and replaces
+other saved sample counts with 4 (`0x514136–0x514169`).
+
+The [lab](agents/cutover.md#repeatable-game-checks) starts the game directly. Its
+unmodified DX9 run selected 4 samples and 8 stencil bits, **not** the copy's saved
+2 and Shadows off. To exercise other modes we used the launcher's switches in the
+copy's `UserData/trainzoptions.txt` between runs, not edits to the binary file or
+registry. The windowed HAL offered 0, 2, 4 and 8 samples for the selected color
+and depth formats. Read the live display's cached device parameters at `+0x1998`
+and stencil bits at `+0x4c`; do not infer them from the request or the menu's
+current AA toggle.
+
+Stationary Elevated Railroad, 1280x800. Each `dx9-jet31-` pair changed only the DX9
+DLL. The last columns are the **largest regional mean** and **largest single-channel
+error** over the four fixed rectangles above, in 8-bit levels. Exclude run 08:
+the QuickDrive dialog still covered the track. Use 13 for that control.
+
+| Samples | Stencil bits | Texture detail at load | Local / retail | Mean | Peak |
+|---:|---:|---|---|---:|---:|
+| 0 | 8 | High | 09 / 10 | 0.00056 | 2 |
+| 2 | 8 | High | 07 / 13 | 0.00342 | 2 |
+| 4 | 8 | High | 06 / 16 | 0.03196 | 3 |
+| 8 | 8 | High | 11 / 12 | 0.00239 | 3 |
+| 2 | 0 | High | 14 / 15 | 0.00027 | 2 |
+| 4 | 8 | Low | 17 / 18 | 0.00023 | 1 |
+
+At 2 samples disabling stencil changed the train region by 0.601 levels locally
+and 0.598 with retail DX9. The peak change was 41 on both. These comparisons
+hold the rebuilt RenderSystem, Render3DCore, Foundation and WaterSystem constant.
+
+Driver → Options → Video Settings writes `UserData/settings/globalmodule.txt`,
+group `<kuid:30501:1021>`. The two texture keys are easy to confuse:
+
+- **Texture Detail** (`texture-detail` = 0 / 0.5 / 1) set the live streaming limit
+  to 512 / 1024 / 2048 for Low / Normal / High. `TextureResource::Load` compares
+  area with the squared limit before skipping mip levels. Changing the limit did
+  not change any pixels in the four paused depot regions (17, Low → Normal → High).
+  In a Low startup the menu still reported 2048; Driver reported 512 on both DLLs.
+- **Anisotropy** (`texture-quality` = 1 / 4 / 5 for 1× / 8× / 16×) visibly separated
+  the rails on the elevated track. At (30, 283, 138, 117) switching 1× → 16×
+  changed the mean by 13.906 levels in 17. Returning to 1× reproduced the original
+  patch exactly. At 16×, 17 vs 16 differed by 0.00091 on average.
+
+Also exercised scenery Low / Normal / High, tree Low / High / Ultra and clear-weather
+fog 0.2 / 1. For 5000 → 1000 → 5000 m, **wait for streaming even on pause**.
+In 17, buildings and trackside detail still changed between samples 40 and 53
+seconds after the first 1000 m frame. Compare the later frames at 65 and 77 s:
+the left housing block, distant track, mill and terminal patches were then
+unchanged. Repeat the check on returning to 5000 m. Do not score missing terrain
+immediately after applying a setting or expect all distant assets and animated
+trees to match between processes.
+
+Separate fixture issue: `diff_rs_u6` passed 50 scenarios with 400 texture inputs
+in the RenderSystem fixture without `plugins.ini`. Adding just the retail plugin
+file enabled an LZSS save of a generated 2x8, depth-6 texture. The process exited
+with `0xc0000374` after the save on both the previous and current RenderSystem
+builds, with identical logs up to failure. The passing run does not cover that
+compression path. None of the Driver checks saved a route or session.
+
 ## RenderOpenGL
 
 51/51 exports local. The [OpenGL checks](RenderOpenGL.md#win32-status-2026-12-30)

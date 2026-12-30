@@ -4343,3 +4343,14 @@ numbered audit checklists.
   chase views, 60 distinct moving frames, 2,464 D3D9 events, Trainz and TADDaemon
   exit 0. No save. Restored all 37 baseline DLL hashes. Extension was staged but
   not observed loaded on the route; its coverage is from the isolated probes.
+
+## 2026-12-31 — DX9 quality settings
+
+- [Mapped launcher and Driver settings](notes/Graphics.md#dx9-quality-settings-61388).
+  Six stationary local/retail DX9 pairs covered no MSAA, 2x, 4x, 8x, disabled
+  stencil and Low texture startup. Peak difference on the four fixed regions:
+  three 8-bit levels. Repeated one retail run because QuickDrive obscured the track.
+- Texture Detail changed the streaming limit; Anisotropy changed the elevated
+  rails most clearly. Rechecked distance after delayed scenery loads, not on the
+  first frame. All 13 runs exited normally without saving. Restored the 37 DLLs
+  and seven settings files. No renderer or ownership changes.
