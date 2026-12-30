@@ -38,3 +38,4 @@
 ?SubLoad@DisplayTextureDirectX9@Jet@@UAA_NIABURect@2@AAVDisplayFormat@2@ABVBitmap@2@I@Z
 ?SubloadFromFrame@DisplayTextureDirectX9@Jet@@UAA_NIABUPoint@2@ABURect@2@I@Z
 ?Upload@DisplayTextureDirectX9@Jet@@IAAXPAUIDirect3DSurface9@@PAVDirectXFormat@2@PAXHHHHH@Z
+JetGetPluginsRenderDirectX9

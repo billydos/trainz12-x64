@@ -37,9 +37,41 @@ bool CheckPixels(const DisplayTexture& texture, unsigned faces)
     return true;
 }
 
+bool CheckTransfers(Display* display, IDirect3DDevice9* device)
+{
+    IDirect3DSurface9* back = nullptr;
+    if (FAILED(device->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &back))) return false;
+    D3DSURFACE_DESC info;
+    back->GetDesc(&info);
+    back->Release();
+    auto& size = *reinterpret_cast<Size*>(reinterpret_cast<unsigned char*>(display) + 0x28c);
+    size = {int(info.Width), int(info.Height)};
+    const Rect sample{1, 0, 2, 2};
+    unsigned pixels[4]{};
+    D3DRECT row{0, size.h - 1, size.w, size.h};
+    if (FAILED(device->Clear(0, nullptr, D3DCLEAR_TARGET, 0xff225588, 1, 0)) ||
+        FAILED(device->Clear(1, &row, D3DCLEAR_TARGET, 0xff77aa11, 1, 0)) ||
+        !VCall<bool>(display, 0xd4, &sample, pixels) || (pixels[0] & 0xffffff) != 0x77aa11 ||
+        (pixels[3] & 0xffffff) != 0x225588 || VCall<unsigned>(display, 0x8c) != 0) return false;
+    for (int dim : {8, 2, 1}) {
+        Bitmap source({dim, dim}, Bitmap::ARGB, nullptr);
+        source.Clear(0xffff0000);
+        Bitmap* result = nullptr;
+        if (VCall<bool>(display, 0x148, &result, &source, 1, 1) ||
+            !VCall<bool>(display, 0x148, &result, &source, 10, 1) || !result) return false;
+        const bool valid = result->dataSize == (dim == 8 ? 32 : 8) &&
+                           result->width == dim && result->height == dim &&
+                           *reinterpret_cast<unsigned short*>(result->GetPtr()) == 0xf800;
+        result->~Bitmap();
+        Alloc::Delete(result);
+        if (!valid) return false;
+    }
+    return true;
+}
+
 bool Exercise(IDirect3D9* api, IDirect3DDevice9* device, bool cube)
 {
-    void* slots[154]{};
+    void* slots[155]{};
     const auto install = reinterpret_cast<void(__cdecl*)(void**)>(DX9Private(".", "?DX9InstallDisplaySlots@Jet@@"));
     if (!install) return false;
     install(slots);
@@ -53,6 +85,7 @@ bool Exercise(IDirect3D9* api, IDirect3DDevice9* device, bool cube)
     if (!DX9InitializeCaps(display, &options)) return false;
     if (!VCall<bool>(display, 0x260, false) || (cube && !VCall<bool>(display, 0x1c, 27))) return false;
     VCall<void>(display, 0x23c, &options);
+    if (!cube && !CheckTransfers(display, device)) return false;
     VCall<void>(display, 0x2c, 2.0f);
     const float maximum = VCall<float>(display, 0x28);
     std::unique_ptr<DisplayTexture> texture(DX9CreateTexture(display));

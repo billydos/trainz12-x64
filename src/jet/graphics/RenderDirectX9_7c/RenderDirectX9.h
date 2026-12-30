@@ -9,6 +9,8 @@ namespace Jet {
 class DisplayDirectX9;
 class DisplayTextureDirectX9;
 
+FARPROC D3DXProc(const char* name);
+
 class DisplayDescriptorDirectX9 : public DisplayDescriptor {
 public:
     DisplayDescriptorDirectX9();

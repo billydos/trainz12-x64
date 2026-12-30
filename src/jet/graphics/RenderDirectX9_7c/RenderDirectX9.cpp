@@ -3,6 +3,7 @@
 #include "DisplayFormats.h"
 #include "DisplayCaps.h"
 #include "DisplayFrame.h"
+#include "DisplayDX9.h"
 
 #include "../../core/KernelStandard_7c/X87.h"
 #include <jet/RenderSystem.h>
@@ -15,6 +16,15 @@ namespace Jet {
 
 void __cdecl DX9InstallDisplaySlots(void** slots)
 {
+    DX9::InstallLifetime(slots);
+    DX9::InstallModes(slots);
+    DX9::InstallDevice(slots);
+    DX9::InstallStates(slots);
+    DX9::InstallTransforms(slots);
+    DX9::InstallDraw(slots);
+    DX9::InstallShaders(slots);
+    DX9::InstallTextures(slots);
+    DX9::InstallReadback(slots);
     slots[7] = reinterpret_cast<void*>(DX9CheckExtension);
     slots[8] = reinterpret_cast<void*>(DX9SupportsCompression);
     slots[9] = reinterpret_cast<void*>(DX9ConversionTarget);
@@ -26,6 +36,12 @@ void __cdecl DX9InstallDisplaySlots(void** slots)
     slots[143] = reinterpret_cast<void*>(DX9InitializeFormats);
     slots[152] = reinterpret_cast<void*>(DX9CheckDevice);
     slots[153] = reinterpret_cast<void*>(DX9LoseDevice);
+}
+
+FARPROC D3DXProc(const char* name)
+{
+    static const HMODULE module = LoadLibraryExA("d3dx9_42.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    return module ? GetProcAddress(module, name) : nullptr;
 }
 
 namespace {
@@ -48,12 +64,6 @@ bool ValidDimension(int value)
 bool FitsMip(const Size& extent, const Rect& area)
 {
     return area.x + area.w <= extent.w && area.y + area.h <= extent.h;
-}
-
-FARPROC D3DXProc(const char* name)
-{
-    static const HMODULE module = LoadLibraryExA("d3dx9_42.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
-    return module ? GetProcAddress(module, name) : nullptr;
 }
 
 constexpr DWORD filterNone = 1;
