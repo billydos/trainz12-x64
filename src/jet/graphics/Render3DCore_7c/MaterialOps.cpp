@@ -443,10 +443,7 @@ void GenericShader_set_display_state(const void* self, Display* display)
     const GenericShaderMaterial& material = *static_cast<const GenericShaderMaterial*>(self);
     display->SetCullMode((material.flags & 1) ? DCULL_NONE : static_cast<DCull>(1));
     ForEachTexture(&material, [&](Texture* texture) { texture->Bind(0); });
-    if (void* const extra = Field<void*>(self, 0xac)) {
-        void** const vtable = *reinterpret_cast<void***>(extra);
-        reinterpret_cast<void(__cdecl*)(void*)>(vtable[0x14 / 4])(extra);
-    }
+    if (material.textureCombiner) material.textureCombiner->Bind();
     if (!(material.flags & 2)) {
         const unsigned char* const state = display->State();
         Field<unsigned char>(const_cast<GenericShaderMaterial*>(&material), 0x1c) =
@@ -462,10 +459,7 @@ void GenericShader_set_display_state(const void* self, Display* display)
 void GenericShader_clear_display_state(const void* self, Display* display)
 {
     display->SetCullMode(static_cast<DCull>(1));
-    if (void* const extra = Field<void*>(self, 0xac)) {
-        void** const vtable = *reinterpret_cast<void***>(extra);
-        reinterpret_cast<void(__cdecl*)(void*)>(vtable[0x18 / 4])(extra);
-    }
+    if (auto* combiner = static_cast<const GenericShaderMaterial*>(self)->textureCombiner) combiner->End();
     if (!(Field<unsigned char>(self, 0x84) & 2)) {
         display->SetAlphaBlendMode(Field<unsigned char>(self, 0x1c) != 0);
         display->SetAlphaBlendFunction(static_cast<Src::Factor>(Field<unsigned int>(self, 0x14)),

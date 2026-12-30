@@ -46,6 +46,7 @@ class Material : public PluginInstance {
 public:
     enum Results { RES_UNKNOWN = 1, RES_UNSUPPORTED_TEX, RES_TEX_NOT_FOUND, RES_NOT_LOADED, RES_MAX };
     static __declspec(dllimport) const ResultTable* const results;
+    static __declspec(dllimport) PString STRING_NOT_FOUND;
     using Result = ResultClass<&results, Results>;
 
     enum GeometryType { GEOMETRY_TRIANGLES = 0, GEOMETRY_MAX };
@@ -573,12 +574,14 @@ public:
     void* chunkCache;       // +0x9c
     void* alphaBlendCache;  // +0xa0
     void* textureRing;      // +0xa4
-    unsigned int ringA;     // +0xa8
-    unsigned int ringB;     // +0xac
+    mutable VertexType* vertexType;
+    mutable TextureCombiner* textureCombiner;
     TextureAlpha alphaHint;  // +0xb0
 };
 
 JET_LAYOUT32(offsetof(GenericShaderMaterial, chunkCache) == 0x9c);
+JET_LAYOUT32(offsetof(GenericShaderMaterial, vertexType) == 0xa8);
+JET_LAYOUT32(offsetof(GenericShaderMaterial, textureCombiner) == 0xac);
 JET_LAYOUT32(offsetof(GenericShaderMaterial, alphaHint) == 0xb0);
 
 // ---------------------------------------------------------------------------------------------------------------

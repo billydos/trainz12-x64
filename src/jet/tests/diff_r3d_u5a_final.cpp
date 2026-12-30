@@ -638,6 +638,254 @@ void TestGenericShaderIsLoaded()
     }
 }
 
+enum ShaderOptions {
+    Named = 1, File = 2, Pixel = 4, Database = 8, Unsupported = 16, Multiple = 32, Cached = 64,
+    FailVertex = 128, FailPixel = 256
+};
+struct ShaderCase {
+    int bits;
+    unsigned options;
+    unsigned version = 2;
+    unsigned size = 2;
+};
+struct ShaderChunkState {
+    unsigned counts[5], normals;
+    int streams, id, stride, uvOffset, dynamic[2], shared[2], indexDynamic;
+};
+struct ShaderServices {
+    void** table;
+    unsigned options;
+    void* kernel;
+    const void* database;
+    Jet::VertexProgram* program;
+    Jet::TextureCombiner* combiner;
+    void (__thiscall* retain)(const Jet::ReferenceCount*);
+    void* (__cdecl* clone)(void*, int);
+    void* (__cdecl* allocate)(unsigned);
+    Jet::GeometryChunk* allocated;
+    int clonedId, calls;
+} shader;
+
+void* __cdecl TrackShaderChunk(unsigned size)
+{
+    void* memory = shader.allocate(size);
+    if (size == sizeof(Jet::GenericGeometryChunkSingleStream)) shader.allocated = static_cast<Jet::GeometryChunk*>(memory);
+    return memory;
+}
+
+void* __cdecl CloneShaderType(void* display, int id)
+{
+    shader.clonedId = id;
+    Check(display == Display() && (id == 18 || id == 19), "GenericShader built-in type");
+    return shader.clone(display, id);
+}
+
+void* __cdecl ShaderVertexManager(void* display)
+{
+    Check(display == Display(), "GenericShader vertex display");
+    shader.calls = shader.calls * 10 + 1;
+    return &shader;
+}
+void* __cdecl ShaderPixelManager(void* display)
+{
+    Check(display == Display(), "GenericShader pixel display");
+    shader.calls = shader.calls * 10 + 2;
+    return &shader;
+}
+int* __cdecl CreateShaderProgram(void* manager, int* result, void* kernel, void** out, void* type, bool shared,
+                                 const Jet::PString* name, const Jet::PString* file, const void* database,
+                                 const Jet::PreProcessorArray* defines)
+{
+    Check(manager == &shader && kernel == shader.kernel && database == shader.database, "GenericShader vertex inputs");
+    Check(!type && shared && defines && !defines->Count(), "GenericShader vertex options");
+    Check(name->Text() && !std::strcmp(name->Text(), "probe"), "GenericShader vertex name");
+    Check(file->Text() && !std::strcmp(file->Text(), shader.options & File ? "probe.vtx" : ""),
+          "GenericShader vertex file");
+    *result = shader.options & FailVertex ? 2 : 0;
+    if (!*result) {
+        shader.retain(shader.program);
+        *out = shader.program;
+    }
+    return result;
+}
+int* __cdecl CreateShaderCombiner(void* manager, int* result, void* kernel, void** out, const Jet::PString* file,
+                                  const void* database)
+{
+    Check(manager == &shader && kernel == shader.kernel && database == shader.database, "GenericShader pixel inputs");
+    Check(file->Text() && !std::strcmp(file->Text(), "probe.pxl"), "GenericShader pixel file");
+    *result = shader.options & FailPixel ? 4 : 0;
+    if (!*result) {
+        shader.retain(shader.combiner);
+        *out = shader.combiner;
+    }
+    return result;
+}
+
+ShaderChunkState ProbeShaderChunk(HMODULE module, const ShaderCase& spec)
+{
+    const HMODULE render = GetModuleHandleA("RenderSystem_7c.dll");
+    const HMODULE standard = GetModuleHandleA("KernelStandard_7c.dll");
+    const auto release = Proc<bool(__thiscall*)(const Jet::ReferenceCount*)>(standard,
+        "?ReleaseReference@ReferenceCount@Jet@@QBE_NXZ", "KernelStandard");
+    shader = {};
+    shader.retain = Proc<decltype(shader.retain)>(standard, "?AddReference@ReferenceCount@Jet@@QBEXXZ", "KernelStandard");
+    shader.clone = Proc<decltype(shader.clone)>(render,
+        "?CloneBuiltInVertexType@Display@Jet@@UBAPAVVertexType@2@W4VertexTypeID@2@@Z", "RenderSystem");
+    void* methods[] = {nullptr, nullptr, reinterpret_cast<void*>(CreateShaderCombiner),
+                       reinterpret_cast<void*>(CreateShaderProgram)};
+    shader.table = methods;
+    shader.options = spec.options;
+    const unsigned options = spec.options;
+    const unsigned bits = spec.bits < 0 ? 0 : spec.bits;
+    const bool software = (bits & 2) && ((bits & 4) || (options & Unsupported));
+    const bool useProgram = (options & Named) && !software;
+    const int id = bits & 1 ? 19 : 18;
+    const int streams = options & Multiple ? 2 : 1;
+    ResetDisplay();
+    displayBytes[0x211] = !(options & Unsupported);
+    alignas(8) unsigned char typeStorage[sizeof(Jet::VertexType)]{};
+    auto* type = reinterpret_cast<Jet::VertexType*>(typeStorage);
+    Proc<void(__thiscall*)(void*, int)>(render, "??0VertexType@Jet@@QAE@W4VertexTypeID@1@@Z", "RenderSystem")(type, id);
+    Proc<void(__cdecl*)(void*, unsigned)>(render, "?CreateStreams@VertexType@Jet@@QAAXI@Z", "RenderSystem")(type, streams);
+    const auto items = Proc<void(__cdecl*)(void*, unsigned, unsigned)>(render,
+        "?CreateItems@VertexType@Jet@@QAAXII@Z", "RenderSystem");
+    const auto add = Proc<void(__cdecl*)(void*, unsigned, int, int, int, int, const void*, int, int)>(render,
+        "?AddItem@VertexType@Jet@@QAAXIW4VertexItemType@2@HW4DVertexItemDataType@2@W4VertexItemSemanticType@2@"
+        "ABVPString@2@HW4BoolEnum@12@@Z", "RenderSystem");
+    void* empty = nullptr;
+    items(type, 0, streams == 1 ? 3 : 2);
+    add(type, 0, 1, -1, 0, 1, &empty, -1, -1);
+    add(type, 0, id == 18 ? 2 : 4, -1, 0, 1, &empty, -1, -1);
+    if (streams == 2) items(type, 1, 1);
+    add(type, streams - 1, 15, -1, 0, 1, &empty, -1, -1);
+    *reinterpret_cast<void**>(displayBytes + 0x80 + id * 4) = type;
+    alignas(8) unsigned char program[sizeof(Jet::VertexProgram)]{}, combiner[sizeof(Jet::TextureCombiner)]{};
+    shader.program = reinterpret_cast<Jet::VertexProgram*>(program);
+    shader.combiner = reinterpret_cast<Jet::TextureCombiner*>(combiner);
+    Proc<void(__thiscall*)(void*, void*, void*, bool)>(render,
+        "??0VertexProgram@Jet@@IAE@PAVDisplay@1@PAVVertexType@1@@Z", "RenderSystem")(program, Display(), type, true);
+    Proc<void(__thiscall*)(void*, void*, bool)>(render,
+        "??0TextureCombiner@Jet@@IAE@PAVDisplay@1@@Z", "RenderSystem")(combiner, Display(), true);
+
+    alignas(8) unsigned char material[0xc0]{}, kernel[0x100]{}, manager[0x20]{};
+    shader.kernel = kernel;
+    *reinterpret_cast<void**>(kernel + 0x7c) = Display();
+    *reinterpret_cast<void**>(manager + 8) = kernel;
+    Proc<void(__thiscall*)(void*, void*, void*, void*, bool)>(module,
+        "??0GenericShaderMaterial@Jet@@QAE@PAVMaterialManager@1@PAVMaterialChunkCache@1@PAVAlphaBlendCache@1@@Z",
+        "GenericShader")(material, nullptr, nullptr, nullptr, true);
+    auto* const table = *reinterpret_cast<void***>(material);
+    using Create = Jet::GeometryChunk*(__cdecl*)(void*, unsigned, unsigned, unsigned, unsigned, int, void*);
+    auto create = reinterpret_cast<Create>(table[5]);
+    const bool valid = create == Proc<Create>(module, "?CreateGeometryChunk@GenericShaderMaterial@Jet@@UBAPAVGeometryChunk@2@"
+        "IIIIW4GeometryType@Material@2@PAVGeometryChunkCreateHint@2@@Z", "GenericShader");
+    Check(valid, "GenericShader chunk slot");
+    if (!valid) std::exit(2);
+    const auto lookup = reinterpret_cast<const void*(__cdecl*)(const void*, const void*)>(table[20]);
+    Check(lookup(material, &empty) == Optional(render, "?STRING_NOT_FOUND@Material@Jet@@2VPString@2@A"),
+          "GenericShader missing property sentinel");
+    auto& materialManager = *reinterpret_cast<void**>(material + 0x98);
+    materialManager = manager;
+    auto& pendingType = *reinterpret_cast<Jet::VertexType**>(material + 0xa8);
+    if (options & Cached) {
+        shader.retain(type);
+        pendingType = type;
+    }
+    auto property = [&](const char* key, const char* value) {
+        void* cache = *Proc<void**>(standard, "?cache@PString@Jet@@0PAVPStringCache@2@A", "KernelStandard");
+        auto intern = Proc<void*(__cdecl*)(void*, const char*)>(standard,
+            "?Create@PStringCache@Jet@@QAAPAUNode@12@PBE@Z", "KernelStandard");
+        auto drop = Proc<void(__cdecl*)(void*, void*)>(standard,
+            "?Destroy@PStringCache@Jet@@QAAXPAUNode@12@@Z", "KernelStandard");
+        void* keyNode = intern(cache, key);
+        void* valueNode = intern(cache, value);
+        reinterpret_cast<void(__cdecl*)(void*, const void*, const void*)>(table[18])(material, &keyNode, &valueNode);
+        drop(cache, valueNode);
+        drop(cache, keyNode);
+    };
+    if (options & Named) property("VertexProgramName", "probe");
+    if (options & File) property("VertexProgramFile", "probe.vtx");
+    if (options & Pixel) property("PixelProgramFile", "probe.pxl");
+    shader.database = options & Database ? &shader : nullptr;
+    unsigned hint[9] = {spec.version, spec.size, shader.database ? 3u : 1u, 0, bits, 1, 0, 1,
+                        static_cast<unsigned>(reinterpret_cast<std::uintptr_t>(shader.database))};
+    const char* const allocation = "?New@Alloc@Jet@@SAPAXI@Z";
+    if (options & FailPixel) {
+        shader.allocate = reinterpret_cast<decltype(shader.allocate)>(
+            PatchImport(module, allocation, reinterpret_cast<void*>(TrackShaderChunk)));
+        Check(shader.allocate != nullptr, "GenericShader allocation observer");
+    }
+    auto* chunk = create(material, 7, 2, 6, 2, 0, spec.bits < 0 ? nullptr : hint);
+    if (shader.allocate) PatchImport(module, allocation, reinterpret_cast<void*>(shader.allocate));
+    const bool failed = (options & (FailVertex | FailPixel)) != 0;
+    const bool pixel = (options & Pixel) && !(options & FailVertex);
+    Check((chunk == nullptr) == failed, "GenericShader chunk outcome");
+    Check(shader.calls == (useProgram ? 1 : 0) * (pixel ? 10 : 1) + (pixel ? 2 : 0), "GenericShader manager order");
+    Check(shader.clonedId == (useProgram || (options & Cached) ? 0 : id), "GenericShader clone selection");
+    Check(pendingType == (options & FailPixel ? type : nullptr), "GenericShader pending type");
+    Check(*reinterpret_cast<void**>(material + 0xac) == (pixel && !failed ? combiner : nullptr),
+          "GenericShader retained combiner");
+    Check(shader.combiner->GetReferenceCount() == (pixel && !failed ? 2 : 1), "GenericShader combiner references");
+    if (options & FailPixel) {
+        const bool retained = shader.allocated && !chunk && shader.program->GetReferenceCount() == 2;
+        Check(retained, "GenericShader allocated before pixel failure");
+        if (retained) chunk = shader.allocated;
+    }
+    ShaderChunkState state{};
+    if (chunk) {
+        Check(ModuleOf(*reinterpret_cast<void**>(chunk)) == module, "GenericShader chunk vptr owner");
+        Check(chunk->GetVertexProgram(0) == (useProgram ? shader.program : nullptr), "GenericShader installed program");
+        Check(shader.program->GetReferenceCount() == (useProgram ? 2 : 1), "GenericShader program references");
+        Check((&chunk->GetVertexType(0) == type) == !shader.clonedId, "GenericShader vertex type identity");
+        const auto* raw = reinterpret_cast<const unsigned char*>(chunk);
+        std::memcpy(state.counts, raw + 0x18, sizeof state.counts);
+        std::memcpy(&state.normals, raw + 0x38, sizeof state.normals);
+        state.streams = chunk->GetNumStreams();
+        state.id = static_cast<int>(chunk->GetVertexTypeID(0));
+        const bool compatible = state.streams == streams && state.id == id;
+        Check(compatible, "GenericShader stream count and type");
+        if (!compatible) std::exit(1);
+        state.stride = chunk->GetVertexSize(0);
+        state.uvOffset = chunk->GetItemOffset(static_cast<Jet::VertexItemType>(15), 0);
+        state.indexDynamic = chunk->GetIndexDataDynamic();
+        for (int stream = 0; stream < state.streams && stream < 2; ++stream) {
+            state.dynamic[stream] = chunk->GetVertexDataDynamic(0, stream);
+            state.shared[stream] = chunk->GetVertexDataShared(0, stream);
+        }
+        Check(release(chunk), "GenericShader chunk release");
+    }
+    Check(shader.program->GetReferenceCount() == 1, "GenericShader program released with chunk");
+    Check(type->GetReferenceCount() == (pendingType ? 3 : 2), "GenericShader pending type references");
+    materialManager = nullptr;
+    using Destroy = void(__thiscall*)(void*);
+    Proc<Destroy>(module, "??_DGenericShaderMaterial@Jet@@QAEXXZ", "GenericShader")(material);
+    Check(type->GetReferenceCount() == 2 && shader.combiner->GetReferenceCount() == 1, "GenericShader destructor references");
+    Proc<Destroy>(render, "??_DTextureCombiner@Jet@@IAEXXZ", "RenderSystem")(combiner);
+    Proc<Destroy>(render, "??_DVertexProgram@Jet@@IAEXXZ", "RenderSystem")(program);
+    Check(type->GetReferenceCount() == 1, "GenericShader program released type");
+    Proc<Destroy>(render, "??1VertexType@Jet@@MAE@XZ", "RenderSystem")(type);
+    return state;
+}
+
+void TestShaderChunks()
+{
+    displayVtable[0x110 / 4] = reinterpret_cast<void*>(CloneShaderType);
+    displayVtable[0x138 / 4] = reinterpret_cast<void*>(ShaderPixelManager);
+    displayVtable[0x140 / 4] = reinterpret_cast<void*>(ShaderVertexManager);
+    const ShaderCase cases[] = {
+        {-1, 0}, {1, 0, 1, 1}, {2, 0}, {2, Named | Unsupported}, {6, Named | Pixel | Database},
+        {0, Cached | Multiple}, {0, Named}, {2, Named | Multiple | File | Database, 1, 1},
+        {3, Named | Pixel | File | Database}, {1, Named | Pixel | FailVertex}, {0, Named | Pixel | FailPixel}
+    };
+    for (const auto& spec : cases) {
+        const auto original = ProbeShaderChunk(orig, spec);
+        const auto local = ProbeShaderChunk(ours, spec);
+        CheckBytes(&local, &original, sizeof local, "GenericShader chunk layout, counts and flags");
+    }
+    InitDisplay();
+    ResetDisplay();
+}
+
 // The exported destructors, called with the PluginInstance/vbase pointer (the original's ABI: the body subtracts
 // the vbase offset). A zeroed image has no members to release; the visible effect is the vtable stores.
 void TestDestructors()
@@ -968,6 +1216,7 @@ int main(int argc, char** argv)
     TestData();
     TestVtableDispatch();
     TestGenericShaderIsLoaded();
+    TestShaderChunks();
     TestDestructors();
     for (int round = 0; round < rounds; ++round) {
         TestReflectiveRender(false, false);

@@ -422,12 +422,10 @@ GlossMaterial::~GlossMaterial() = default;
 
 GenericShaderMaterial::~GenericShaderMaterial()
 {
-    // 0x10026730: the two cache references, the two extra cache-like references at +0xa8/+0xac, the texture ring,
-    // then Material::~Material (the compiler appends that call).
     ReleaseCache(chunkCache);
     ReleaseCache(alphaBlendCache);
-    ReleaseCache(reinterpret_cast<void*>(static_cast<std::uintptr_t>(ringA)));
-    ReleaseCache(reinterpret_cast<void*>(static_cast<std::uintptr_t>(ringB)));
+    if (vertexType) vertexType->ReleaseReference();
+    if (textureCombiner) textureCombiner->ReleaseReference();
     FreeTextureRing(&textureRing);
 }
 
