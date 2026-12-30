@@ -99,7 +99,9 @@ endforeach()
 target_sources(KernelStandard_7c PRIVATE ${SCFG_TABLES})
 
 # step 5, small Jet modules: drop-in proxies, replaced module by module (the rest forwards to <module>_orig.dll)
-foreach(m KernelResource_7c KernelResources_7c Render2DCore_7c InputSystem_7c InputWin32_7c RenderSystem_7c Render3DCore_7c WaterSystem_7c RenderOpenGL_7c InputDirectX_7c)
+foreach(m KernelResource_7c KernelResources_7c Render2DCore_7c InputSystem_7c InputWin32_7c RenderSystem_7c
+          Render3DCore_7c Render3DFoundation_7c Render3DExtension_7c WaterSystem_7c RenderOpenGL_7c
+          RenderDirectX9_7c InputDirectX_7c)
     jet_module(${m})
     target_compile_definitions(${m} PRIVATE _CRT_SECURE_NO_WARNINGS)
     # each calls the other Jet modules by their original names (our proxies or the originals)
@@ -107,6 +109,9 @@ foreach(m KernelResource_7c KernelResources_7c Render2DCore_7c InputSystem_7c In
 endforeach()
 target_link_libraries(KernelResources_7c PRIVATE "${IMPLIB}/KernelResource_7c.lib")
 target_link_libraries(Render2DCore_7c PRIVATE "${IMPLIB}/KernelResource_7c.lib" "${IMPLIB}/RenderSystem_7c.lib")
+target_link_libraries(Render3DFoundation_7c PRIVATE "${IMPLIB}/RenderSystem_7c.lib" "${IMPLIB}/Render3DCore_7c.lib")
+target_link_libraries(Render3DExtension_7c PRIVATE "${IMPLIB}/Render3DCore_7c.lib")
+target_link_libraries(RenderDirectX9_7c PRIVATE "${IMPLIB}/RenderSystem_7c.lib")
 # Stage the user's animatedLit shader alongside the export tables (tools/extract_animated_lit.py).
 target_include_directories(Render3DCore_7c PRIVATE "${EXPORTS}")
 target_compile_definitions(Render3DCore_7c PRIVATE JET_R3DC_BUILD)
@@ -255,6 +260,12 @@ add_executable(diff_ks_pstring tests/diff_ks_pstring.cpp)
 add_executable(diff_ks_alloc tests/diff_ks_alloc.cpp)
 add_executable(diff_krs tests/diff_krs.cpp)
 add_executable(diff_r2d tests/diff_r2d.cpp)
+foreach(test diff_r3df_bone diff_r3de_fly diff_rdx9_texture)
+    add_executable(${test} tests/${test}.cpp)
+    target_include_directories(${test} PRIVATE include)
+    target_compile_options(${test} PRIVATE /EHsc /GR /Zc:wchar_t- /Zp8)
+    target_compile_definitions(${test} PRIVATE _CRT_SECURE_NO_WARNINGS)
+endforeach()
 # Render3DCore U1a: AxisAlignedBox, ours vs Render3DCore_7c_orig.dll on the same random boxes (raw bytes compared)
 add_executable(diff_r3d_u1 tests/diff_r3d_u1.cpp)
 # Render3DCore parallel workstreams: each unit adds its own test; the target appears once the file exists.
