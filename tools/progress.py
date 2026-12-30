@@ -48,7 +48,6 @@ EMOJI = {"Engine core": "🔧", "Input": "🎮", "Graphics": "🎨", "User inter
          "Game": "🚂", "Not seen loaded": "💤"}
 STATUS_ICON = {"done": "✅", "done*": "✅", "partial": "🟡", "not started": "⬜"}
 FOLDER = {n: FOLDERS[label] for label, _, g, names in GROUPS if g == "jet" for n in names}
-ORIGINAL_REQUIRED = {"RenderOpenGL_7c"}
 
 
 def map_path(group, fname):
@@ -137,7 +136,7 @@ def block():
             # a module with one or no export (a plugin entry only) is ours when its entry point is
             share = (mine / total if total > 1 else float(mine > 0)) if group == "jet" else 0.0
             # partial modules: the code behind our exports, not their count (many exports are tiny accessors)
-            finished = share >= 0.999 and name not in ORIGINAL_REQUIRED
+            finished = share >= 0.999
             code_share = share if finished or share == 0 else min(owned_bytes.get(name, 0) / size, share)
             g[3] += size * code_share
             g[4] += size
@@ -190,9 +189,9 @@ def block():
         "|---|---:|---:|---:|---|",
         *rows,
         "",
-        "Local exports measure ownership, not behavioral parity. The Win32 DirectX 9 display and Foundation "
-        "ran Elevated Railroad without their original DLLs. Extension passed standalone plugin tests, but "
-        "was not loaded by that session. OpenGL still differs in distant scenery. "
+        "Local exports measure ownership, not behavioral parity. The Win32 DirectX 9 and OpenGL "
+        "displays ran Elevated Railroad without their original DLLs. Extension passed standalone "
+        "plugin tests but was not loaded by that route. "
         "See the [graphics checks](notes/Graphics.md).",
         "",
         "</details>",

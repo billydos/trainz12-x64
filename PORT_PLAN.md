@@ -62,17 +62,16 @@ at every step and catches mistakes while they are small.
   or recorded (MODLOG "Kernel_7c on x64").
 - Phase 3 deps: x64 builds via vcpkg (OpenAL Soft, OpenSSL 3, libjpeg-turbo, nvtt).
   See steps 6 and 7 for the browser, Cg and SpeedTree decisions.
-- Phase 2, RenderOpenGL_7c: 51/51 exports local. WGL covers CgFX, texture stages,
-  multi-stream draws, lights and PBuffers. Elevated Railroad now shows textured
-  ground, train and depot. The [matched comparison](notes/RenderOpenGL.md#terrain-and-material-passes)
-  still shows differences on the horizon.
+- Phase 2, [RenderOpenGL_7c](notes/RenderOpenGL.md#win32-cutover): Win32 standalone.
+  All ten factories and both display tables are local. Elevated Railroad passed
+  cab/chase, motion, braking and shutdown. Graphics-settings comparisons are separate.
 - Phase 2, RenderSystem_7c U16: private `DisplayNull` + 29-entry format table, bitmap
   resource/factories, shared texture data and local vtables/RTTI are implemented. With zero
   `*_orig*` files in `bin`, the game reaches the route/session page and renders its background
   and route thumbnail. Original-first tests can still activate data mirrors. The combined
   menu and shutdown checks passed on local OpenGL and retail DX9 with corrected TNI.
-  Elevated Railroad driving and shutdown also passed with all four local graphics
-  modules. Still open: the complete `diff_rs_*` audit and a NullRender game launch.
+  The full `diff_rs_*` pass and local-first slot checks passed. A standalone
+  NullRender game launch is distinct from the existing NullRender fixture.
   See [RenderSystem](notes/RenderSystem.md).
 - Phase 2, Render3DCore_7c: **2500/2500 exports local**. Standalone Win32 checks exercise portal
   traversal, stencil passes, factory registration and animation programs without the original module.
@@ -266,14 +265,12 @@ The [December 30 pass](MODLOG.md#graphics-dispatch-and-runtime-checks) covered t
 configuration, animation, geometry and material slots, Line/Ray/LineSegment overloads,
 GenericShader loaded-state and stream selection, and cylinder/tube NaN operand order.
 
-1. Check remaining live Light, MultiPass and RenderPrimitive tables, and distinguish
-   dynamically filled Water plugin slots from real dispatch mismatches.
-2. Keep the RenderSystem original-first mirror test separate from the local-first U13
-   teardown test. Retain the depot ground sample, then isolate the remaining
-   differences in distant scenery, texture filtering, fog and lighting.
-3. Use a route that requests haze before claiming in-game Extension coverage. Compare
-   stationary geometry separately from moving foliage and streaming assets. Do not
-   run a forwarding backend as a replacement in the game.
+The [Win32 graphics audit](notes/Graphics.md#win32-dispatch-results) covers live
+Light, MultiPass, RenderPrimitive, Water and both GL displays. Keep the RenderSystem
+original-first mirror test separate from the local-first U11 and U13 checks.
+Do not treat static scanner warnings as proof of wrong runtime calls, or the
+absence of warnings as behavioral coverage. In-game Extension coverage requires
+a route that actually loads it.
 
 ## Honest scale
 trainz.exe alone is ~6.7 MB of x86 (tens of thousands of functions); with the Jet modules ~9 MB.

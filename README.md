@@ -29,12 +29,12 @@ https://discord.gg/DmqMJGtCZ
 Measured by code size: a finished module counts whole, a partial one by the code behind the exports that are already ours (`tools/progress.py`, 2026-12-31).
 
 ```
-🌍 Whole game         ███████░░░░░░░░░░░░░░░░░░░░░░░  22.1 %   6,010 KB left of 7,719
+🌍 Whole game         ███████░░░░░░░░░░░░░░░░░░░░░░░  23.8 %   5,883 KB left of 7,719
 
-🧩 Jet engine         ███████████████████████░░░░░░░  77.4 %     499 KB left of 2,208  14/19 modules
+🧩 Jet engine         █████████████████████████░░░░░  83.2 %     372 KB left of 2,208  15/19 modules
   🔧 Engine core      ██████████████████████████████ 100.0 %       0 KB left of   378  4/4 modules
   🎮 Input            ██████████████████████████████ 100.0 %       0 KB left of   103  3/3 modules
-  🎨 Graphics         ███████████████████████████░░░  90.6 %     127 KB left of 1,355  7/8 modules
+  🎨 Graphics         ██████████████████████████████ 100.0 %       0 KB left of 1,355  8/8 modules
   🪟 User interface   ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░   0.0 %     354 KB left of   354  0/2 modules
   🐞 Debug            ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░   0.0 %      18 KB left of    18  0/2 modules
 
@@ -75,7 +75,7 @@ Plan steps finished: 9 of 11 (`PORT_PLAN.md`). After the 32-bit replacement come
 | Render3DCore_7c | 458 KB | 3,168 | 2500/2500 | ✅ done |
 | Render3DFoundation_7c | 194 KB | 1,453 | 1084/1084 | ✅ done |
 | Render3DExtension_7c | 38 KB | 326 | 186/186 | ✅ done |
-| RenderOpenGL_7c | 135 KB | 944 | 51/51 | 🟡 partial |
+| RenderOpenGL_7c | 135 KB | 944 | 51/51 | ✅ done |
 | RenderDirectX9_7c | 70 KB | 404 | 41/41 | ✅ done |
 | WaterSystem_7c | 92 KB | 714 | 490/490 | ✅ done |
 | 🪟 **User interface** | | | | |
@@ -91,7 +91,7 @@ Plan steps finished: 9 of 11 (`PORT_PLAN.md`). After the 32-bit replacement come
 | Lexer_7c | 18 KB | 233 | 0/185 | ⬜ not started |
 | DSMoviePlayer_7c | 58 KB | 728 | 0/1 | ⬜ not started |
 
-Local exports measure ownership, not behavioral parity. The Win32 DirectX 9 display and Foundation ran Elevated Railroad without their original DLLs. Extension passed standalone plugin tests, but was not loaded by that session. OpenGL still differs in distant scenery. See the [graphics checks](notes/Graphics.md).
+Local exports measure ownership, not behavioral parity. The Win32 DirectX 9 and OpenGL displays ran Elevated Railroad without their original DLLs. Extension passed standalone plugin tests but was not loaded by that route. See the [graphics checks](notes/Graphics.md).
 
 </details>
 <!-- progress:end -->
@@ -140,8 +140,8 @@ with `tools/gen_implib.py` from the export tables of the game's `cg.dll` and `cg
 corresponding 32-bit DLLs must be in the test fixture. Keep game files and generated tables out of Git.
 See the [graphics fixture](notes/Graphics.md#win32-fixture) before testing a partial DLL.
 
-Once per build 61388 fixture, extract the `animatedLit` shader from your unmodified Render3DCore DLL
-into the same directory as the export tables. The DLL itself is not a build or runtime input.
+Once per build 61388 fixture, extract `animatedLit` and the shadow, haze and water programs
+from your unmodified DLLs into the same private directory as the export tables.
 
 ```
 python -I tools/extract_animated_lit.py "<game-bin>/Render3DCore_7c.dll" "<EXPORTS>/AnimatedLit.inc"

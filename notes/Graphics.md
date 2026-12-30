@@ -1,14 +1,13 @@
 # Graphics modules (build 61388)
 
-Win32 Release, 2026-12-31. DirectX 9, Foundation and Extension run without their
-renamed originals. All three pass export/import and thunk checks. The [progress
-table](../README.md) measures code ownership, not behavioral or visual parity.
-OpenGL remains conservatively marked partial.
+Win32 Release, 2026-12-31. All eight graphics modules own their exports and pass
+name/ordinal, forbidden original import and thunk checks. The [progress table](../README.md)
+measures ownership, not behavioral or visual parity.
 
 ## Win32 fixture
 
 Generate one TSV per original DLL with `python tools/dump_exports.py <dll> <out.tsv> <undname.exe>`.
-Stage the shadow and haze programs with `python -I tools/extract_graphics_programs.py <game-bin> <EXPORTS>`
+Stage the shadow, haze and water programs with `python -I tools/extract_graphics_programs.py <game-bin> <EXPORTS>`
 before building. The generator verifies each NUL-terminated input. Keep the output with
 the other private [build inputs](../README.md), outside Git.
 
@@ -38,13 +37,37 @@ selects the original Cg loader for comparison, not a second game backend.
 
 For hardware checks, use another fixture with **no** renamed originals. Run
 `graphics_plugins.exe`, `rdx9_texture_smoke.exe` and `rogl_texture_smoke.exe` on an interactive Windows desktop.
-The registry check creates and releases the display, checks casts through its virtual
-base, verifies all 155 slots (29 inherited), looks up six resource factories and creates
-a haze material. The DX9 hardware probe uses a hidden D3D9 HAL device. It checks mip
+The registry check creates and releases all three displays, checks virtual base
+casts, verifies 155 DX9 slots and 161 each for StdOpenGL and XTermOpenGL, looks
+up six resource factories and creates a haze material. The DX9 hardware probe uses a hidden D3D9 HAL device. It checks mip
 levels and cube faces before and after cloning, device binding, back-buffer orientation,
 DXT compression down to 1x1 and the final device reference count.
-The GL probe checks textures, an indexed draw and CgFX in a real WGL context. Keep forwarding
-DLLs out of the [game fixture](agents/cutover.md#repeatable-game-checks).
+The [GL probe](RenderOpenGL.md#win32-cutover) uses real WGL contexts and the stock
+plugin registry. Keep forwarding DLLs out of the [game fixture](agents/cutover.md#repeatable-game-checks).
+
+## Win32 dispatch results
+
+The final 61388 pass used 94 separate processes, including all `diff_rs_*` probes,
+Render2DCore, the affected Core, Foundation, Extension, DX9 and Water callers,
+registry controls and hardware smoke. All returned zero. Use matching Release
+maps; run `diff_rs_u11 .` and `diff_rs_u11 . live` in separate processes.
+The latter loads the rebuilt DLL first. Run `diff_r3d_u5b_final .` with the full
+preload set as well as each ordinary RenderSystem fixture.
+
+The historical PE scan covered 339 exported tables (6,127 slots). It reports 49
+differences because the unloaded image does not contain all final pointers. The
+live checks cover the 24 RenderSystem tables (298 slots) and 25 Core tables
+(403 slots) after initialization. They check ownership, imported targets, folded
+export aliases and RTTI; private destructors also need lifetime tests. Do not
+count the optional `--local-names --rtti` report as green: it additionally sees
+compiler aliases, import jumps, external class definitions and runtime-only tables.
+See [Core](Render3DCore.md#win32-dispatch-audit), [Water](WaterSystem.md#win32-factory-and-reflection-checks)
+and [RenderSystem](RenderSystem.md#win32-local-table-audit).
+
+Elevated Railroad exercised OpenGL, RenderSystem, Render2DCore, Render3DCore,
+Foundation and Water together without renamed originals. Extension was staged
+but not observed loaded. Render2DCore's synthetic sprite files all took the same
+failure path on both sides; that probe does not establish successful asset loading.
 
 ## Render3DFoundation
 

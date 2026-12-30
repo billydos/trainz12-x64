@@ -4354,3 +4354,17 @@ numbered audit checklists.
   rails most clearly. Rechecked distance after delayed scenery loads, not on the
   first frame. All 13 runs exited normally without saving. Restored the 37 DLLs
   and seven settings files. No renderer or ownership changes.
+
+## 2026-12-31 — OpenGL, cube textures and live graphics dispatch
+
+- [OpenGL](notes/RenderOpenGL.md#win32-cutover) now registers all ten factories.
+  Three isolated Elevated Railroad drives passed, including cab/chase, motion,
+  braking and no-save exit. The final stack stopped at 28 m. Both processes exited
+  normally and all 37 DLL and seven settings hashes were restored.
+- [LZSS](notes/RenderSystem.md#six-face-texture-saves) no longer writes six cube
+  faces into one face of storage. The 2x8 regression checks all 384 decoded bytes.
+- [Win32 graphics checks](notes/Graphics.md#win32-dispatch-results): 94 passing
+  processes. The static export scan covered 339 tables, 6,127 slots; 49 tables
+  require runtime checks. Fixed folded defaults, NullMaterial calling conventions,
+  light and primitive dispatch, missing MultiPass overrides and Water factories.
+  The eight graphics modules own all 7,124 exports. This is not x64 or visual parity.
