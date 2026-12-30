@@ -134,7 +134,7 @@ unsigned DisplayTextureOpenGL::maxTextureUnits = 1;
 DisplayTextureOpenGL::DisplayTextureOpenGL(Display* display)
     : DisplayTexture(display), apiTexture(0xffffffff), renderContext(0), firstLevel(0xffffffff),
       minFilter(static_cast<TextureFilter>(GL_NEAREST)), magFilter(static_cast<TextureFilter>(GL_NEAREST)),
-      wrapS(static_cast<TextureWrap>(GL_REPEAT)), wrapT(static_cast<TextureWrap>(GL_REPEAT)), unused54(0), unused58(0),
+      wrapS(static_cast<TextureWrap>(GL_REPEAT)), wrapT(static_cast<TextureWrap>(GL_REPEAT)), unused54(0), textureTarget(0),
       formatId(0), dirty(false), bound61(false), bindCount(0), flag68(true)
 {
     if (numObjects++ == 0) {
@@ -152,7 +152,7 @@ DisplayTextureOpenGL::DisplayTextureOpenGL(Display* display)
 DisplayTextureOpenGL::DisplayTextureOpenGL(const DisplayTextureOpenGL& o)
     : DisplayTexture(o), apiTexture(o.apiTexture), renderContext(o.renderContext), firstLevel(o.firstLevel),
       minFilter(o.minFilter), magFilter(o.magFilter), wrapS(o.wrapS), wrapT(o.wrapT), unused54(o.unused54),
-      unused58(o.unused58), formatId(o.formatId), dirty(o.dirty), bound61(o.bound61), bindCount(o.bindCount),
+      textureTarget(o.textureTarget), formatId(o.formatId), dirty(o.dirty), bound61(o.bound61), bindCount(o.bindCount),
       flag68(o.flag68)
 {
     ++numObjects;
@@ -172,7 +172,7 @@ DisplayTextureOpenGL& DisplayTextureOpenGL::operator=(const DisplayTextureOpenGL
     wrapS = o.wrapS;
     wrapT = o.wrapT;
     unused54 = o.unused54;
-    unused58 = o.unused58;
+    textureTarget = o.textureTarget;
     formatId = o.formatId;
     dirty = o.dirty;
     bound61 = o.bound61;
@@ -280,6 +280,8 @@ bool __cdecl DisplayTextureOpenGL::Create(const Size& size, const DisplayFormat&
     if (!id) return false;
     apiTexture = id;
 
+    static constexpr GLenum targets[] = {GL_TEXTURE_2D, kTextureCubeMap, kTexture3D, GL_TEXTURE_1D};
+    textureTarget = static_cast<unsigned>(dimension) < 4 ? targets[dimension] : 0;
     GLenum const target = dimension == static_cast<TextureDimension>(1) ? kTextureCubeMap : GL_TEXTURE_2D;
     glBindTexture(target, id);
     if (!GL::ext.ActiveTexture) glBindTexture(target, id);
@@ -463,15 +465,21 @@ DisplayTexture* __cdecl DisplayTextureOpenGL::CreateInstance() const
 Bitmap* __thiscall DisplayTextureOpenGL::GetBitmap(unsigned int level, unsigned int face, DisplayFormat& format,
                                                 DFormatId as) const
 {
-    return GetTextureBitmap(static_cast<int>(level), face, format, as);
+    if (firstLevel == 0xffffffff || level >= mipLevels || (depthLevels && face >= depthLevels)) return nullptr;
+    if (construct && construct->GetRenderType() != 0) return nullptr;
+    switch (dimension) {
+    case 0: return GetTextureBitmap(GL_TEXTURE_2D, level, format, as);
+    case 1: return face < 6 ? GetTextureBitmap(FaceTarget(face), level, format, as) : nullptr;
+    case 3: return GetTextureBitmap(GL_TEXTURE_1D, level, format, as);
+    default: return nullptr;
+    }
 }
 
-Bitmap* __cdecl DisplayTextureOpenGL::GetTextureBitmap(int level, unsigned int face, DisplayFormat& format,
+Bitmap* __cdecl DisplayTextureOpenGL::GetTextureBitmap(int target, unsigned int level, DisplayFormat& format,
                                                        DFormatId as) const
 {
-    (void)face;
-    if (apiTexture == 0xffffffff) return nullptr;
-    Size const size = MipSize(this->size, static_cast<unsigned>(level));
+    if (target == kTexture3D || apiTexture == 0xffffffff || level >= mipLevels) return nullptr;
+    Size const size = MipSize(this->size, level);
     if (size.w <= 0 || size.h <= 0) return nullptr;
     DisplayFormat local;
     local.Set(as);
@@ -479,7 +487,7 @@ Bitmap* __cdecl DisplayTextureOpenGL::GetTextureBitmap(int level, unsigned int f
     GLenum type = GL_UNSIGNED_BYTE;
     Bitmap::Format bmpFormat = Bitmap::ARGB;
     switch (local.id) {
-    case 3:
+    case 3: bmpFormat = Bitmap::XRGB; break;
     case 4:
     case 5:
     case 6: fmt = kBgr; type = GL_UNSIGNED_BYTE; bmpFormat = Bitmap::RGB; break;
@@ -487,14 +495,20 @@ Bitmap* __cdecl DisplayTextureOpenGL::GetTextureBitmap(int level, unsigned int f
     case 13: fmt = GL_LUMINANCE; type = GL_UNSIGNED_BYTE; bmpFormat = Bitmap::INDEX; break;
     default: break;
     }
-    int const bytes = bmpFormat == Bitmap::RGB ? 3 : bmpFormat == Bitmap::RGB565 ? 2 : bmpFormat == Bitmap::INDEX ? 1 : 4;
-    auto* data = static_cast<unsigned char*>(::operator new(static_cast<std::size_t>(size.w * size.h * bytes)));
-    glBindTexture(GL_TEXTURE_2D, apiTexture);
-    glGetTexImage(GL_TEXTURE_2D, level, fmt, type, data);
-    format.Set(as);
     Bitmap* bitmap = new Bitmap(size, bmpFormat, nullptr);
-    if (bitmap && bitmap->GetPtr()) std::memcpy(bitmap->GetPtr(), data, static_cast<std::size_t>(size.w * size.h * bytes));
-    ::operator delete(data);
+    if (!bitmap || !bitmap->GetPtr()) {
+        delete bitmap;
+        return nullptr;
+    }
+    glBindTexture(textureTarget, apiTexture);
+    glPushClientAttrib(GL_CLIENT_PIXEL_STORE_BIT);
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    glPixelStorei(GL_PACK_ROW_LENGTH, 0);
+    glPixelStorei(GL_PACK_SKIP_ROWS, 0);
+    glPixelStorei(GL_PACK_SKIP_PIXELS, 0);
+    glGetTexImage(target, level, fmt, type, bitmap->GetPtr());
+    glPopClientAttrib();
+    format.Set(as);
     return bitmap;
 }
 

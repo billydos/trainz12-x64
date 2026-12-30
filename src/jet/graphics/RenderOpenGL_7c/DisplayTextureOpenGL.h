@@ -63,7 +63,7 @@ public:
 protected:
     DisplayOpenGL* __cdecl GetDisplay() const;
     DisplayInterfaceWGL* __cdecl GetWinInterface() const;
-    Bitmap* __cdecl GetTextureBitmap(int level, unsigned int face, DisplayFormat& format, DFormatId as) const;
+    Bitmap* __cdecl GetTextureBitmap(int target, unsigned int level, DisplayFormat& format, DFormatId as) const;
     OpenGLFormat* __cdecl CheckFormat(DisplayFormat& format, void*& data, int& pitch, int& a, int& b, int width,
                                       int height);
     void __cdecl BindTexture(unsigned int unit) const;
@@ -87,7 +87,7 @@ public:
     TextureWrap wrapS;            // +0x4c
     TextureWrap wrapT;            // +0x50
     int unused54;                 // +0x54
-    int unused58;                 // +0x58
+    unsigned int textureTarget;   // +0x58
     int formatId;                 // +0x5c
     mutable bool dirty;           // +0x60
     mutable bool bound61;         // +0x61
