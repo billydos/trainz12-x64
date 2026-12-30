@@ -4238,3 +4238,23 @@ Graphics Capture inspection and clean shutdown (Trainz, TADDaemon and PresentMon
 PresentMon reported DXGI for OpenGL and D3D9 for DX9; module lists identify the actual backend.
 No renamed originals in the game. The five swapped lab files were restored by hash. No route,
 performance comparison, unmodified-daemon test or full differential matrix in this pass.
+
+### Graphics modules in progress
+
+Added [three Win32 targets and their test protocol](notes/Graphics.md). Export names and
+ordinals match the complete tables; thunk checks cover only implemented symbols. The rest
+still forward to their own renamed module in the differential fixture.
+
+| Module | Local | Latest targeted checks per RenderSystem variant |
+|---|---:|---|
+| Render3DFoundation | 74/1,084 | InfluenceBone 3,373; InfluenceMesh 1,576; ShadowVolumeGeom 12,906 |
+| Render3DExtension | 21/186 | FlyThrough 2,455 including 136 samples |
+| RenderDirectX9 | 40/41 | Texture 33,585 in each capability mode; readback 25 cases |
+
+No mismatches with either retail or rebuilt RenderSystem. The exported InfluenceMesh,
+FlyThrough and both DX9 tables matched by local names. The isolated DX9 HAL test passed
+without a renamed original, including binding, cloning, readback and zero outstanding
+device references. It is not a standalone display test. The DX9 plugin entry remains
+forwarded. Graphics moved from 68.3% to 70.1% by the existing code-size estimate, still
+4/8 modules complete. Count plan steps only inside the Next steps section, not subsequent
+numbered audit checklists.

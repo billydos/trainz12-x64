@@ -49,7 +49,7 @@ at every step and catches mistakes while they are small.
   compare.
 - A set of sessions with scripted rolling stock run on both, compared by traces.
 
-## Status (2026-12-29)
+## Status (2026-12-30)
 - Phase 0: done. Phase 1: trainz.exe 65.6% of functions named, 850 TrainzScript natives mapped, Jet SDK 1.0
   headers available as a naming reference.
 - Phase 2, Kernel_7c: **done, 256/256 exports ours**, verified by differential probes and in game (Version,
@@ -75,6 +75,10 @@ at every step and catches mistakes while they are small.
 - Phase 2, Render3DCore_7c: **2500/2500 exports local**. Standalone Win32 checks exercise portal
   traversal, stencil passes, factory registration and animation programs without the original module.
   The shader text is staged once, like export metadata. [Scope and checks](notes/agents/cutover.md).
+- Phase 2, [remaining graphics modules](notes/Graphics.md): Foundation has influence bones,
+  meshes and part of shadow extrusion; Extension has FlyThrough file I/O and stepping.
+  DX9 has descriptor and texture objects, not a local display plugin. These three DLLs still
+  have forwarders and belong in the differential fixture, not the game.
 
 ## Next steps
 Read `MODLOG.md` first. Refresh the README with `python -I tools/progress.py --write`.
@@ -231,8 +235,10 @@ When export ownership changes, also pass `--exports DIR` with the full set of Je
         menu and Railyard with the retail DLL removed from the lab copy. See
         [WaterSystem](notes/WaterSystem.md) for the later ABI checks and the retail
         uninitialized stack component in the vertex program constants.
-   8f. RenderDirectX9_7c, the launcher's other renderer (d3dx9_42; x64 uses d3dx9_43). Checks with DirectX
-       picked in the launcher.
+   8f. RenderDirectX9_7c, the launcher's other renderer (d3dx9_42; x64 plan: d3dx9_43).
+       The local texture class passed a real D3D9 device test. Port the private display,
+       format and device/reset paths before switching plugin registration; only then verify
+       the local backend in the game with DirectX selected.
    8g. ~~InputDirectX_7c, the DirectInput driver (joysticks, wheels, force feedback through InputSystem's
        ForceEffect). Loaded at the menu but keyboard and mouse come from InputWin32; left out of step 5.~~
        Done 2026-11-24: the whole module is ours (1/1 export, `JetGetPluginsInputDirectX`); the game reaches the

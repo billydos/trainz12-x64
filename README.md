@@ -26,15 +26,15 @@ https://discord.gg/DmqMJGtCZ
 ## 📊 Progress
 
 <!-- progress:start -->
-Measured by code size: a finished module counts whole, a partial one by the code behind the exports that are already ours (`tools/progress.py`, 2026-12-29).
+Measured by code size: a finished module counts whole, a partial one by the code behind the exports that are already ours (`tools/progress.py`, 2026-12-30).
 
 ```
-🌍 Whole game         █████░░░░░░░░░░░░░░░░░░░░░░░░░  18.2 %   6,312 KB left of 7,719
+🌍 Whole game         ██████░░░░░░░░░░░░░░░░░░░░░░░░  18.5 %   6,288 KB left of 7,719
 
-🧩 Jet engine         ███████████████████░░░░░░░░░░░  63.7 %     801 KB left of 2,208  11/19 modules
+🧩 Jet engine         ███████████████████░░░░░░░░░░░  64.8 %     777 KB left of 2,208  11/19 modules
   🔧 Engine core      ██████████████████████████████ 100.0 %       0 KB left of   378  4/4 modules
   🎮 Input            ██████████████████████████████ 100.0 %       0 KB left of   103  3/3 modules
-  🎨 Graphics         ████████████████████░░░░░░░░░░  68.3 %     429 KB left of 1,355  4/8 modules
+  🎨 Graphics         █████████████████████░░░░░░░░░  70.1 %     405 KB left of 1,355  4/8 modules
   🪟 User interface   ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░   0.0 %     354 KB left of   354  0/2 modules
   🐞 Debug            ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░   0.0 %      18 KB left of    18  0/2 modules
 
@@ -73,10 +73,10 @@ Plan steps finished: 9 of 11 (`PORT_PLAN.md`). After the 32-bit replacement come
 | Render2DCore_7c | 17 KB | 167 | 85/85 | ✅ done |
 | RenderSystem_7c | 351 KB | 3,628 | 2687/2687 | ✅ done |
 | Render3DCore_7c | 458 KB | 3,168 | 2500/2500 | ✅ done |
-| Render3DFoundation_7c | 194 KB | 1,453 | 0/1084 | ⬜ not started |
-| Render3DExtension_7c | 38 KB | 326 | 0/186 | ⬜ not started |
+| Render3DFoundation_7c | 194 KB | 1,453 | 74/1084 | 🟡 partial |
+| Render3DExtension_7c | 38 KB | 326 | 21/186 | 🟡 partial |
 | RenderOpenGL_7c | 135 KB | 944 | 51/51 | 🟡 partial |
-| RenderDirectX9_7c | 70 KB | 404 | 0/41 | ⬜ not started |
+| RenderDirectX9_7c | 70 KB | 404 | 40/41 | 🟡 partial |
 | WaterSystem_7c | 92 KB | 714 | 490/490 | ✅ done |
 | 🪟 **User interface** | | | | |
 | InterfaceSystem_7c | 319 KB | 3,358 | 0/2022 | ⬜ not started |
@@ -107,7 +107,9 @@ Local exports do not guarantee a standalone module. [Render3DCore_7c](notes/agen
 - 🧩 `src/jet/`: the rewritten Jet modules and their tests (CMake), one folder per group from the table above:
   - ⚙️ `core/`: `Kernel_7c`, `KernelStandard_7c`, `KernelResource_7c`, `KernelResources_7c`.
   - 🎮 `input/`: `InputSystem_7c`, `InputWin32_7c`, `InputDirectX_7c`.
-  - 🎨 `graphics/`: `Render2DCore_7c`, `RenderSystem_7c`, `Render3DCore_7c`, `RenderOpenGL_7c` and `WaterSystem_7c`.
+  - 🎨 `graphics/`: `Render2DCore_7c`, `RenderSystem_7c`, `Render3DCore_7c`, `WaterSystem_7c` and
+    [four partial modules](notes/Graphics.md): `Render3DFoundation_7c`, `Render3DExtension_7c`,
+    `RenderOpenGL_7c` and `RenderDirectX9_7c`.
     [Render3DCore standalone checks](notes/agents/cutover.md) cover portal traversal and plugin registration.
   - `ui/`, `debug/` and `not_loaded/` appear when their first module is started.
   - 📐 `include/jet/`: our declarations of the Jet classes with their binary layouts.
@@ -132,7 +134,9 @@ Pass local paths to CMake on the first configure with `-DNAME=path`. Set `EXPORT
 directories generated from your game files by `tools/dump_exports.py` and `tools/gen_implib.py`, and `VCPKG_X86`
 to the installed `x86-windows-static-md` directory. Set `ORIG_KS`, `ORIG_IS` and `ORIG_RS` to the original
 `KernelStandard_7c.dll`, `InputSystem_7c.dll` and `RenderSystem_7c.dll` files used for build-time tables.
-Keep those files and generated data out of version control.
+For the new graphics targets, include export tables for `Render3DFoundation_7c`,
+`Render3DExtension_7c` and `RenderDirectX9_7c`. Keep game files and generated tables out of Git.
+See the [graphics fixture](notes/Graphics.md#win32-fixture) before testing a partial DLL.
 
 Once per build 61388 fixture, extract the `animatedLit` shader from your unmodified Render3DCore DLL
 into the same directory as the export tables. The DLL itself is not a build or runtime input.
