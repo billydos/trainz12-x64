@@ -11,6 +11,7 @@ param(
     [Parameter(ParameterSetName='Start')][string]$PresentMon,
     [Parameter(Mandatory, ParameterSetName='Frame')]
     [ValidatePattern('^[a-zA-Z0-9_-]{1,60}$')][string]$Frame,
+    [Parameter(ParameterSetName='Frame')][ValidateRange(1,120)][int]$Frames = 1,
     [Parameter(Mandatory, ParameterSetName='Close')][switch]$CloseMenu
 )
 $ErrorActionPreference = 'Stop'
@@ -40,8 +41,21 @@ if ($PSCmdlet.ParameterSetName -in 'Frame','Close') {
         Assert-Local "$lab\trainz_frame.exe"
         Push-Location $root
         try {
-            & "$lab\trainz_frame.exe" $target.Id "$out\frame-$Frame.bmp"
+            if ($Frames -eq 1) {
+                & "$lab\trainz_frame.exe" $target.Id "$out\frame-$Frame.bmp"
+            } else {
+                $dir = New-Item -ItemType Directory -Path "$out\frames-$Frame"
+                & "$lab\trainz_frame.exe" $target.Id $dir.FullName $Frames |
+                    Set-Content -LiteralPath "$dir\times.csv" -Encoding ascii
+            }
             if ($LASTEXITCODE) { throw "Window capture failed: $LASTEXITCODE" }
+            if ($Frames -gt 1) {
+                $times = @(Import-Csv -LiteralPath "$dir\times.csv")
+                if ($times.Count -ne $Frames) { throw 'Incomplete capture series' }
+                $seconds = ([long]$times[-1].compositor_100ns - [long]$times[0].compositor_100ns) / 1e7
+                if ($seconds -le 0) { throw 'Invalid capture timestamps' }
+                '{0} frames over {1:F3} s ({2:F1} samples/s): {3}' -f $Frames,$seconds,(($Frames - 1) / $seconds),$dir
+            }
         } finally { Pop-Location }
     } elseif ($CloseMenu -and !$target.CloseMainWindow()) { throw 'No closable game window' }
     return

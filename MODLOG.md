@@ -4303,3 +4303,11 @@ numbered audit checklists.
   both processes 0, no primary exception, 1,903 PresentMon events. No grey flicker
   in the sampled frames. Train and building textures improved, white ground tiles
   remain. No change to export ownership or graphics completion.
+
+### Window-only capture bursts
+
+- The [lab](notes/agents/cutover.md#repeatable-game-checks) now accepts `-Frames`
+  with `-Frame` for a bounded, timestamped BMP sequence from one verified game
+  window. Single-frame output is unchanged. Check timestamps and client pixels,
+  not just the number of files: 60 samples in 1.085 s at the static menu showed no
+  client-area changes, while the loading transition included a 3.47 s gap.

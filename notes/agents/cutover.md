@@ -185,13 +185,28 @@ with the copy already configured for OpenGL. From a **second** PowerShell at the
 
 ```powershell
 ./tools/trainz_lab.ps1 -Run dx-menu-01 -Frame menu
+./tools/trainz_lab.ps1 -Run dx-menu-01 -Frame water -Frames 60
 ```
 
 Check `.scratch/game61388/run-dx-menu-01/frame-menu.bmp`. Use a new label per frame and a new
 run name per launch. The helper requires one visible, non-minimized game window and captures only
 its HWND, including the border, in BGRA8 (not lossless HDR). It never takes focus. Failure to
-get a frame in five seconds does not stop the game. After **visually confirming the main menu**,
-not while driving, loading or answering a dialog, request normal shutdown:
+get a frame in five seconds does not stop the game.
+
+For flicker, start a burst with `-Frames 2` through `-Frames 120` (default 1 keeps
+the single BMP). Rebuild the helper above first. One capture session writes
+`frames-water/000.bmp`, `001.bmp`, ... and `times.csv` in the run directory.
+The limit is 512 MiB of pixels per burst; at 1282 x 827, 60 frames take about
+243 MiB. A failed burst can leave a partial series; use a new label next time.
+
+Hold the camera still. Compare nearby frames without the window border or HUD.
+A patch changing and returning to its previous colour within three frames is a
+candidate, not proof: inspect the neighbours for motion. `compositor_100ns` is
+the Windows compositor timestamp in 100 ns units. Check its gaps and repeated
+images. The reported sample rate is **not** game FPS; a missing or identical
+sample cannot rule out a one-frame glitch. Use PresentMon for presentation timing.
+
+After **visually confirming the main menu**, not while driving, loading or answering a dialog, request normal shutdown:
 
 ```powershell
 ./tools/trainz_lab.ps1 -Run dx-menu-01 -CloseMenu
