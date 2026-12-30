@@ -477,20 +477,17 @@ using ChunkPA2A4T = GeometryChunkTemplate<PackedVertexPA2A4T, GeometryChunkSingl
 
 }  // namespace
 
-const Matrix4* GetWaterViewTransform(const Camera* camera)
-{
-    return GetViewTransform(camera);
-}
-
-void SetWaterMaterialLightingState(const Material* material, Display* display, const Matrix4* modelView,
-                                   const GeometryChunk* chunk, const VertexProgram* program,
-                                   const DisplayLightPtrList* lights, const Matrix4* view, float opacity,
-                                   bool twoSided)
+void PrepareWaterChunk(const Material* material, Display* display, ViewPort* view,
+                       const GeometryChunk* chunk, const VertexProgram* program,
+                       const DisplayLightPtrList* lights, const Matrix4* modelView)
 {
     using Fn = void(__cdecl*)(const Material*, Display*, const Matrix4*, const GeometryChunk*,
                               const VertexProgram*, const DisplayLightPtrList*, const Matrix4*, float, bool);
-    reinterpret_cast<Fn>(WsMaterialSetLightingStateImport)(material, display, modelView, chunk, program, lights,
-                                                          view, opacity, twoSided);
+    const float chunkOpacity = *reinterpret_cast<const float*>(reinterpret_cast<const unsigned char*>(chunk) + 0x3c);
+    reinterpret_cast<Fn>(WsMaterialSetLightingStateImport)(material, display, ViewMatrix(view), chunk, program, lights,
+                                                          modelView, material->opacity * chunkOpacity, false);
+    // Display +0x54 loads the model-view matrix even when there is no vertex program.
+    VCall<void>(display, 0x54, modelView);
 }
 
 void SetWaterMaterialTextureDefinition(const Material* material, int type, const PString& name, float weight)
@@ -1035,40 +1032,20 @@ void __cdecl WaterMaterialFresWave::RenderNumChunks(Display* display, ViewPort* 
     }
 
     VCall<void>(display, 0xac, 1);  // SetTextureMode(1)
-    if (!reflectDetail) {
-        for (unsigned int i = 0; i < numChunks; ++i) {
-            GeometryChunk* const chunk = chunks[i];
-            if (!chunk) continue;
-            const VertexProgram* const program = chunk->GetVertexProgram(0);
-            const Matrix4* const viewMatrix = ViewMatrix(view);
-            SetWaterMaterialLightingState(this, display, modelViews[i], chunk, program, lights[i], viewMatrix, opacity, (flags & 1) != 0);
-            VCall<void>(display, 0x54, program);
-            chunk->RenderGeometry(display, view, program, true, 0);
-        }
-    } else {
-        for (unsigned int i = 0; i < numChunks; ++i) {
-            GeometryChunk* const chunk = chunks[i];
-            if (!chunk) continue;
-            VertexProgram* const program = currentVertexProgram;
-            const Matrix4* const viewMatrix = ViewMatrix(view);
-            SetWaterMaterialLightingState(this, display, modelViews[i], chunk, program, lights[i], viewMatrix, opacity, (flags & 1) != 0);
-            VCall<void>(display, 0x54, program);
-            chunk->RenderGeometry(display, view, program, true, 0);
-        }
+    for (unsigned int i = 0; i < numChunks; ++i) {
+        GeometryChunk* const chunk = chunks[i];
+        if (!chunk) continue;
+        const VertexProgram* const program = reflectDetail ? currentVertexProgram : chunk->GetVertexProgram(0);
+        PrepareWaterChunk(this, display, view, chunk, program, lights[i], modelViews[i]);
+        chunk->RenderGeometry(display, view, program, true, 0);
     }
 }
 
-// 0x10013720
-void __cdecl WaterMaterialFresWave::RenderPrimitives(Display* display, ViewPort* view, GeometryChunk* chunk,
-                                                     const DisplayLightPtrList* lights,
-                                                     const Matrix4* modelView, unsigned int numIndices,
-                                                     const unsigned short* indices, unsigned int numPrimitives,
-                                                     DPrimitive primitive, int pass) const
+// 0x100091d0: unlike OneTex, FresWave only renders through its chunk passes.
+void __cdecl WaterMaterialFresWave::RenderPrimitives(Display*, ViewPort*, GeometryChunk*,
+                                                     const DisplayLightPtrList*, const Matrix4*, unsigned int,
+                                                     const unsigned short*, unsigned int, DPrimitive, int) const
 {
-    const VertexProgram* const program = chunk ? chunk->GetVertexProgram(0) : nullptr;
-    SetWaterMaterialLightingState(this, display, modelView, chunk, program, lights, ViewMatrix(view), opacity, (flags & 1) != 0);
-    VCall<void>(display, 0x54, program);
-    chunk->RenderPrimitives(display, view, program, numIndices, indices, numPrimitives, primitive, true, 0);
 }
 
 // ---------------------------------------------------------------------------------------------------------------

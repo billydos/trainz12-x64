@@ -373,6 +373,8 @@ static void CheckChunkPipe(void* material)
     owner = saved;
 }
 
+static void CheckWaterDraws(void* objects[2], bool wave);
+
 static void MaterialScenario(FakeEnvironment& env, bool wave)
 {
     const std::string type = wave ? "WaterMaterialFresWave" : "WaterMaterialOneTex";
@@ -453,6 +455,7 @@ static void MaterialScenario(FakeEnvironment& env, bool wave)
         }
     }
     cur = -1;
+    if (objects[0] && objects[1]) CheckWaterDraws(objects, wave);
     if (objects[0] && objects[1])
         DiffBytes("material colors and lighting", &At<float>(objects[0], 0xa4), &At<float>(objects[1], 0xa4), 0x3c);
 }
@@ -741,6 +744,8 @@ static int VtSetConst(void* self, int index, const void* v)
 static int VtVpBind(void* self, int one) { Log("bind %s %d", Role(self).c_str(), one); return 1; }
 static void VtViewMatrix(void* self, const void* matrix)
 {
+    Check(matrix != nullptr, "model-view load with no vertex program");
+    if (!matrix) return;
     Log("viewmat %s %s", Role(self).c_str(), HexVec(matrix, 4).c_str());
 }
 static void VtDisplayDraw(void* self, void* view, void* buffer, const void* matrix)
@@ -797,6 +802,13 @@ static void __cdecl HookSetRenderTarget(void* self, void* texture, unsigned inde
     Log("rt %s %s %u", Role(self).c_str(), Role(texture).c_str(), index);
 }
 static void __cdecl HookSetDepthTestMode(void* self, int on) { Log("depth %s %d", Role(self).c_str(), on); }
+static void __cdecl HookBlend(void* self, bool on) { Log("blend %s %d", Role(self).c_str(), on); }
+static void __cdecl HookLighting(const void*, void*, const void* view, const void* chunk, const void* program,
+                                 const void* lights, const void* modelView, float alpha, bool flag)
+{
+    Log("lighting %s %s %s %s %s %.3f %d", Role(view).c_str(), Role(chunk).c_str(), Role(program).c_str(),
+        Role(lights).c_str(), Role(modelView).c_str(), alpha, flag);
+}
 static void __cdecl HookSetCullMode(void* self, int mode) { Log("cull %s %d", Role(self).c_str(), mode); }
 static unsigned char __cdecl HookSetLocalConstantColor(void* self, int reg, const void* color)
 {
@@ -959,6 +971,61 @@ static int LogCount(int side, const char* prefix)
     for (const std::string& line : g_log[side])
         if (line.compare(0, n, prefix) == 0) ++count;
     return count;
+}
+
+static void CheckWaterDraws(void* objects[2], bool wave)
+{
+    using Bind = void(__cdecl*)(void*, void*, void*, unsigned);
+    using Single = void(__cdecl*)(void*, void*, void*, void*, void*, void*, int);
+    using Batch = void(__cdecl*)(void*, void*, void*, void**, void**, void**, unsigned, int);
+    using Primitives = void(__cdecl*)(void*, void*, void*, void*, void*, void*, unsigned, const unsigned short*,
+                                      unsigned, int, int);
+    float first[16]{1}, second[16]{2};
+    void* matrices[]{first, second};
+    const unsigned short indices[]{0, 1, 2};
+    for (int s : {1, 0}) {
+        FakeSet f;
+        FakeWaterAnimation animation;
+        FakeFrameAnimation clock;
+        InitFakeSet(f, 7, animation, clock);
+        auto* o = objects[s];
+        auto** table = At<void**>(o, 0);
+        void* chunks[]{f.chunk, f.chunk};
+        void* lights[]{nullptr, f.buffer};
+        g_role[first] = "first";
+        g_role[second] = "second";
+        At<float>(o, 0x80) = 0.5f;
+        At<float>(f.chunk, 0x3c) = 0.25f;
+        void* slots[0x140 / 4];
+        std::memcpy(slots, g_vtable, sizeof slots);
+        slots[0xa0 / 4] = reinterpret_cast<void*>(&VtStage);
+        slots[0x3c / 4] = reinterpret_cast<void*>(+[](void*, void*, void*, void*, unsigned n, const unsigned short* ix,
+                                                       unsigned count, int kind, bool draw, int stream) {
+            Log("indexed %u %u %u %d %d %d", n, ix[2], count, kind, draw, stream);
+        });
+        At<void**>(f.chunk, 0) = At<void**>(f.display, 0) = slots;
+        g_logSide = s;
+        g_log[s].clear();
+        reinterpret_cast<Primitives>(table[17])(o, f.display, nullptr, f.chunk, nullptr, first, 3, indices, 1, 4, 0);
+        if (wave) {
+            Check(g_log[s].empty(), "FresWave has no indexed draw");
+            if (s) continue;  // The retail full pass needs the reflection and animation resources.
+            At<int>(o, 0x1ac) = 7;
+        } else {
+            for (unsigned pass : {0u, 1u}) {
+                reinterpret_cast<Bind>(table[12])(o, f.display, nullptr, pass);
+                reinterpret_cast<Bind>(table[13])(o, f.display, nullptr, pass);
+            }
+            reinterpret_cast<Single>(table[15])(o, f.display, nullptr, f.chunk, nullptr, second, 0);
+        }
+        reinterpret_cast<Batch>(table[16])(o, f.display, nullptr, chunks, lights, matrices, 2, 0);
+        Check(LogHas(s, "lighting null chunk null buf second 0.125 0"), "water lighting matrix and opacity");
+        Check(LogCount(s, "viewmat disp 3f800000") == (wave ? 1 : 2) &&
+              LogCount(s, "viewmat disp 40000000") == (wave ? 1 : 2), "per-chunk model views");
+        if (!wave) Check(LogHas(s, "indexed 3 2 1 4 1 0"), "OneTex indexed draw");
+    }
+    g_logSide = -1;
+    if (!wave) CompareLog("OneTex state, light and matrix order", 0, 1);
 }
 
 static void BumpRenderScenario(FakeEnvironment& env)
@@ -1170,6 +1237,9 @@ int main(int argc, char** argv)
         static const Patch patches[] = {
             {"?SetRenderTarget@Display@Jet@@QAAXPAVDisplayTexture@2@I@Z", reinterpret_cast<void*>(&HookSetRenderTarget)},
             {"?SetDepthTestMode@Display@Jet@@QAAX_N@Z", reinterpret_cast<void*>(&HookSetDepthTestMode)},
+            {"?SetAlphaBlendMode@Display@Jet@@QAAX_N@Z", reinterpret_cast<void*>(&HookBlend)},
+            {"?SetLightingState@Material@Jet@@QBAXPAVDisplay@2@PBVMatrix4@2@PBVGeometryChunk@2@PBVVertexProgram@2@PBV?$FastDynamicArray@PAVDisplayLight@Jet@@$0N@U?$Less@PAVDisplayLight@Jet@@PAV12@@2@@2@1M_N@Z",
+             reinterpret_cast<void*>(&HookLighting)},
             {"?SetCullMode@Display@Jet@@QAAXW4DCull@2@@Z", reinterpret_cast<void*>(&HookSetCullMode)},
             {"?SetLocalConstant@VertexProgram@Jet@@QBA_NHABVColor@2@@Z",
              reinterpret_cast<void*>(&HookSetLocalConstantColor)},

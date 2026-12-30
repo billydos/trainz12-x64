@@ -6,13 +6,12 @@
 #include <jet/Geometry.h>
 #include <jet/Render3DCoreCaches.h>
 #include <jet/RenderSystem.h>
-#include <jet/VCall.h>
 #include <jet/WaterManagerConfig.h>
 #include <jet/WaterTextureAnimation.h>
 
 #include <cstring>
 
-#include "WaterMaterialFresWave.h"  // the shared chunk helper and the camera accessor
+#include "WaterMaterialFresWave.h"
 
 namespace Jet {
 
@@ -22,19 +21,6 @@ namespace Jet {
 const UId WaterMaterialOneTex::uid("4F7EA82E-1CB4-47B4-B1C2-2FCEA5A7D7CA");
 const PString WaterMaterialOneTex::UNDECORATED_TYPE("WaterMaterialOneTex");
 const PString WaterMaterialOneTex::DECORATED_TYPE("m.WaterMaterialOneTex");
-
-namespace {
-
-// the camera the viewport exposes at +0x20 (the original passes it to Material::SetLightingState)
-const Matrix4* ViewMatrix(ViewPort* view)
-{
-    if (!view) return nullptr;
-    const Camera* const camera =
-        *reinterpret_cast<Camera* const*>(reinterpret_cast<unsigned char*>(view) + 0x20);
-    return camera ? GetWaterViewTransform(camera) : nullptr;
-}
-
-}  // namespace
 
 // 0x130d0
 WaterMaterialOneTex::WaterMaterialOneTex(MaterialManager* manager) : WaterMaterial(manager), texture(nullptr) {}
@@ -65,8 +51,8 @@ void WaterMaterialOneTex::SetDisplayState(Display* display) const
 // 0x130b0
 void WaterMaterialOneTex::ClearDisplayState(Display* display) const
 {
-    display->SetAlphaBlendMode(false);
-    display->SetCullMode(static_cast<DCull>((flags & 1) ? 0 : 1));
+    display->SetAlphaBlendMode(true);
+    display->SetCullMode(static_cast<DCull>(1));
 }
 
 // 0x13260
@@ -101,15 +87,15 @@ bool WaterMaterialOneTex::SetReflectionType(int) { return true; }
 int WaterMaterialOneTex::GetReflectionType() const { return 0; }
 
 // 0x134b0
-void __cdecl WaterMaterialOneTex::Bind(Display* display, ViewPort* view, unsigned int pass)
+void __cdecl WaterMaterialOneTex::Bind(Display* display, ViewPort*, unsigned int pass)
 {
-    if (pass == 0) VCall<void>(display, 0xc0, view);
+    if (pass == 0) SetDisplayState(display);
 }
 
 // 0x134d0
-void __cdecl WaterMaterialOneTex::Unbind(Display* display, ViewPort* view, unsigned int pass)
+void __cdecl WaterMaterialOneTex::Unbind(Display* display, ViewPort*, unsigned int pass)
 {
-    if (pass == 0) VCall<void>(display, 0xc4, view);
+    if (pass == 0) ClearDisplayState(display);
 }
 
 // 0x134f0
@@ -124,12 +110,11 @@ void __cdecl WaterMaterialOneTex::RenderChunk(Display* display, ViewPort* view, 
                                               const DisplayLightPtrList* lights, const Matrix4* modelView,
                                               int pass) const
 {
-    const VertexProgram* const program = chunk ? chunk->GetVertexProgram(0) : nullptr;
-    VCall<void>(display, 0xc0, view);
-    SetWaterMaterialLightingState(this, display, modelView, chunk, program, lights, ViewMatrix(view), opacity, (flags & 1) != 0);
-    VCall<void>(display, 0x54, program);
-    if (chunk) chunk->RenderGeometry(display, view, program, true, 0);
-    VCall<void>(display, 0xc4, view);
+    const VertexProgram* const program = chunk->GetVertexProgram(0);
+    SetDisplayState(display);
+    PrepareWaterChunk(this, display, view, chunk, program, lights, modelView);
+    chunk->RenderGeometry(display, view, program, true, 0);
+    ClearDisplayState(display);
     (void)pass;
 }
 
@@ -139,16 +124,15 @@ void __cdecl WaterMaterialOneTex::RenderNumChunks(Display* display, ViewPort* vi
                                                   const Matrix4** modelViews, unsigned int numChunks,
                                                   int pass) const
 {
-    VCall<void>(display, 0xc0, view);
+    SetDisplayState(display);
     for (unsigned int i = 0; i < numChunks; ++i) {
         GeometryChunk* const chunk = chunks[i];
         if (!chunk) continue;
         const VertexProgram* const program = chunk->GetVertexProgram(0);
-        SetWaterMaterialLightingState(this, display, modelViews[i], chunk, program, lights[i], ViewMatrix(view), opacity, (flags & 1) != 0);
-        VCall<void>(display, 0x54, program);
+        PrepareWaterChunk(this, display, view, chunk, program, lights[i], modelViews[i]);
         chunk->RenderGeometry(display, view, program, true, 0);
     }
-    VCall<void>(display, 0xc4, view);
+    ClearDisplayState(display);
     (void)pass;
 }
 
@@ -159,13 +143,11 @@ void __cdecl WaterMaterialOneTex::RenderPrimitives(Display* display, ViewPort* v
                                                    unsigned int numPrimitives, DPrimitive primitive,
                                                    int pass) const
 {
-    const VertexProgram* const program = chunk ? chunk->GetVertexProgram(0) : nullptr;
-    VCall<void>(display, 0xc0, view);
-    SetWaterMaterialLightingState(this, display, modelView, chunk, program, lights, ViewMatrix(view), opacity, (flags & 1) != 0);
-    VCall<void>(display, 0x54, program);
-    if (chunk)
-        chunk->RenderPrimitives(display, view, program, numIndices, indices, numPrimitives, primitive, true, 0);
-    VCall<void>(display, 0xc4, view);
+    const VertexProgram* const program = chunk->GetVertexProgram(0);
+    SetDisplayState(display);
+    PrepareWaterChunk(this, display, view, chunk, program, lights, modelView);
+    chunk->RenderPrimitives(display, view, program, numIndices, indices, numPrimitives, primitive, true, 0);
+    ClearDisplayState(display);
     (void)pass;
 }
 

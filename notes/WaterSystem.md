@@ -231,3 +231,22 @@ previous blend, light and depth flags. The light pass uses additive blending and
 restores both factors. `diff_ws_u8a` now checks the draw arguments **and** compares
 all four PT records with retail. It passed 1,222 checks with each RenderSystem;
 this is not differential coverage of every FresWave pass.
+
+### 2026-12-30: chunk matrix dispatch
+
+The retail OpenGL control failed at `glLoadMatrixf` with a null argument. The
+stack contained the local FresWave batch caller, not the earlier PT quad fault.
+Display `+0x54` takes the **model-view matrix**, not the optional vertex program.
+In retail FresWave `+0xf46f`, `+0xfce5` and `+0x10058` all load a matrix from
+the current entry of the array at `[ebp+0x64]`. Its separate `RenderPrimitives`
+export shares the return at `+0x91d0`; it is not the OneTex indexed path.
+
+OneTex `+0x13520`, `+0x135f0` and `+0x13720` call the **material's** slots
+48/49 with the display, not the display's slots with the viewport. For lighting,
+the camera transform precedes the chunk, the model-view follows the light list,
+and opacity includes the chunk factor. The program goes to geometry submission.
+U8a compares these calls against retail and exercises the local FresWave batch
+with two distinct matrices and no program. U8a/U7/standalone U5 passed
+1,291/83/13 checks with each RenderSystem. The table reports retain the same
+flagged slots; shared return aliases now include FresWave `RenderPrimitives`.
+Full FresWave reflection passes still lack differential coverage.

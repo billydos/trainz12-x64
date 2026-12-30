@@ -157,15 +157,9 @@ GeometryChunk* CreateOneTexGeometryChunk(unsigned int numVertices, unsigned int 
                                          unsigned int numIndices, unsigned int numFaceNormals,
                                          Material::GeometryType type, GeometryChunkCreateHint* hint);
 
-// the Render3DCore camera accessor the render paths pass to Material::SetLightingState
-const Matrix4* GetWaterViewTransform(const Camera* camera);
-
-// the RenderSystem Material entry points the shared header declares with the wrong access/constness: called
-// through their exported names so our units link against the original ABI
-void SetWaterMaterialLightingState(const Material* material, Display* display, const Matrix4* modelView,
-                                   const GeometryChunk* chunk, const VertexProgram* program,
-                                   const DisplayLightPtrList* lights, const Matrix4* view, float opacity,
-                                   bool twoSided);
+void PrepareWaterChunk(const Material* material, Display* display, ViewPort* view,
+                       const GeometryChunk* chunk, const VertexProgram* program,
+                       const DisplayLightPtrList* lights, const Matrix4* modelView);
 void SetWaterMaterialTextureDefinition(const Material* material, int type, const PString& name, float weight);
 
 // Display slot 0x11c: a texture-stage node over two of the factory's static TextureArgs (index order is the
