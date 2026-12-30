@@ -95,12 +95,43 @@ an unused target and checks texture deletion and the original current context.
 The corrected Win32 Release run reached 13 km/h and stopped at 33 m. Trainz and
 TADDaemon exited with code 0; no matching exception or unknown graphics commands.
 The grey overlay did not recur in the six QuickDrive samples or in motion. The
-train roof, trees and depot are visible rather than mottled or black. **Ground
-tiles are still white.** Compare terrain materials and shader inputs next; do
-not use the driver exit or the restored train as evidence of terrain parity.
+train roof, trees and depot were visible, but that build still had white ground.
 
 All 51 exports are local. Both exported tables pass the name check; the RTTI sweep
 still flags 57/65 tables. The three Cg tables match by this check.
+
+### Terrain and material passes
+
+The 61388 blend switch (`+0x9080`) only enables or disables blending. Materials
+can set factors **before** enabling it. Setting a standard alpha pair again on
+enable discarded that choice. The two tables at `+0x38a18` and `+0x38a3c`
+both map index 7 to zero. Cull mode (`+0x8fc0`) changes winding without also
+switching the culled face. Offset selectors 0/1/2 mean point/line/fill, 5 all.
+Wireframe (`+0x18c` in the display table) changes both faces.
+
+The WGL test draws zero-alpha red additively over blue and checks for magenta,
+then verifies opposite winding rejects the next draw. It checks copied mip
+levels and cube faces, independent writes, and both transparent and opaque
+texels after copying a DXT1 block and destroying the source. All four
+RenderSystem/Cg combinations passed. Both vtable reports match the earlier runs.
+
+**Elevated Railroad, Win32 Release.** With the [water matrix fix](WaterSystem.md#2026-12-30-chunk-matrix-dispatch),
+the two final runs used identical local RenderSystem, Render3DCore and WaterSystem
+DLLs. Only RenderOpenGL differed. Compare the stationary Driver camera after
+streaming, not the first QuickDrive frame: terrain and distant meshes can still
+be loading. On the 1280x800 client, the depot ground patch `[944,1058) x [482,570)`
+went from 74.68% near-white pixels (all RGB channels at least 225) to 0%, as in
+retail. Mean absolute channel error against the same retail patch dropped from
+127.11 to 2.79 on the 0–255 scale. This measures the combined changes, not a
+single isolated fix. The horizon `[555,1094) x [120,208)` still differed by 6.92;
+the runs were not frame-locked. Check distant scenery, filtering and fog separately.
+
+Two 60-frame bursts yielded 60 distinct client images each, at 28.38 samples/s
+stationary and 27.58 in motion. Inspection of the largest three-frame changes
+showed moving track detail, not the grey overlay or white tiles. Gaps reached
+97 ms; these are compositor samples, not game FPS or proof of flicker-free output.
+The local train reached 14 km/h and stopped at 34 m. Both runs exited without
+saving, with Trainz and TADDaemon at 0 and no game exception.
 
 ## Earlier display reconstruction
 

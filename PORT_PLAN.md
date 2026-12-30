@@ -63,9 +63,9 @@ at every step and catches mistakes while they are small.
 - Phase 3 deps: x64 builds via vcpkg (OpenAL Soft, OpenSSL 3, libjpeg-turbo, nvtt).
   See steps 6 and 7 for the browser, Cg and SpeedTree decisions.
 - Phase 2, RenderOpenGL_7c: 51/51 exports local. WGL covers CgFX, texture stages,
-  multi-stream draws, lights and PBuffers. Elevated Railroad now shows the train and
-  depot without grey flicker, but the terrain is still white. See
-  [notes/RenderOpenGL.md](notes/RenderOpenGL.md).
+  multi-stream draws, lights and PBuffers. Elevated Railroad now shows textured
+  ground, train and depot. The [matched comparison](notes/RenderOpenGL.md#terrain-and-material-passes)
+  still shows differences on the horizon.
 - Phase 2, RenderSystem_7c U16: private `DisplayNull` + 29-entry format table, bitmap
   resource/factories, shared texture data and local vtables/RTTI are implemented. With zero
   `*_orig*` files in `bin`, the game reaches the route/session page and renders its background
@@ -269,8 +269,8 @@ GenericShader loaded-state and stream selection, and cylinder/tube NaN operand o
 1. Check remaining live Light, MultiPass and RenderPrimitive tables, and distinguish
    dynamically filled Water plugin slots from real dispatch mismatches.
 2. Keep the RenderSystem original-first mirror test separate from the local-first U13
-   teardown test. Compare the terrain material stages and shader inputs against
-   retail, then trees, fog and lighting; a clean drive does not suffice.
+   teardown test. Retain the depot ground sample, then isolate the remaining
+   differences in distant scenery, texture filtering, fog and lighting.
 3. Exercise the partial graphics modules in differential fixtures only. Do not run
    a forwarding backend as a replacement in the game.
 

@@ -175,10 +175,10 @@ Keep the retail control separate and do not resolve retail entry points in the D
 
 ## Next actions
 
-1. Compare terrain draws against the original backend at the same Elevated Railroad
-   starting camera. Check the selected material, shader inputs, stage constants, sampler
-   units and blend state. White tiles are still visible with verified UV and colour arrays.
-2. Compare distant trees, lighting and fog independently of the train material. Use
-   the [WGL checks](RenderOpenGL.md#win32-status-2026-12-30) before launching Driver.
+1. Keep the [depot patch](RenderOpenGL.md#terrain-and-material-passes) as the
+   terrain regression check. Compare after streaming with the train stationary.
+2. Isolate remaining horizon and foliage differences: match draw distance and
+   sampling first, then compare lighting and fog independently of the train material.
+   Run the [WGL checks](RenderOpenGL.md#win32-status-2026-12-30) before Driver.
 3. Keep the menu, water passes, moving train and shutdown as separate gates.
    The window disappearing does not prove a clean exit; check the primary dump too.

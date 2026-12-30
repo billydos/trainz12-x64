@@ -88,4 +88,6 @@ private display and its factories are local. No DX9 game run here used this part
 51/51 exports local. The [OpenGL checks](RenderOpenGL.md#win32-status-2026-12-30)
 cover CgFX, multi-texture and multi-stream drawing, light transforms, and switching
 between the window and offscreen water targets. The [water draw ABI](WaterSystem.md#2026-12-30-water-draw-abi)
-affected both backends in the OpenGL comparison. White terrain tiles remain a visual failure.
+affected both backends in the OpenGL comparison. After fixing [water chunk matrices](WaterSystem.md#2026-12-30-chunk-matrix-dispatch),
+both renderers completed Elevated Railroad. The [depot ground patch](RenderOpenGL.md#terrain-and-material-passes)
+is textured again. Distant scenery and lighting still need closer comparison.

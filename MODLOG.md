@@ -4311,3 +4311,17 @@ numbered audit checklists.
   window. Single-frame output is unchanged. Check timestamps and client pixels,
   not just the number of files: 60 samples in 1.085 s at the static menu showed no
   client-area changes, while the loading transition included a 3.47 s gap.
+
+### Textured ground and water chunk matrices
+
+- [OpenGL](notes/RenderOpenGL.md#terrain-and-material-passes): preserve material
+  blend factors across enable, restore winding, wireframe and polygon offset
+  selection, and copy texture levels and faces including DXT1 transparency.
+  The depot ground patch on Elevated Railroad now matches retail's 0% near-white
+  pixels, down from 74.68%. Distant scenery is not a pixel match.
+- [WaterSystem](notes/WaterSystem.md#2026-12-30-chunk-matrix-dispatch): the
+  retail GL control exposed a null model-view load in FresWave. Pass the matrix
+  instead of the vertex program and restore OneTex material state dispatch.
+  Both GL runs with the corrected water exited without a game exception.
+  Local Driver reached 14 km/h and stopped at 34 m. Two 60-frame sequences
+  showed no repeat of the grey overlay. No export or completion changes.
