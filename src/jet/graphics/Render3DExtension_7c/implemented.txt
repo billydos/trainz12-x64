@@ -13,6 +13,9 @@
 ?GetSpline@FlyThrough@Jet@@QAAPBVSpline@2@H@Z
 ?InitSplines@FlyThrough@Jet@@QAA_NXZ
 ?LoadConfigData@FlyThrough@Jet@@QAA_NPAVResourceDatabase@2@ABVConfigData@2@@Z
+?LoadFile@FlyThrough@Jet@@QAA_NPAVResourceDatabase@2@ABVPString@2@@Z
 ?Reset@FlyThrough@Jet@@QAAXXZ
 ?ResetPointArrays@FlyThrough@Jet@@IAAXXZ
+?SaveConfigData@FlyThrough@Jet@@QAA_NAAVConfigData@2@ABV?$DynamicArray@VPString@Jet@@$0N@U?$Less@VPString@Jet@@V12@@2@@2@1_N@Z
+?SaveFile@FlyThrough@Jet@@QAA_NPAVResourceDatabase@2@ABVPString@2@ABV?$DynamicArray@VPString@Jet@@$0N@U?$Less@VPString@Jet@@V12@@2@@2@2@Z
 ?SetLoopingFlag@FlyThrough@Jet@@QAAX_N@Z

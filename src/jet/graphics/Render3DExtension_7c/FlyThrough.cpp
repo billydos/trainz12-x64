@@ -1,11 +1,22 @@
 #include "FlyThrough.h"
 
 #include <jet/Config.h>
+#include <jet/Resource.h>
+
+#include <bit>
 
 namespace Jet {
 namespace {
 
 constexpr unsigned int steps = 20;
+
+float X87Store(float value)
+{
+    auto bits = std::bit_cast<unsigned int>(value);
+    if ((bits & 0x7fffffffu) > 0x7f800000u)
+        bits |= 0x00400000u;
+    return std::bit_cast<float>(bits);
+}
 
 void Sample(const SplineSegmentArray::Iterator& path, const SplineSegmentArray::Iterator& lookAt,
             float ratio, Vector3& position, Quaternion& orientation)
@@ -81,6 +92,57 @@ bool __cdecl FlyThrough::LoadConfigData(ResourceDatabase* database, const Config
             return false;
     }
     return InitSplines();
+}
+
+bool __cdecl FlyThrough::LoadFile(ResourceDatabase* database, const PString& name)
+{
+    fileName = name;
+    ConfigParser parser;
+    if (parser.Parse(database->GetFileName(name).Text()).code != 0)
+        return false;
+    return LoadConfigData(database, parser.Root());
+}
+
+bool __cdecl FlyThrough::SaveConfigData(ConfigData& config, const DynamicArray<PString>& splineNames,
+                                        const DynamicArray<PString>& lookAtNames, bool includeVersion)
+{
+    if (includeVersion)
+        config.New(PString("version")) << 1.0f;
+    ConfigData& settings = config.New(PString("FlyThrough"));
+    settings.New(PString("Loop")) << looping;
+    ConfigData& path = settings.New(PString("Path"));
+    auto spline = splineNames.First();
+    auto lookAt = lookAtNames.First();
+    for (unsigned int index = 0; index < paths.Count(); ++index, ++spline, ++lookAt) {
+        path.New(PString("Speed")) << X87Store(paths[index]->speed);
+        path.New(PString("Spline")) << *spline;
+        path.New(PString("LookAtSpline")) << *lookAt;
+    }
+    return true;
+}
+
+bool __cdecl FlyThrough::SaveFile(ResourceDatabase* database, const PString& name,
+                                  const DynamicArray<PString>& splineNames, const DynamicArray<PString>& lookAtNames)
+{
+    File file;
+    ConfigData config(PString("FlyFile"));
+    if (!name.Text() || splineNames.Count() != paths.Count() || lookAtNames.Count() != paths.Count())
+        return false;
+    if (file.Open(database ? database->GetFileName(name).Text() : name.Text(), File::CREATE_WRITE, 0).code != 0)
+        return false;
+    const bool written = SaveConfigData(config, splineNames, lookAtNames, true) && config.Write(file, 0);
+    file.Close();
+    if (!written)
+        return false;
+
+    auto spline = splineNames.First();
+    auto lookAt = lookAtNames.First();
+    for (unsigned int index = 0; index < paths.Count(); ++index, ++spline, ++lookAt) {
+        if (!paths[index]->pathDefinition.WriteTextFile(database, spline->Text()) ||
+            !paths[index]->lookAtDefinition.WriteTextFile(database, lookAt->Text()))
+            return false;
+    }
+    return true;
 }
 
 bool __cdecl FlyThrough::InitSplines()

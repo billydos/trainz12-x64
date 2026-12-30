@@ -14,6 +14,11 @@ public:
     virtual ~FlyThrough();
 
     bool __cdecl LoadConfigData(ResourceDatabase* database, const ConfigData& config);
+    bool __cdecl LoadFile(ResourceDatabase* database, const PString& name);
+    bool __cdecl SaveConfigData(ConfigData& config, const DynamicArray<PString>& splineNames,
+                                const DynamicArray<PString>& lookAtNames, bool includeVersion);
+    bool __cdecl SaveFile(ResourceDatabase* database, const PString& name,
+                          const DynamicArray<PString>& splineNames, const DynamicArray<PString>& lookAtNames);
     bool __cdecl InitSplines();
     void __cdecl Reset();
     bool __cdecl GetNextPoint(float elapsed, Vector3& position, Quaternion& orientation);

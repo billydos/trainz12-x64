@@ -8,14 +8,21 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <initializer_list>
+#include <iterator>
 #include <string>
+#include <vector>
 
 namespace {
+
+namespace fs = std::filesystem;
 
 using Jet::ConfigData;
 using Jet::ConfigParser;
 using Jet::FlyThrough;
+using Jet::PStringCache;
 using Jet::Quaternion;
 using Jet::Spline;
 using Jet::SplineDefinition;
@@ -61,6 +68,56 @@ bool SameBits(const Value& left, const Value& right)
     return std::memcmp(&left, &right, sizeof(Value)) == 0;
 }
 
+struct Name {
+    PStringCache::Node* node = nullptr;
+
+    static PStringCache* Cache()
+    {
+        static auto slot = Proc<PStringCache**>(GetModuleHandleA("KernelStandard_7c.dll"),
+                                               "?cache@PString@Jet@@0PAVPStringCache@2@A");
+        return *slot;
+    }
+
+    static PStringCache::Node* Intern(const char* text)
+    {
+        using Create = PStringCache::Node*(__cdecl*)(PStringCache*, const unsigned char*);
+        static const Create create = Proc<Create>(GetModuleHandleA("KernelStandard_7c.dll"),
+                                                  "?Create@PStringCache@Jet@@QAAPAUNode@12@PBE@Z");
+        return create(Cache(), reinterpret_cast<const unsigned char*>(text));
+    }
+
+    Name() = default;
+    explicit Name(const char* text) : node(Intern(text)) {}
+    Name(const Name&) = delete;
+    Name& operator=(const Name&) = delete;
+    ~Name()
+    {
+        using Destroy = void(__cdecl*)(PStringCache*, PStringCache::Node*);
+        static const Destroy destroy = Proc<Destroy>(GetModuleHandleA("KernelStandard_7c.dll"),
+                                                     "?Destroy@PStringCache@Jet@@QAAXPAUNode@12@@Z");
+        if (node)
+            destroy(Cache(), node);
+    }
+};
+
+struct Names {
+    using Chunk = Jet::DynamicArray<Name>::Chunk;
+    Chunk* head = nullptr;
+    Chunk chunk{&chunk, &chunk};
+
+    Names(std::initializer_list<const char*> values)
+    {
+        Check(values.size() <= std::size(chunk.data), "fixture name capacity");
+        for (const char* value : values) {
+            head = &chunk;
+            chunk.data[chunk.count++].node = Name::Intern(value);
+        }
+    }
+};
+
+static_assert(sizeof(Name) == sizeof(Jet::PString));
+static_assert(sizeof(Names::Chunk) == sizeof(Jet::DynamicArray<Jet::PString>::Chunk));
+
 struct Core {
     HMODULE module = GetModuleHandleA("Render3DCore_7c.dll");
     FARPROC create = Proc<FARPROC>(module, "?CreateSpline@SplineDefinition@Jet@@UAAPAVSpline@2@XZ");
@@ -104,6 +161,9 @@ struct Flight {
     using Definition = Method<SplineDefinition&, int>;
     using Query = Method<const Spline*, int>;
     using Load = Method<bool, Jet::ResourceDatabase*, const ConfigData&>;
+    using LoadFile = Method<bool, Jet::ResourceDatabase*, const Name&>;
+    using Save = Method<bool, ConfigData&, const Names&, const Names&, bool>;
+    using SaveFile = Method<bool, Jet::ResourceDatabase*, const Name&, const Names&, const Names&>;
     using Point = Method<void, const Vector3&, const Vector3&>;
     using Next = Method<bool, float, Vector3&, Quaternion&>;
 
@@ -113,6 +173,11 @@ struct Flight {
     Destroy destroy = Proc<Destroy>(module, "??1FlyThrough@Jet@@UAE@XZ");
     const FARPROC* table = Proc<const FARPROC*>(module, "??_7FlyThrough@Jet@@6B@");
     Load load = Proc<Load>(module, "?LoadConfigData@FlyThrough@Jet@@QAA_NPAVResourceDatabase@2@ABVConfigData@2@@Z");
+    LoadFile loadFile = Proc<LoadFile>(module, "?LoadFile@FlyThrough@Jet@@QAA_NPAVResourceDatabase@2@ABVPString@2@@Z");
+    Save save = Proc<Save>(module, "?SaveConfigData@FlyThrough@Jet@@QAA_NAAVConfigData@2@"
+        "ABV?$DynamicArray@VPString@Jet@@$0N@U?$Less@VPString@Jet@@V12@@2@@2@1_N@Z");
+    SaveFile saveFile = Proc<SaveFile>(module, "?SaveFile@FlyThrough@Jet@@QAA_NPAVResourceDatabase@2@ABVPString@2@"
+        "ABV?$DynamicArray@VPString@Jet@@$0N@U?$Less@VPString@Jet@@V12@@2@@2@2@Z");
     Definition path = Proc<Definition>(module, "?GetPathSplineDefinition@FlyThrough@Jet@@QAAAAVSplineDefinition@2@H@Z");
     Definition look = Proc<Definition>(module, "?GetLookAtSplineDefinition@FlyThrough@Jet@@QAAAAVSplineDefinition@2@H@Z");
     Query spline = Proc<Query>(module, "?GetSpline@FlyThrough@Jet@@QAAPBVSpline@2@H@Z");
@@ -254,6 +319,166 @@ struct Flight {
     }
 };
 
+void CheckConfig(Flight& flight, const Names& routes, const Names& aims)
+{
+    const HMODULE standard = GetModuleHandleA("KernelStandard_7c.dll");
+    using Count = int(__cdecl*)(const ConfigData*);
+    using Child = const ConfigData&(__cdecl*)(const ConfigData*, int);
+    using Number = float(__thiscall*)(const ConfigData*);
+    const Count count = Proc<Count>(standard, "?GetChildCount@ConfigData@Jet@@QBAHXZ");
+    const Child child = Proc<Child>(standard, "??AConfigData@Jet@@QBAABV01@H@Z");
+    const Number number = Proc<Number>(standard, "??BConfigData@Jet@@QBEMXZ");
+    const auto item = [&](const ConfigData& parent, int index, const char* key, int kind) -> const ConfigData& {
+        const auto& node = child(&parent, index);
+        Check(node.Name().Text() && std::strcmp(node.Name().Text(), key) == 0 && node.Kind() == kind, key);
+        return node;
+    };
+
+    alignas(ConfigData) unsigned char storage[sizeof(ConfigData)];
+    auto* root = reinterpret_cast<ConfigData*>(storage);
+    Proc<void(__thiscall*)(ConfigData*)>(standard, "??0ConfigData@Jet@@QAE@XZ")(root);
+    const int paths = static_cast<int>(flight.self->paths.Count());
+    const int refs = paths ? routes.chunk.data[0].node->refs : 0;
+    for (bool version : {false, true}) {
+        Check(flight.save(flight.self, *root, routes, aims, version), "SaveConfigData");
+        Check(count(root) == (version ? 3 : 1), "append rather than replace");
+        if (version)
+            Check(number(&item(*root, 1, "version", ConfigData::FLOAT)) == 1.0f, "version value");
+        const auto& settings = item(*root, version ? 2 : 0, "FlyThrough", ConfigData::NONE);
+        Check(count(&settings) == 2, "one Path even for empty or multiple routes");
+        Check(number(&item(settings, 0, "Loop", ConfigData::INT)) == (flight.self->looping ? 1.0f : 0.0f), "saved loop");
+        const auto& path = item(settings, 1, "Path", ConfigData::NONE);
+        Check(count(&path) == paths * 3, "flat path triples");
+        for (int index = 0; index < paths; ++index) {
+            const auto& speed = item(path, index * 3, "Speed", ConfigData::FLOAT);
+            const auto& route = item(path, index * 3 + 1, "Spline", ConfigData::PSTRING);
+            const auto& aim = item(path, index * 3 + 2, "LookAtSpline", ConfigData::PSTRING);
+            Check(SameBits(number(&speed), flight.self->paths[index]->speed), "per-path speed bits");
+            Check(route.Value().node == routes.chunk.data[index].node &&
+                  aim.Value().node == aims.chunk.data[index].node, "ordered spline names");
+        }
+    }
+    if (paths) {
+        Check(routes.chunk.data[0].node->refs == refs + 2, "both trees retain names");
+        float& speed = flight.self->paths[0]->speed;
+        const float saved = speed;
+        const unsigned signaling = 0xff812345u;
+        std::memcpy(&speed, &signaling, sizeof(speed));
+        Check(flight.save(flight.self, *root, routes, aims, false), "save signaling NaN");
+        const auto& settings = item(*root, 3, "FlyThrough", ConfigData::NONE);
+        const auto& path = item(settings, 1, "Path", ConfigData::NONE);
+        const auto& stored = item(path, 0, "Speed", ConfigData::FLOAT);
+        Check(reinterpret_cast<uintptr_t>(stored.Data()) == 0xffc12345u &&
+              !std::memcmp(&speed, &signaling, sizeof(speed)), "x87 quiets only the stored speed");
+        speed = saved;
+    }
+    Proc<void(__thiscall*)(ConfigData*)>(standard, "??1ConfigData@Jet@@QAE@XZ")(root);
+    if (paths)
+        Check(routes.chunk.data[0].node->refs == refs, "tree releases names");
+}
+
+std::string Read(const std::string& path)
+{
+    std::ifstream file(path, std::ios::binary);
+    Check(file.is_open(), path.c_str());
+    return std::string(std::istreambuf_iterator<char>(file), {});
+}
+
+struct Database {
+    FARPROC* table = slots;
+    FARPROC slots[4]{nullptr, nullptr, nullptr, reinterpret_cast<FARPROC>(&Resolve)};
+    std::vector<std::string> calls;
+
+    Jet::ResourceDatabase* Object() { return reinterpret_cast<Jet::ResourceDatabase*>(this); }
+
+    static Jet::PString* __cdecl Resolve(Database* database, Jet::PString* output, const Jet::PString& name)
+    {
+        database->calls.emplace_back(name.Text());
+        if (database->calls.back() == "route0.txt")
+            Check(!Read("db-tour.txt").empty(), "main file closed before writing splines");
+        const auto mapped = "db-" + fs::path(name.Text()).filename().string();
+        output->node = Name::Intern(mapped.c_str());
+        return output;
+    }
+};
+
+std::vector<std::string> CheckSave(Flight& flight)
+{
+    unsigned char snapshot[sizeof(FlyThrough)];
+    std::memcpy(snapshot, flight.self, sizeof(snapshot));
+    const Names routes{"route0.txt", "route1.txt"};
+    const Names aims{"aim0.txt", "aim1.txt"};
+    const Name logical("scenes/tour.txt");
+    const Name direct("tour.txt");
+    const Names empty{};
+    CheckConfig(flight, routes, aims);
+    Database database;
+    auto* db = database.Object();
+    std::ofstream("db-tour.txt") << "keep";
+    Check(!flight.saveFile(flight.self, db, Name{}, routes, aims) &&
+          !flight.saveFile(flight.self, db, logical, empty, aims) &&
+          !flight.saveFile(flight.self, db, logical, routes, empty), "reject missing name or count mismatch");
+    Check(database.calls.empty() && Read("db-tour.txt") == "keep", "validate before lookup or truncation");
+
+    const std::vector<std::string> files{"tour.txt", "route0.txt", "aim0.txt", "route1.txt", "aim1.txt"};
+    Check(flight.saveFile(flight.self, nullptr, direct, routes, aims), "direct save");
+    std::vector<std::string> contents;
+    for (const auto& file : files) {
+        contents.push_back(Read(file));
+        Check(!contents.back().empty() && fs::remove(file), "direct files complete and closed");
+    }
+    Check(contents[0].starts_with("version = ") && contents[0].find("FlyThrough") != std::string::npos &&
+          contents[1] != contents[2] && contents[1] != contents[3], "config and distinct spline data");
+    Check(flight.saveFile(flight.self, db, logical, routes, aims), "database save");
+    Check(database.calls == std::vector<std::string>{"scenes/tour.txt", "route0.txt", "aim0.txt",
+                                                     "route1.txt", "aim1.txt"}, "raw save names in pair order");
+    for (size_t index = 0; index < files.size(); ++index) {
+        const auto mapped = "db-" + files[index];
+        Check(Read(mapped) == contents[index] && fs::remove(mapped), "mapped file bytes and close");
+    }
+
+    database.calls.clear();
+    Check(fs::create_directory("db-aim0.txt"), "block first look-at write");
+    Check(!flight.saveFile(flight.self, db, logical, routes, aims), "look-at open failure");
+    Check(database.calls == std::vector<std::string>{"scenes/tour.txt", "route0.txt", "aim0.txt"} &&
+          !fs::exists("db-route1.txt") && !fs::exists("db-aim1.txt"), "stop at first failed spline");
+    Check(Read("db-tour.txt") == contents[0] && Read("db-route0.txt") == contents[1], "prior writes survive");
+    Check(fs::remove("db-aim0.txt") && fs::remove("db-tour.txt") && fs::remove("db-route0.txt"), "close on failure");
+    Check(!std::memcmp(snapshot, flight.self, sizeof(snapshot)), "save preserves filename and playback");
+    return contents;
+}
+
+void CheckLoad(HMODULE module, const Core& core)
+{
+    Flight flight(module);
+    Database database;
+    const Name logical("scenes/load.txt");
+    const Name missing("scenes/missing.txt");
+    std::ofstream("db-load.txt", std::ios::binary)
+        << "version 1.00\r\nFlyThrough { Loop = 0; Path { Speed = 3.25; "
+           "Spline = \"./path.txt\"; LookAtSpline = \"aim.txt\"; } }\r\n";
+    for (const char* file : {"db-path.txt", "db-aim.txt"})
+        std::ofstream(file, std::ios::binary)
+            << "version 1.00\r\nSpline(Bezier) { Loop = 0; Points { "
+               "a = 0.0,0.0,0.0; b = 1.0,0.0,0.0; c = 2.0,0.0,0.0; d = 3.0,0.0,0.0; } }\r\n";
+    auto* self = flight.self;
+    Check(flight.loadFile(self, database.Object(), logical), "load paired text splines");
+    Check(database.calls == std::vector<std::string>{"scenes/load.txt", "scenes/path.txt", "scenes/aim.txt"},
+          "normalize relative to logical filename");
+    Check(self->fileName.node == logical.node && self->paths.Count() == 1 && !self->looping &&
+          self->speed == 3.25f && flight.Cursor() == 0, "load initializes playback");
+    core.CheckSpline(flight.spline(self, 0), 1);
+    core.CheckSpline(flight.target(self, 0), 1);
+    const auto cursor = self->pathSegment;
+    Check(!flight.loadFile(self, database.Object(), missing) && self->fileName.node == missing.node &&
+          self->paths.Count() == 1 && SameBits(cursor, self->pathSegment), "failed parse retains new filename");
+    Check(fs::remove("db-aim.txt"), "loaded spline closed");
+    Check(!flight.loadFile(self, database.Object(), logical) && self->fileName.node == logical.node &&
+          self->paths.Count() == 2 && flight.path(self, 1).count == 4 && !flight.look(self, 1).count &&
+          !flight.spline(self, 1) && SameBits(cursor, self->pathSegment), "partial load appends without reset");
+    Check(fs::remove("db-load.txt") && fs::remove("db-path.txt"), "files closed after failed load");
+}
+
 int Step(Flight& original, Flight& local, float elapsed, bool expected)
 {
     ++sample;
@@ -300,6 +525,8 @@ int main(int argc, char** argv)
                           sizeof(FlyThrough) - sizeof(void*)) == 0, "constructor write footprint");
         Check(original.init(original.self) && local.init(local.self), "empty initialization");
         Step(original, local, 0.0f, false);
+        CheckConfig(original, {}, {});
+        CheckConfig(local, {}, {});
         original.Prepare(core);
         local.Prepare(core);
         Step(original, local, -0.125f, true);
@@ -320,6 +547,16 @@ int main(int argc, char** argv)
         Check(original.self->current == 1 && original.self->speed == 2.5f, "speed transition");
         original.CheckCopies();
         local.CheckCopies();
+        const auto previous = fs::current_path();
+        const auto work = fs::absolute(dir) / ("fly-" + std::to_string(GetCurrentProcessId()));
+        Check(fs::create_directory(work), "new isolated file fixture");
+        fs::current_path(work);
+        const auto expected = CheckSave(original);
+        Check(CheckSave(local) == expected, "retail and replacement file bytes");
+        CheckLoad(retail, core);
+        CheckLoad(replacement, core);
+        fs::current_path(previous);
+        Check(fs::remove(work), "no stray files");
         Step(original, local, 20.0f, false);
         Step(original, local, 0.0f, false);
         for (auto* flight : {&original, &local}) {
