@@ -89,6 +89,34 @@ function Save-Log($Path, $Name, $Marker) {
     return [bool](Get-Content "$out\$Name.log" -Tail 10 | Select-String $Marker)
 }
 
+function Test-GameException($Path, $ProcessId, $Since) {
+    if (!(Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
+    if ((Get-Item -LiteralPath $Path).LastWriteTimeUtc -lt $Since) { return $false }
+    Assert-Local $Path
+    $reader = [IO.BinaryReader]::new([IO.File]::OpenRead($Path))
+    try {
+        if ($reader.ReadUInt32() -ne 0x504d444d) { return $false }
+        $reader.BaseStream.Position = 8
+        $count = $reader.ReadUInt32()
+        $directory = $reader.ReadUInt32()
+        if ($directory + 12L * $count -gt $reader.BaseStream.Length) { throw 'Invalid minidump directory' }
+        $exception = $false
+        $matching = $false
+        for ($index = 0; $index -lt $count; $index++) {
+            $reader.BaseStream.Position = $directory + 12L * $index
+            $kind = $reader.ReadUInt32()
+            $size = $reader.ReadUInt32()
+            $offset = $reader.ReadUInt32()
+            if ($kind -eq 6 -and $size -ge 168) { $exception = $true }
+            if ($kind -eq 15 -and $size -ge 12) {
+                $reader.BaseStream.Position = $offset + 4
+                $matching = ($reader.ReadUInt32() -band 1) -and ($reader.ReadUInt32() -eq $ProcessId)
+            }
+        }
+        return $exception -and $matching
+    } finally { $reader.Dispose() }
+}
+
 function Read-Frames($Path, $ProcessId) {
     $runtimes = @{}
     if (Test-Path -LiteralPath $Path) {
@@ -150,6 +178,7 @@ try {
 }
 $result = [ordered]@{
     trainzExit = $trainz.ExitCode; gameModules = $gameModules
+    gameException = Test-GameException "$env:TEMP\CRASH.DMP" $trainz.Id $started
     gameEnd = Save-Log "$game\JetLog.txt" trainz '^End\.$'
     daemonPid = $daemon.Id; daemonExit = $null; daemonModules = $dbModules; daemonEnd = $false
 }
@@ -158,7 +187,7 @@ if ($daemon) {
     $result.daemonExit = $daemon.ExitCode
     $result.daemonEnd = Save-Log "$bin\JetLog.txt" TADDaemon 'Terminating\.\.\.'
 }
-$result.cleanShutdown = $null -ne $result.trainzExit -and $result.trainzExit -eq 0 -and
+$result.cleanShutdown = !$result.gameException -and $null -ne $result.trainzExit -and $result.trainzExit -eq 0 -and
     $null -ne $result.daemonExit -and $result.daemonExit -eq 0 -and $result.gameEnd -and $result.daemonEnd
 $verified = $gameModules -and $dbModules -and $result.cleanShutdown
 if ($PresentMon) {
