@@ -171,17 +171,26 @@ static __declspec(noinline) bool CheckTexture(DisplayTexture& texture, unsigned 
                         !texture.SubloadFromFrame(1, {0, 0}, pastWidth, 0);
     unsigned pixels = 0;
     unsigned errors = 0;
+    std::unique_ptr<DisplayTexture> copy(texture.CreateInstance());
+    if (!copy) return false;
     for (unsigned level = 0; level < 2; ++level) {
         for (unsigned face = 0; face < faces; ++face) {
             DisplayFormat output;
             Bitmap* read = texture.GetBitmap(level, face, output, DFORMAT_DEFAULT);
             if (!read) return false;
+            std::unique_ptr<Bitmap> cloned(copy->GetBitmap(level, face, output, DFORMAT_DEFAULT));
+            if (!cloned || cloned->width != read->width || cloned->height != read->height) {
+                delete read;
+                return false;
+            }
             const Rect extent = static_cast<Rect>(*read);
             if (extent.w != size.w >> level || extent.h != (line ? 1 : size.h >> level) || output.id != DFORMAT_DEFAULT)
                 ++errors;
             for (int row = 0; row < extent.h; ++row) {
                 for (int column = 0; column < extent.w; ++column) {
-                    if (read->Pixel({column, row}).argb != colour(level, face, column, row).argb) ++errors;
+                    const auto expected = colour(level, face, column, row).argb;
+                    if (read->Pixel({column, row}).argb != expected || cloned->Pixel({column, row}).argb != expected)
+                        ++errors;
                     ++pixels;
                 }
             }
@@ -198,6 +207,11 @@ static __declspec(noinline) bool CheckTexture(DisplayTexture& texture, unsigned 
             read->Pixel({last.x - 1, last.y}).argb != colour(1, face, last.x - 1, last.y).argb) ++errors;
         delete read;
     }
+    DisplayFormat copiedFormat;
+    Bitmap* unchanged = copy->GetBitmap(1, faces - 1, copiedFormat, DFORMAT_DEFAULT);
+    if (!unchanged || unchanged->Pixel({last.x, last.y}).argb != colour(1, faces - 1, last.x, last.y).argb)
+        ++errors;
+    delete unchanged;
     const GLenum error = glGetError();
     std::printf("dimension=%u faces=%u unloaded=%d bounds=%d bound=%d pixels=%u errors=%u glerr=%u\n",
                 dimension, faces, unloaded, bounds, bound, pixels, errors, error);
@@ -206,10 +220,31 @@ static __declspec(noinline) bool CheckTexture(DisplayTexture& texture, unsigned 
            CheckSingleLevel(texture, dimension);
 }
 
-static bool CheckTexture(unsigned dimension)
+static bool CheckTexture(Display* display, unsigned dimension)
 {
-    DisplayTextureOpenGL texture(nullptr);
+    DisplayTextureOpenGL texture(display);
     return CheckTexture(texture, dimension);
+}
+
+static bool CheckDxtAlpha(Display* display)
+{
+    DisplayTextureOpenGL texture(display);
+    DisplayFormat format(static_cast<DFormatId>(15));
+    RenderTextureConstruct construct;
+    // DXT1: selector 3 is transparent, selector 1 is opaque white.
+    unsigned char block[]{0, 0, 255, 255, 0x57, 0x55, 0x55, 0x55};
+    Bitmap image;
+    image.Init({4, 4}, 0, Bitmap::UNSPECIFIED, block, sizeof block);
+    if (!image.IsValid() || !texture.Create({4, 4}, format, {}, 1, {}, 1, 1, {}, {}, {}, {}, {}, {}, construct) ||
+        !texture.Load(0, format, image, 0)) return false;
+    auto* copy = texture.CreateInstance();
+    if (!copy) return false;
+    texture.Destroy();
+    glBindTexture(GL_TEXTURE_2D, static_cast<DisplayTextureOpenGL*>(copy)->apiTexture);
+    unsigned char rgba[4 * 4 * 4]{};
+    glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+    delete copy;
+    return rgba[3] == 0 && rgba[4] == 255 && rgba[7] == 255 && glGetError() == GL_NO_ERROR;
 }
 
 static bool CheckStaticBuffer(unsigned stride)
@@ -437,6 +472,36 @@ static bool CheckStages(Display* display)
     return combined && matrices && attributes && multi && replay && glGetError() == GL_NO_ERROR;
 }
 
+static bool CheckMaterialPasses(Display* display)
+{
+    glViewport(0, 0, 8, 8);
+    glClearColor(0, 0, 1, 1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    VCall<void>(display, 0x1dc, 1, 1);
+    VCall<void>(display, 0x1ec, true);
+    VCall<void>(display, 0x1d8, 1);
+    glColor4f(1, 0, 0, 0);
+    glRectf(-1, -1, 1, 1);
+    unsigned char mixed[4]{}, culled[4]{};
+    glReadPixels(4, 4, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, mixed);
+    VCall<void>(display, 0x1ec, false);
+    VCall<void>(display, 0x1d8, 2);
+    glColor4f(0, 1, 0, 1);
+    glRectf(-1, -1, 1, 1);
+    glReadPixels(4, 4, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, culled);
+    VCall<void>(display, 0x1d8, 0);
+    VCall<void>(display, 0x18c, true);
+    GLint modes[2]{};
+    glGetIntegerv(GL_POLYGON_MODE, modes);
+    VCall<void>(display, 0x18c, false);
+    VCall<void>(display, 0x238, 2, true);
+    const bool fill = glIsEnabled(GL_POLYGON_OFFSET_FILL) && !glIsEnabled(GL_POLYGON_OFFSET_POINT);
+    VCall<void>(display, 0x238, 5, false);
+    return mixed[0] == 255 && !mixed[1] && mixed[2] == 255 && !std::memcmp(mixed, culled, 3) &&
+           modes[0] == GL_LINE && modes[1] == GL_LINE && fill && !glIsEnabled(GL_POLYGON_OFFSET_FILL) &&
+           glGetError() == GL_NO_ERROR;
+}
+
 static bool CheckStaticDraw()
 {
     auto* display = static_cast<Display*>(CreateDisplayObject(true));
@@ -474,15 +539,22 @@ static bool CheckStaticDraw()
     const bool indexReleased = indices && indices->ReleaseReference();
     type->ReleaseReference();
     const bool initialized = GL::InitializeContext(display);
+    const bool passes = initialized && CheckMaterialPasses(display);
     const bool lights = initialized && CheckLights(display);
     const bool stages = initialized && CheckStages(display);
     const bool targets = initialized && CheckTargets(display);
-    std::printf("context=%d lights=%d stages=%d targets=%d\n", initialized, lights, stages, targets);
+    std::printf("context=%d passes=%d lights=%d stages=%d targets=%d\n", initialized, passes, lights, stages, targets);
+    const bool flat = CheckTexture(display, 0);
+    const bool cube = CheckTexture(display, 1);
+    const bool line = CheckTexture(display, 3);
+    const bool compressed = CheckDxtAlpha(display);
+    std::printf("DXT1 copied alpha: %s\n", compressed ? "ok" : "FAILED");
     VDelete(manager);
     DestroyDisplayObject(display);
     const bool drawn = inside[0] == 255 && !inside[1] && !inside[2] && !outside[0];
     std::printf("static uploaded=%d drawn=%d released=%d/%d\n", uploaded, drawn, vertexReleased, indexReleased);
-    return uploaded && drawn && vertexReleased && indexReleased && lights && stages && targets && glGetError() == GL_NO_ERROR;
+    return uploaded && drawn && vertexReleased && indexReleased && passes && lights && stages && targets &&
+           flat && cube && line && compressed && glGetError() == GL_NO_ERROR;
 }
 
 using CGparameter = struct _CGparameter*;
@@ -590,12 +662,9 @@ int main(int argc, char** argv)
         return 1;
     }
     const bool buffers = CheckStaticDraw();
-    const bool flat = CheckTexture(0);
-    const bool cube = CheckTexture(1);
-    const bool line = CheckTexture(3);
     const bool retail = argc == 2 && !std::strcmp(argv[1], "--retail-cg");
     const bool cg = CheckCg(retail);
     std::printf("CgFX (%s): %s\n", retail ? "retail" : "local", cg ? "ok" : "FAILED");
     context.Destroy();
-    return buffers && flat && cube && line && cg ? 0 : 3;
+    return buffers && cg ? 0 : 3;
 }

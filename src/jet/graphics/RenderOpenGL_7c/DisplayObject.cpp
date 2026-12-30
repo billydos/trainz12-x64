@@ -172,7 +172,7 @@ GLenum BlendSrc(int f)
     case 4: return GL_SRC_ALPHA;
     case 5: return GL_ONE_MINUS_SRC_ALPHA;
     case 6: return GL_DST_ALPHA;
-    case 7: return GL_ONE_MINUS_DST_ALPHA;
+    case 7: return GL_ZERO;  // 61388: both factor tables leave this entry zero.
     case 8: return GL_SRC_ALPHA_SATURATE;
     default: return GL_ONE;
     }
@@ -188,7 +188,6 @@ GLenum BlendDst(int f)
     case 4: return GL_SRC_ALPHA;
     case 5: return GL_ONE_MINUS_SRC_ALPHA;
     case 6: return GL_DST_ALPHA;
-    case 7: return GL_ONE_MINUS_DST_ALPHA;
     default: return GL_ZERO;
     }
 }
@@ -798,18 +797,17 @@ extern "C" void __cdecl SlotStencilSetup(void* self, int face, int function, int
 
 extern "C" void __cdecl SlotCullMode(void*, int mode)
 {
-    if (mode == 0) {
+    if (mode != 1 && mode != 2) {
         glDisable(GL_CULL_FACE);
         return;
     }
     glEnable(GL_CULL_FACE);
-    if (mode == 2) {
-        glCullFace(GL_FRONT);
-        glFrontFace(GL_CW);
-    } else {
-        glCullFace(GL_BACK);
-        glFrontFace(GL_CCW);
-    }
+    glFrontFace(mode == 1 ? GL_CCW : GL_CW);
+}
+
+extern "C" void __cdecl SlotWireframe(void*, bool on)
+{
+    glPolygonMode(GL_FRONT_AND_BACK, on ? GL_LINE : GL_FILL);
 }
 
 extern "C" void __cdecl SlotBlendFunction(void*, int source, int destination)
@@ -835,12 +833,9 @@ extern "C" void __cdecl SlotAlphaFunction(void*, int function, float reference)
 
 extern "C" void __cdecl SlotAlphaBlend(void*, bool on)
 {
-    if (on) {
-        glEnable(GL_BLEND);
-        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    } else {
-        glDisable(GL_BLEND);
-    }
+    // Materials can set both factors before enabling blending (0x9080).
+    if (on) glEnable(GL_BLEND);
+    else glDisable(GL_BLEND);
 }
 
 extern "C" void __cdecl SlotLighting(void*, bool on)
@@ -979,14 +974,10 @@ extern "C" void __cdecl SlotPolygonOffsetMode(void*, int mode, bool on)
         if (on) glEnable(cap);
         else glDisable(cap);
     };
-    if (mode == 0) toggle(kPolygonOffsetPoint);
-    else if (mode == 1) toggle(kPolygonOffsetLine);
-    else if (mode == 2) toggle(kPolygonOffsetFill);
-    else if (mode == 5) {
-        toggle(kPolygonOffsetPoint);
-        toggle(kPolygonOffsetLine);
-        toggle(kPolygonOffsetFill);
-    }
+    static constexpr GLenum modes[]{GL_POLYGON_OFFSET_POINT, GL_POLYGON_OFFSET_LINE, GL_POLYGON_OFFSET_FILL};
+    if (static_cast<unsigned>(mode) < 3) toggle(modes[mode]);
+    else if (mode == 5)
+        for (GLenum cap : modes) toggle(cap);
 }
 
 extern "C" void __cdecl SlotMatrixIdentity(void* self)
@@ -1362,7 +1353,7 @@ void BuildTables()
     g_vtable[0x180 / 4] = reinterpret_cast<void*>(&SlotProjection);
     g_vtable[0x184 / 4] = reinterpret_cast<void*>(&SlotTransitional);
     g_vtable[0x188 / 4] = reinterpret_cast<void*>(&SlotPerspective);
-    g_vtable[0x18c / 4] = reinterpret_cast<void*>(&SlotVoid);  // wire frame: fixed function path
+    g_vtable[0x18c / 4] = reinterpret_cast<void*>(&SlotWireframe);
     g_vtable[0x190 / 4] = reinterpret_cast<void*>(&SlotViewport);
     g_vtable[0x194 / 4] = reinterpret_cast<void*>(&SlotScissor);
     g_vtable[0x198 / 4] = reinterpret_cast<void*>(&SlotScissorMode);

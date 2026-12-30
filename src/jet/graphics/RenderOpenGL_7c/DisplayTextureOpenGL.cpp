@@ -19,7 +19,8 @@ constexpr GLenum kTextureCubeMap = 0x8513;
 constexpr GLenum kTextureCubeMapPositiveX = 0x8515;
 constexpr GLenum kGenerateMipmap = 0x8191;
 constexpr GLenum kTextureMaxAnisotropy = 0x84FE;
-constexpr GLenum kCompressedRgbDxt1 = 0x83F0;
+// 0xae48: RGB DXT1 would turn the transparent selector into opaque black.
+constexpr GLenum kCompressedRgbaDxt1 = 0x83F1;
 constexpr GLenum kCompressedRgbaDxt3 = 0x83F2;
 constexpr GLenum kCompressedRgbaDxt5 = 0x83F3;
 constexpr GLenum kBgra = 0x80E1;
@@ -27,10 +28,7 @@ constexpr GLenum kBgr = 0x80E0;
 constexpr GLenum kClampToEdge = 0x812F;
 constexpr GLenum kUnsignedShort4444Rev = 0x8365;
 constexpr GLenum kUnsignedShort1555Rev = 0x8366;
-constexpr GLenum kLuminance8 = 0x8040;
-constexpr GLenum kLuminance16 = 0x8042;
-constexpr GLenum kLuminance8Alpha8 = 0x8045;
-constexpr GLenum kAlpha8 = 0x803C;
+constexpr GLenum kUnsignedInt8888 = 0x8035;
 constexpr GLenum kDepthComponent16 = 0x81A5;
 constexpr GLenum kDepthComponent24 = 0x81A6;
 constexpr GLenum kDepthComponent32 = 0x81A7;
@@ -40,7 +38,7 @@ constexpr GLenum kRgba4 = 0x8056;
 constexpr GLenum kTexture3D = 0x806F;
 constexpr GLenum kMaxTextureUnits = 0x84E2;
 constexpr GLenum kUnsignedShort565 = 0x8363;
-constexpr GLenum kRgb5A1 = 0x8057;
+constexpr GLenum kRgb5 = 0x8050;
 }  // namespace
 
 namespace Jet {
@@ -91,18 +89,18 @@ GlFormat MapFormat(int id)
     case 6: return {GL_RGB8, GL_RGB, GL_UNSIGNED_BYTE, false};
     case 7: return {kRgba4, kBgra, kUnsignedShort4444Rev, false};
     case 8: return {GL_RGB, GL_RGB, kUnsignedShort565, false};
-    case 9: return {kRgb5A1, kBgra, kUnsignedShort1555Rev, false};
-    case 10: return {kCompressedRgbDxt1, 0, 0, true};
+    case 9: return {kRgb5, kBgra, kUnsignedShort1555Rev, false};
+    case 10: return {kCompressedRgbaDxt1, 0, 0, true};
     case 11: return {kCompressedRgbaDxt3, 0, 0, true};
     case 12: return {kCompressedRgbaDxt5, 0, 0, true};
-    case 13: return {kLuminance8, GL_LUMINANCE, GL_UNSIGNED_BYTE, false};
-    case 14: return {kLuminance16, GL_LUMINANCE, GL_UNSIGNED_SHORT, false};
-    case 15: return {kLuminance8Alpha8, GL_LUMINANCE_ALPHA, GL_UNSIGNED_BYTE, false};
-    case 16: return {kAlpha8, GL_ALPHA, GL_UNSIGNED_BYTE, false};
+    case 13: return {GL_LUMINANCE, GL_LUMINANCE, GL_UNSIGNED_BYTE, false};
+    case 14: return {GL_LUMINANCE, GL_LUMINANCE, GL_UNSIGNED_SHORT, false};
+    case 15: return {GL_LUMINANCE_ALPHA, GL_LUMINANCE_ALPHA, GL_UNSIGNED_BYTE, false};
+    case 16: return {GL_ALPHA, GL_ALPHA, GL_UNSIGNED_BYTE, false};
     case 17: return {kDepthComponent16, GL_DEPTH_COMPONENT, GL_UNSIGNED_SHORT, false};
     case 18: return {kDepthComponent24, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, false};
     case 19: return {kDepthComponent32, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, false};
-    case 21: return {kRgba8, GL_RGBA, GL_UNSIGNED_BYTE, false};
+    case 21: return {kRgba8, GL_RGBA, kUnsignedInt8888, false};
     case 22: return {kRgba4, GL_RGBA, kUnsignedShort4444Rev, false};
     default: return {kRgba8, kBgra, GL_UNSIGNED_BYTE, false};
     }
@@ -156,6 +154,17 @@ float LimitAnisotropy(Display* display, float requested)
 {
     if (display && requested > VCall<float>(display, 0x28)) return VCall<float>(display, 0x28);
     return requested;
+}
+
+// 0xcd5e: sampler overrides do not change mip generation or its context-wide hint.
+void ApplySampler(const DisplayTextureOpenGL& texture, bool anisotropySupport, float anisotropy)
+{
+    const GLenum target = texture.textureTarget;
+    if (anisotropySupport) glTexParameterf(target, kTextureMaxAnisotropy, anisotropy);
+    glTexParameteri(target, GL_TEXTURE_WRAP_S, texture.wrapS);
+    glTexParameteri(target, GL_TEXTURE_WRAP_T, texture.wrapT);
+    glTexParameteri(target, GL_TEXTURE_MIN_FILTER, texture.minFilter);
+    glTexParameteri(target, GL_TEXTURE_MAG_FILTER, texture.magFilter);
 }
 
 }  // namespace
@@ -267,12 +276,7 @@ void __cdecl DisplayTextureOpenGL::SetBasicState() const
         glTexParameteri(textureTarget, kGenerateMipmap, 1);
         if (static_cast<unsigned>(autoMip) < 4) glHint(0x8192, hints[autoMip]);
     }
-    if (anisotropySupport) glTexParameterf(textureTarget, kTextureMaxAnisotropy, anisotropy);
-    glTexParameteri(textureTarget, GL_TEXTURE_WRAP_S, wrapS);
-    glTexParameteri(textureTarget, GL_TEXTURE_WRAP_T, wrapT);
-    glTexParameteri(textureTarget, GL_TEXTURE_MIN_FILTER, minFilter);
-    glTexParameteri(textureTarget, GL_TEXTURE_MAG_FILTER, magFilter);
-    dirty = false;
+    ApplySampler(*this, anisotropySupport, anisotropy);
 }
 
 void __cdecl DisplayTextureOpenGL::Destroy()
@@ -386,7 +390,10 @@ bool __cdecl DisplayTextureOpenGL::Load(unsigned int level, DisplayFormat& forma
     const GlFormat mapped = MapFormat(format.id);
     glBindTexture(textureTarget, apiTexture);
     glGetError();
-    if (dirty) SetBasicState();
+    if (dirty) {
+        SetBasicState();
+        dirty = false;
+    }
     if (mapped.compressed) {
         if (target == GL_TEXTURE_1D) {
             using CompressedImage1D = void(APIENTRY*)(GLenum, GLint, GLenum, GLsizei, GLint, GLsizei, const void*);
@@ -607,7 +614,10 @@ bool __cdecl DisplayTextureOpenGL::Bind(unsigned int unit) const
     UnbindRenderTexture(unit);
     if (display) GL::SetTextureTarget(display, unit, textureTarget);
     BindTexture(unit);
-    if (dirty) SetBasicState();
+    if (dirty) {
+        ApplySampler(*this, anisotropySupport, anisotropy);
+        dirty = false;
+    }
     return true;
 }
 
@@ -650,18 +660,18 @@ void __cdecl DisplayTextureOpenGL::CopyMipToMip(DisplayTexture* from, int fromLe
     if (static_cast<unsigned>(toLevel) < dest->firstLevel) dest->firstLevel = toLevel;
 }
 
-
+// 0xd190: ordinary instances own their images; an auto-mip texture only needs level zero.
 DisplayTexture* __cdecl DisplayTextureOpenGL::CreateInstance() const
 {
     auto* created = static_cast<DisplayTextureOpenGL*>(VCall<DisplayTexture*>(display, 0x98));
     if (!created) return nullptr;
     DisplayFormat format;
     format.Set(static_cast<DFormatId>(formatId));
-    RenderTextureConstruct construct;
+    const RenderTextureConstruct target = construct ? *construct : RenderTextureConstruct{};
     if (!created->Create(this->size, format, dimension, mipLevels, static_cast<TextureAutoMip>(autoMip), depthLevels,
                          anisotropy, static_cast<TextureHint>(0), static_cast<TextureFilter>(0),
                          static_cast<TextureFilter>(0), static_cast<TextureFilter>(0), static_cast<TextureWrap>(2),
-                         static_cast<TextureWrap>(2), construct)) {
+                         static_cast<TextureWrap>(2), target)) {
         delete created;
         return nullptr;
     }
@@ -672,6 +682,17 @@ DisplayTexture* __cdecl DisplayTextureOpenGL::CreateInstance() const
     created->magFilter = magFilter;
     created->wrapS = wrapS;
     created->wrapT = wrapT;
+    if (target.GetRenderType() != 0) return created;
+    const unsigned levels = autoMip ? 1 : mipLevels;
+    const unsigned faces = textureTarget == kTextureCubeMap ? 6 : 1;
+    for (unsigned level = 0; level < levels; ++level) {
+        for (unsigned face = 0; face < faces; ++face) {
+            Bitmap* image = GetTextureBitmap(ImageTarget(textureTarget, face), level, format, DFORMAT_UNKNOWN);
+            if (!image) continue;
+            created->Load(level, format, *image, face);
+            delete image;
+        }
+    }
     return created;
 }
 
@@ -694,6 +715,25 @@ Bitmap* __cdecl DisplayTextureOpenGL::GetTextureBitmap(int target, unsigned int 
     if (target == kTexture3D || apiTexture == 0xffffffff || level >= mipLevels) return nullptr;
     Size const size = MipSize(this->size, level);
     if (size.w <= 0 || size.h <= 0) return nullptr;
+    glBindTexture(textureTarget, apiTexture);
+    // 0xd37a: only an explicit ARGB request decompresses a DXT image.
+    if ((flags & 1) && as != DFORMAT_DEFAULT) {
+        if (!GL::ext.GetCompressedTexImage) return nullptr;
+        GLint bytes = 0;
+        glGetTexLevelParameteriv(target, level, 0x86A0, &bytes);
+        if (bytes <= 0) return nullptr;
+        auto* bitmap = new Bitmap;
+        if (!bitmap) return nullptr;
+        bitmap->Init(size, 0, Bitmap::UNSPECIFIED, nullptr, bytes);
+        if (!bitmap->IsValid()) {
+            delete bitmap;
+            return nullptr;
+        }
+        GL::ext.GetCompressedTexImage(target, level, bitmap->GetPtr());
+        format.Set(static_cast<DFormatId>(formatId));
+        return bitmap;
+    }
+    if (as == DFORMAT_UNKNOWN) as = DFORMAT_DEFAULT;
     DisplayFormat local;
     local.Set(as);
     GLenum fmt = kBgra;
@@ -713,7 +753,6 @@ Bitmap* __cdecl DisplayTextureOpenGL::GetTextureBitmap(int target, unsigned int 
         delete bitmap;
         return nullptr;
     }
-    glBindTexture(textureTarget, apiTexture);
     glPushClientAttrib(GL_CLIENT_PIXEL_STORE_BIT);
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     glPixelStorei(GL_PACK_ROW_LENGTH, 0);
