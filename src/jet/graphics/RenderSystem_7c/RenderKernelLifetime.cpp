@@ -270,7 +270,7 @@ void DestroyImpl(void* self)
 
     RsLayerManagerDrop(base + 0x28, nullptr);
     RsDestroyRenderingCacheManager(base + 0x6c);
-    reinterpret_cast<Task*>(base)->~Task();
+    reinterpret_cast<Task*>(base)->Task::~Task();
 }
 
 unsigned DumpMemberImpl(void* self)

@@ -98,15 +98,6 @@ static void __stdcall FakeTaskDtor()
     trace->insert(trace->end(), {7, PtrId(self)});
 }
 
-// The mirrored vtable slot is the scalar deleting destructor: ECX = this, one int on the stack.
-static void __stdcall FakeTaskDeletingDtor(int deleting)
-{
-    void* self;
-    __asm { mov self, ecx }
-    (void)deleting;
-    trace->insert(trace->end(), {7, PtrId(self)});
-}
-
 static void __stdcall FakeStringDtor()
 {
     void* self;
@@ -174,24 +165,6 @@ static void __cdecl FakeWEventSet(void* self)
     trace->insert(trace->end(), {16, PtrId(self)});
 }
 
-// The local Task vtable mirror is copied from the original at load. Swap slot 0 for the stand-in destructor only
-// while the local RenderKernel destructor runs; restore it before snapshots and vtable checks.
-static unsigned* LocalTaskVtable()
-{
-    void* const data = GetProcAddress(rebuiltModule, "??_7RenderKernel@Jet@@6BTask@1@@");
-    if (!data) std::exit(2);
-    return static_cast<unsigned*>(data);
-}
-
-static void WithFakeTaskDtor(void (__thiscall* fn)(void*), void* self)
-{
-    unsigned* const mirror = LocalTaskVtable();
-    void* const saved = reinterpret_cast<void*>(mirror[0]);
-    mirror[0] = static_cast<unsigned>(reinterpret_cast<uintptr_t>(&FakeTaskDeletingDtor));
-    fn(self);
-    mirror[0] = static_cast<unsigned>(reinterpret_cast<uintptr_t>(saved));
-}
-
 static void PatchImport(HMODULE module, const char* name, void* fn, bool required = true)
 {
     auto* const base = reinterpret_cast<unsigned char*>(module);
@@ -221,7 +194,9 @@ static bool InModule(const void* p, HMODULE module)
 {
     const auto q = reinterpret_cast<uintptr_t>(p);
     const auto base = reinterpret_cast<uintptr_t>(module);
-    return q >= base && q < base + 0x100000;
+    const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(module);
+    const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + dos->e_lfanew);
+    return q >= base && q - base < nt->OptionalHeader.SizeOfImage;
 }
 
 using CtorFn = void(__thiscall*)(void*, void*, float);
@@ -247,12 +222,10 @@ struct Snapshot {
     const unsigned* layerVtable;
 };
 
-static Snapshot Capture(const unsigned* originalTask, const unsigned* originalLayer)
+static Snapshot Capture()
 {
     Snapshot s{};
     std::memcpy(s.bytes, object, sizeof object);
-    (void)originalTask;
-    (void)originalLayer;
     s.taskVtable = *reinterpret_cast<const unsigned* const*>(object);
     s.layerVtable = *reinterpret_cast<const unsigned* const*>(object + 0x28);
     return s;
@@ -281,35 +254,27 @@ static bool Same(const Snapshot& a, const Snapshot& b, HMODULE original, HMODULE
     return std::memcmp(x, y, sizeof x) == 0;
 }
 
-static Trace RunLifetime(CtorFn ctor, DtorFn dtor, Snapshot& afterCtor, Snapshot& afterDtor,
-                        const unsigned* originalTask, const unsigned* originalLayer)
+static Trace RunLifetime(CtorFn ctor, DtorFn dtor, Snapshot& afterCtor, Snapshot& afterDtor)
 {
     trace->clear();
     nodeCount = 0;
     std::memset(object, 0, sizeof object);
     ctor(object, nullptr, 8.0f);
-    afterCtor = Capture(originalTask, originalLayer);
-    if (InModule(reinterpret_cast<const void*>(dtor), rebuiltModule))
-        WithFakeTaskDtor(dtor, object);
-    else
-        dtor(object);
-    afterDtor = Capture(originalTask, originalLayer);
+    afterCtor = Capture();
+    dtor(object);
+    afterDtor = Capture();
     return *trace;
 }
 
-static Trace RunClosure(ClosureFn closure, DtorFn dtor, Snapshot& afterCtor, Snapshot& afterDtor,
-                        const unsigned* originalTask, const unsigned* originalLayer)
+static Trace RunClosure(ClosureFn closure, DtorFn dtor, Snapshot& afterCtor, Snapshot& afterDtor)
 {
     trace->clear();
     nodeCount = 0;
     std::memset(object, 0, sizeof object);
     closure(object);
-    afterCtor = Capture(originalTask, originalLayer);
-    if (InModule(reinterpret_cast<const void*>(dtor), rebuiltModule))
-        WithFakeTaskDtor(dtor, object);
-    else
-        dtor(object);
-    afterDtor = Capture(originalTask, originalLayer);
+    afterCtor = Capture();
+    dtor(object);
+    afterDtor = Capture();
     return *trace;
 }
 
@@ -358,7 +323,7 @@ static Trace RunDump(HMODULE original, F dump, Snapshot& after)
     PrepareDump(original);
     trace->clear();
     dump(object);
-    after = Capture(nullptr, nullptr);
+    after = Capture();
     return *trace;
 }
 
@@ -416,10 +381,50 @@ static bool CheckQueueGrowth(const char* dir, HMODULE original, DumpMemberFn dum
     return capacity == 256 && expected == actual;
 }
 
-static bool VtableMatches(const unsigned* local, const unsigned* original, unsigned slots)
+static bool CheckTables(HMODULE module, const Snapshot& snapshot)
 {
-    if (!local || !original) return false;
-    return std::memcmp(local, original, slots * sizeof(unsigned)) == 0;
+    const auto* task = snapshot.taskVtable;
+    const auto* layer = snapshot.layerVtable;
+    if (task != Local(module, "??_7RenderKernel@Jet@@6BTask@1@@") ||
+        layer != Local(module, "??_7RenderKernel@Jet@@6BLayerManager@1@@")) {
+        std::printf("module %p unexpected vptrs: %p %p\n", module, task, layer);
+        return false;
+    }
+    if (!InModule(reinterpret_cast<void*>(task[0]), module) ||
+        !InModule(reinterpret_cast<void*>(layer[0]), module)) {
+        std::printf("module %p nonlocal destructors: %08x %08x\n", module, task[0], layer[0]);
+        return false;
+    }
+    const char* const names[] = {"?GetName@Task@Jet@@UBAABVPString@2@XZ",
+                                 "?Init@Task@Jet@@MAA_NPAVOS@2@@Z", "?Done@Task@Jet@@MAAXXZ"};
+    HMODULE kernel = GetModuleHandleA("Kernel_7c.dll");
+    for (unsigned index = 0; index < 3; ++index) {
+        const auto* entry = reinterpret_cast<const unsigned char*>(task[index + 1]);
+        if (InModule(entry, module) && entry[0] == 0xff && entry[1] == 0x25)
+            entry = **reinterpret_cast<const unsigned char* const* const*>(entry + 2);
+        if (entry != Local(kernel, names[index])) {
+            std::printf("module %p Task slot %u: %p, expected %s\n", module, index + 1, entry, names[index]);
+            return false;
+        }
+    }
+    return task[4] == reinterpret_cast<uintptr_t>(Local(module, "?Update@RenderKernel@Jet@@UAA?AW4UpdateCode@Task@2@M@Z"))
+        && task[5] == reinterpret_cast<uintptr_t>(Local(module, "?Init@RenderKernel@Jet@@UAA_NPAVOS@2@PAVDisplaySelector@2@@Z"))
+        && layer[1] == reinterpret_cast<uintptr_t>(Local(module, "?GetRenderKernel@RenderKernel@Jet@@MAAPAV12@XZ"));
+}
+
+static Trace RunDeleting(CtorFn ctor, unsigned offset, Snapshot& afterDtor)
+{
+    trace->clear();
+    nodeCount = 0;
+    std::memset(object, 0, sizeof object);
+    ctor(object, nullptr, 8.0f);
+    using Deleting = void*(__thiscall*)(void*, unsigned);
+    auto* const base = object + offset;
+    const auto destroy = **reinterpret_cast<Deleting**>(base);
+    void* const result = destroy(base, 0);
+    trace->push_back(PtrId(result));
+    afterDtor = Capture();
+    return *trace;
 }
 
 int main(int argc, char** argv)
@@ -428,8 +433,12 @@ int main(int argc, char** argv)
         std::puts("usage: diff_rs_u13.exe <bin dir>");
         return 2;
     }
-    const HMODULE original = LoadLibraryA("RenderSystem_7c_orig.dll");
     const HMODULE rebuilt = LoadLibraryA("RenderSystem_7c.dll");
+    if (GetModuleHandleA("RenderSystem_7c_orig.dll")) {
+        std::puts("RenderKernel must initialize its standalone tables before loading the reference");
+        return 2;
+    }
+    const HMODULE original = LoadLibraryA("RenderSystem_7c_orig.dll");
     if (!original || !rebuilt) {
         std::printf("cannot load RenderSystem DLLs: %lu\n", GetLastError());
         return 2;
@@ -457,8 +466,7 @@ int main(int argc, char** argv)
     };
     for (unsigned i = 0; i < 10; ++i) {
         PatchImport(original, lifetimeImports[i], lifetimeFakes[i]);
-        // The local destructor calls the mirrored Task vtable slot, not this IAT entry.
-        PatchImport(rebuilt, lifetimeImports[i], lifetimeFakes[i], i != 7);
+        PatchImport(rebuilt, lifetimeImports[i], lifetimeFakes[i]);
     }
     // The original queue uses the AnsiString ABI directly. The rebuilt queue
     // constructs a real String around that same payload.
@@ -496,20 +504,21 @@ int main(int argc, char** argv)
 
     trace = new Trace;
     Snapshot origCtorSnap, origDtorSnap, newCtorSnap, newDtorSnap;
-    const Trace expectedCtor = RunLifetime(origCtor, origDtor, origCtorSnap, origDtorSnap, nullptr, nullptr);
-    const unsigned* const taskVtable = origCtorSnap.taskVtable;
-    const unsigned* const layerVtable = origCtorSnap.layerVtable;
-    if (!taskVtable || !layerVtable) {
-        std::puts("original vptrs not found");
+    const Trace expectedCtor = RunLifetime(origCtor, origDtor, origCtorSnap, origDtorSnap);
+    const Trace actualCtor = RunLifetime(ctor, dtor, newCtorSnap, newDtorSnap);
+    if (!CheckTables(original, origCtorSnap) || !CheckTables(rebuilt, newCtorSnap)) {
+        std::puts("RenderKernel Task/LayerManager dispatch differs");
         return 1;
     }
-    const Trace actualCtor = RunLifetime(ctor, dtor, newCtorSnap, newDtorSnap, taskVtable, layerVtable);
 
     Snapshot origClosureSnap, origClosureDtorSnap, newClosureSnap, newClosureDtorSnap;
-    const Trace expectedClosure = RunClosure(origClosure, origDtor, origClosureSnap, origClosureDtorSnap,
-                                             taskVtable, layerVtable);
-    const Trace actualClosure = RunClosure(closure, dtor, newClosureSnap, newClosureDtorSnap,
-                                           taskVtable, layerVtable);
+    const Trace expectedClosure = RunClosure(origClosure, origDtor, origClosureSnap, origClosureDtorSnap);
+    const Trace actualClosure = RunClosure(closure, dtor, newClosureSnap, newClosureDtorSnap);
+    Snapshot expectedPrimary, actualPrimary, expectedLayer, actualLayer;
+    const Trace primary = RunDeleting(origCtor, 0, expectedPrimary);
+    const Trace localPrimary = RunDeleting(ctor, 0, actualPrimary);
+    const Trace layer = RunDeleting(origCtor, 0x28, expectedLayer);
+    const Trace localLayer = RunDeleting(ctor, 0x28, actualLayer);
 
     // The queue helpers need a real buffer. Restore the original Alloc::New only for the dump phase; the
     // lifetime tests above intentionally saw a null SceneGraph from the stand-in.
@@ -552,18 +561,10 @@ int main(int argc, char** argv)
     Check("dump thread", expectedThread, actualThread);
     CheckSnap("dump thread queue", origDumpSnap, newDumpSnap);
 
-    unsigned expectedTaskTable[6];
-    std::memcpy(expectedTaskTable, taskVtable, sizeof expectedTaskTable);
-    expectedTaskTable[4] = reinterpret_cast<uintptr_t>(GetProcAddress(
-        rebuilt, "?Update@RenderKernel@Jet@@UAA?AW4UpdateCode@Task@2@M@Z"));
-    if (!expectedTaskTable[4] || !VtableMatches(newCtorSnap.taskVtable, expectedTaskTable, 6)) {
-        std::puts("local Task vtable mirror differs");
-        ++failures;
-    }
-    if (!VtableMatches(newCtorSnap.layerVtable, layerVtable, 2)) {
-        std::puts("local LayerManager vtable mirror differs");
-        ++failures;
-    }
+    Check("Task deleting dtor", primary, localPrimary);
+    CheckSnap("Task deleting dtor", expectedPrimary, actualPrimary);
+    Check("LayerManager deleting dtor", layer, localLayer);
+    CheckSnap("LayerManager deleting dtor", expectedLayer, actualLayer);
     if (!CheckQueueGrowth(argv[1], original, dumpMember)) {
         std::puts("screenshot queue wrap, growth or FIFO order differs");
         ++failures;
