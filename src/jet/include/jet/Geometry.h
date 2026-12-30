@@ -190,40 +190,49 @@ JET_LAYOUT32(sizeof(StaticBuffer) == 8);
 
 // The base of the API modules' vertex buffer managers (0x78 bytes): the dynamic buffer sizes (options
 // "DynamicVertexBufferSize" / "DynamicIndexBufferSize") and the buffer statistics, guarded by a critical section.
-// Every other slot does nothing here (the ones without a name answer 0).
+// The base returns a full zero word for its private slots (0x1001dec0). The API modules test only AL
+// for the device and vertex upload results. Index uploads return a pointer or a byte offset, -1 on failure.
 class VertexBufferManager {
 public:
     struct BufferStats {  // 0x48
         unsigned long v[0x12];
     };
+    struct StreamEntry {
+        const void* data;
+        const StaticBuffer* buffer;
+        unsigned char dirty;
+    };
+    JET_LAYOUT32(sizeof(StreamEntry) == 12);
 
     virtual ~VertexBufferManager();                                             // 0
     virtual bool __cdecl Initialize(Display* display, const Options* options);  // 1: keeps the display, true
-    virtual int __cdecl Slot2();
-    virtual int __cdecl Slot3();
-    virtual void __cdecl Update();  // 4
-    virtual int __cdecl Slot5();
-    virtual int __cdecl Slot6();
-    virtual int __cdecl Slot7();
-    virtual int __cdecl Slot8();
-    virtual int __cdecl Slot9();
-    virtual int __cdecl Slot10();
-    virtual int __cdecl Slot11();
-    virtual int __cdecl Slot12();
-    virtual int __cdecl Slot13();
-    virtual void __cdecl FlushState();                         // 14
-    virtual void __cdecl ResetDynamicBufferForReuse();         // 15
-    virtual void __cdecl ResetDynamicBufferOffsets();          // 16
-    virtual void __cdecl DrawComplete(const StaticBuffer* b);  // 17/18 (overloads, in some order)
-    virtual void __cdecl DrawComplete(const VertexType& t);
-    virtual int __cdecl Slot19();
+    virtual int __cdecl LoseDevice();                                           // 2
+    virtual int __cdecl RestoreDevice();                                        // 3
+    virtual void __cdecl FlushState();                                          // 4
+    virtual StaticBuffer* __cdecl AllocateVertex(unsigned count, unsigned stride);
+    virtual StaticBuffer* __cdecl AllocateIndex(unsigned count, bool wide);
+    virtual int __cdecl UploadStreams(const VertexType*, const StreamEntry*, unsigned count, unsigned* first, bool bind);
+    virtual int __cdecl UploadVertices(const VertexType*, const StaticBuffer*, const void*, unsigned count,
+                                       bool dirty, unsigned* first, bool bind);
+    virtual int __cdecl UploadDynamicVertices(const VertexType*, const void*, unsigned count, unsigned* first, bool bind);
+    virtual int __cdecl UploadStream(const VertexType*, const StaticBuffer*, const void*, unsigned count,
+                                     bool dirty, unsigned* first, bool bind, unsigned stream);
+    virtual const void* __cdecl UploadIndices(const StaticBuffer*, const void*, unsigned count, bool dirty, unsigned* first);
+    virtual const void* __cdecl UploadDynamicIndices(const void*, unsigned count, unsigned* first);
+    virtual int __cdecl SetVertexType(const VertexType*);                        // 13
+    virtual void __cdecl DrawComplete(const VertexType& t);                      // 15 (MSVC reverses overloads)
+    virtual void __cdecl DrawComplete(const StaticBuffer* b);                    // 14
+    virtual void __cdecl ResetDynamicBufferOffsets();                            // 16
+    virtual void __cdecl ResetDynamicBufferForReuse();                           // 17
+    virtual void __cdecl Update();                                              // 18
+    virtual unsigned __cdecl GetAllocatedBytes() { return 0; }                   // 19
 
 protected:
     virtual void __cdecl GetConfiguration(const Options* options);  // 20
 
 public:
-    virtual int __cdecl Slot21();
-    virtual int __cdecl Slot22();
+    virtual int __cdecl ReleaseVertex(StaticBuffer**) { return 0; }              // 21
+    virtual int __cdecl ReleaseIndex(StaticBuffer**) { return 0; }               // 22
 
     unsigned int __cdecl GetDefaultDynamicBufferSize() const;
     unsigned int __cdecl GetDefaultDynamicIndexSize() const;

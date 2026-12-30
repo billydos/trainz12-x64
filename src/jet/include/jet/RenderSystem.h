@@ -79,6 +79,7 @@ enum PointPosition { POINT_CENTRE = 0, POINT_CORNER = 1 };
 //   +0x10c vertex declaration GetDeclaration(format id)
 class Display {
 public:
+    struct DisplayContext;
     void __cdecl SetLightingMode(bool on);
     void __cdecl SetAlphaBlendFunction(Src::Factor src, Dst::Factor dst);
     void __cdecl GetAlphaBlendFunction(Src::Factor& src, Dst::Factor& dst) const;

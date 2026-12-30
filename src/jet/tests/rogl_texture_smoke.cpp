@@ -1,16 +1,20 @@
 // RenderOpenGL_7c: texture, indexed draw and CgFX checks over a real WGL context.
 #include "DisplayObject.h"
 #include "DisplayTextureOpenGL.h"
-#include "StaticBufferOpenGL.h"
+#include "BufferManagerOpenGL.h"
 
 #include <jet/Bitmap.h>
 #include <jet/GfxLanguage.h>
+#include <jet/Geometry.h>
+#include <jet/Math.h>
+#include <jet/Plugin.h>
 #include <jet/Render3DCoreLights.h>
 #include <jet/RenderSystem.h>
 #include <jet/VCall.h>
 
 #include <windows.h>
 
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <memory>
@@ -229,7 +233,7 @@ static bool CheckTexture(Display* display, unsigned dimension)
 static bool CheckDxtAlpha(Display* display)
 {
     DisplayTextureOpenGL texture(display);
-    DisplayFormat format(static_cast<DFormatId>(15));
+    DisplayFormat format(static_cast<DFormatId>(10));
     RenderTextureConstruct construct;
     // DXT1: selector 3 is transparent, selector 1 is opaque white.
     unsigned char block[]{0, 0, 255, 255, 0x57, 0x55, 0x55, 0x55};
@@ -245,24 +249,6 @@ static bool CheckDxtAlpha(Display* display)
     glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
     delete copy;
     return rgba[3] == 0 && rgba[4] == 255 && rgba[7] == 255 && glGetError() == GL_NO_ERROR;
-}
-
-static bool CheckStaticBuffer(unsigned stride)
-{
-    GL::StaticBufferOpenGL buffer(4, stride);
-    unsigned char source[32];
-    std::memset(source, 0x19, sizeof(source));
-    if (!buffer.Upload(source, 4, false) || std::memcmp(buffer.data, source, 4 * stride)) return false;
-    std::memset(source, 0x27, sizeof(source));
-    if (!buffer.Upload(source, 4, false) || buffer.data[0] != 0x19) return false;
-    if (!buffer.Upload(source, 2, true) || std::memcmp(buffer.data, source, 2 * stride)) return false;
-    if (buffer.Upload(source, 5, true)) return false;
-    for (unsigned index = 2 * stride; index < 4 * stride; ++index)
-        if (buffer.data[index] != 0x19) return false;
-    if (stride == 2 && (buffer.IndexRange(1, 2, 2) != buffer.data + 4 ||
-                        buffer.IndexRange(1, 3, 2) || buffer.IndexRange(~0u, 1, 0) ||
-                        buffer.IndexRange(0, 1, ~0u))) return false;
-    return true;
 }
 
 static bool CheckTargets(Display* display)
@@ -466,8 +452,6 @@ static bool CheckStages(Display* display)
     const bool passes = VCall<bool>(display, 0xfc, split, streams, 3u, nullptr, elements, 3u, 0u);
     if (passes) VCall<void>(display, 0xf8, 3, 1);
     const bool replay = passes && pixel(0, 0, 255) && VCall<bool>(display, 0x100);
-    for (auto* type : {pctt, terrain, split}) type->ReleaseReference();
-    VertexType::Shutdown();
     std::printf("combine=%d matrices=%d terrain=%d multi=%d multipass=%d\n", combined, matrices, attributes, multi, replay);
     return combined && matrices && attributes && multi && replay && glGetError() == GL_NO_ERROR;
 }
@@ -502,13 +486,51 @@ static bool CheckMaterialPasses(Display* display)
            glGetError() == GL_NO_ERROR;
 }
 
+#include "rogl_modes.inl"
+#include "rogl_worker.inl"
+#include "rogl_transforms.inl"
+#include "rogl_programs.inl"
+#include "rogl_combiners.inl"
+#include "rogl_buffers.inl"
+#include "rogl_targets.inl"
+#include "rogl_readback.inl"
+#include "rogl_compression.inl"
+
+static bool CheckDevice(Display* display)
+{
+    const float limit = GL::Field<float>(display, 0xf24);
+    auto* terrain = new VertexType(static_cast<VertexTypeID>(72));
+    VCall<void>(display, 0x38, terrain, display, nullptr);
+    const bool terrainMask = terrain->GetApiData() == 0xff720001u && (terrain->GetApiFlags() & 0x80000000u);
+    terrain->ReleaseReference();
+    if (!terrainMask) return false;
+    GLdouble depth;
+    VCall<void>(display, 0x1a4, std::nanf(""));
+    glGetDoublev(GL_DEPTH_CLEAR_VALUE, &depth);
+    VCall<void>(display, 0x1a4, 1.0f);
+    if (depth != 0) return false;
+    VCall<void>(display, 0x2c, 0.5f);
+    if (VCall<float>(display, 0x28) != 1) return false;
+    VCall<void>(display, 0x2c, limit + 1);
+    if (VCall<float>(display, 0x28) != limit || !VCall<bool>(display, 0x1c, 31)) return false;
+    VCall<void>(display, 0x26c, 31, false);
+    const bool disabled = !VCall<bool>(display, 0x1c, 31);
+    VCall<void>(display, 0x26c, 31, true);
+    return disabled && VCall<bool>(display, 0x1c, 0) && VCall<bool>(display, 0x1c, 27) &&
+           VCall<bool>(display, 0x1c, 24) == GL::IsSupported("GL_ARB_fragment_program") &&
+           GL::Field<int>(display, 0x214) >= 1 && GL::Field<int>(display, 0x218) >= 1 &&
+           GL::Field<int>(display, 0x21c) >= 1 && glGetError() == GL_NO_ERROR;
+}
+
 static bool CheckStaticDraw()
 {
-    auto* display = static_cast<Display*>(CreateDisplayObject(true));
+    auto* display = static_cast<Display*>(CreateDisplayObject(false));
     if (!display) return false;
-    InitializeBufferManager(display);
+    Options options;
+    const bool initialized = GL::InitializeContext(display, &options);
     auto* manager = display->GetVertexBufferManager();
-    if (!manager) {
+    if (!initialized || !manager) {
+        std::puts("GL device initialization failed");
         DestroyDisplayObject(display);
         return false;
     }
@@ -537,24 +559,43 @@ static bool CheckStaticDraw()
     }
     const bool vertexReleased = vertices && vertices->ReleaseReference();
     const bool indexReleased = indices && indices->ReleaseReference();
+    auto* xterm = CreateDisplayObject(true);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glColor3f(0, 1, 0);
+    VCall<void>(xterm, 0xf0, type, 3, 1, positions, 3u, elements + 3, 3u);
+    unsigned char pixel[4]{};
+    glReadPixels(4, 3, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel);
+    const bool immediate = !pixel[0] && pixel[1] == 255 && !pixel[2];
+    DestroyDisplayObject(xterm);
     type->ReleaseReference();
-    const bool initialized = GL::InitializeContext(display);
-    const bool passes = initialized && CheckMaterialPasses(display);
-    const bool lights = initialized && CheckLights(display);
-    const bool stages = initialized && CheckStages(display);
-    const bool targets = initialized && CheckTargets(display);
-    std::printf("context=%d passes=%d lights=%d stages=%d targets=%d\n", initialized, passes, lights, stages, targets);
+    const bool device = CheckDevice(display);
+    const bool managers = CheckBufferManagers(display);
+    const bool modes = CheckModes(display);
+    const bool worker = CheckWorker(display);
+    const bool transforms = CheckTransforms(display);
+    std::printf("device=%d immediate=%d buffers=%d modes=%d worker=%d transforms=%d\n",
+                device, immediate, managers, modes, worker, transforms);
+    const bool passes = CheckMaterialPasses(display);
+    const bool lights = CheckLights(display);
+    const bool stages = CheckStages(display);
+    const bool targets = CheckExtraTargets(display);
+    const bool readback = CheckReadback(display);
+    const bool programs = CheckVertexPrograms(display);
+    const bool combiners = CheckTextureCombiners(display);
+    const bool compression = CheckCompression(display);
+    std::printf("passes=%d lights=%d stages=%d targets=%d readback=%d programs=%d combiners=%d compression=%d\n",
+                passes, lights, stages, targets, readback, programs, combiners, compression);
     const bool flat = CheckTexture(display, 0);
     const bool cube = CheckTexture(display, 1);
     const bool line = CheckTexture(display, 3);
     const bool compressed = CheckDxtAlpha(display);
     std::printf("DXT1 copied alpha: %s\n", compressed ? "ok" : "FAILED");
-    VDelete(manager);
     DestroyDisplayObject(display);
     const bool drawn = inside[0] == 255 && !inside[1] && !inside[2] && !outside[0];
     std::printf("static uploaded=%d drawn=%d released=%d/%d\n", uploaded, drawn, vertexReleased, indexReleased);
-    return uploaded && drawn && vertexReleased && indexReleased && passes && lights && stages && targets &&
-           flat && cube && line && compressed && glGetError() == GL_NO_ERROR;
+    return uploaded && drawn && vertexReleased && indexReleased && immediate && device && managers && modes &&
+           worker && transforms && passes && lights && stages && targets && readback && programs && combiners &&
+           compression && flat && cube && line && compressed && glGetError() == GL_NO_ERROR;
 }
 
 using CGparameter = struct _CGparameter*;
@@ -655,7 +696,13 @@ static bool CheckCg(bool retail)
 
 int main(int argc, char** argv)
 {
-    if (!CheckStaticBuffer(2) || !CheckStaticBuffer(4) || !CheckStaticBuffer(8)) return 2;
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
+    PluginCollection keep(UId(0));
+    JetGetPluginsRenderOpenGL();
+    struct Registry : PluginBase { using PluginBase::LookupPluginType; };
+    PluginType* factory = nullptr;
+    if (Registry::LookupPluginType(&factory, UId("6174F22A-5087-4ec6-B82F-1C98A354777A"), PString("StdOpenGL")).code ||
+        GetModuleHandleA("RenderOpenGL_7c.dll")) return 2;
     TestContext context;
     if (!context.Create()) {
         std::printf("context failed\n");
@@ -666,5 +713,7 @@ int main(int argc, char** argv)
     const bool cg = CheckCg(retail);
     std::printf("CgFX (%s): %s\n", retail ? "retail" : "local", cg ? "ok" : "FAILED");
     context.Destroy();
-    return buffers && cg ? 0 : 3;
+    const bool local = !GetModuleHandleA("RenderOpenGL_7c.dll");
+    factory->ReleaseReference();
+    return buffers && cg && local ? 0 : 3;
 }

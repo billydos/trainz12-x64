@@ -395,6 +395,8 @@ JET_LAYOUT32(sizeof(TextureCombiner) == 0x6c);
 // A vertex program of the API modules (0x50 bytes with its virtual ReferenceCount at +0x48): its vertex type, the
 // registers where skinning matrices go and its manager. Load runs the pre-parser, then the vertex program parser
 // over its output. The slots that answer 0 here are the API module's.
+struct GfxNameList;
+
 class VertexProgram : public ExtendedGfxLanguage {
 public:
     // a constant register the program asked for (+0 register, +4 kind: 4 is a render state with its id at +8;
@@ -420,22 +422,22 @@ public:
     virtual VertexProgram* __cdecl CreateShared();                       // 9: a program to share (the managers ask it): null
     virtual void __cdecl SetProgramManager(VertexProgramManager* m);     // 10
     virtual VertexProgramManager* __cdecl GetProgramManager();           // 11
-    virtual int __cdecl Slot12();                                        // the API module's: 0
+    virtual bool __cdecl LoadOptions(const GfxNameList& names);          // 12
     // 13 / 14: the vertex program parser's symbols and instructions (false here; VertexProgramBasic's)
     virtual bool __cdecl LoadSymbolTable(const VertexSymbolTable& table, bool native);
     virtual bool __cdecl LoadInstructions(const Array<VertexInstruction*, 128>& list);
-    virtual int __cdecl Slot15();
+    virtual bool __cdecl Activate(bool loadConstants);                    // 15
     virtual bool __cdecl RestoreProgram();                               // 16: true
     virtual void __cdecl SetProgramState(const DisplayLightList& lights, Color ambient,
                                          const DisplayMaterial& material, const Matrix4& view) const;  // 17
     virtual void __cdecl LoadInfluences(const Array<MatrixMap*, 128>& matrices) const;  // 18
     virtual void __cdecl LoadConstantRegisters() const;                  // 19
-    virtual int __cdecl Slot20();
-    virtual int __cdecl Slot21();
-    virtual int __cdecl Slot22();
+    virtual bool __cdecl SetSymbol(const GfxSymbolId& id, const Vector4* value) const;  // 20
+    virtual bool __cdecl SetSymbolDirect(const GfxSymbolId& id, const Vector4* value) const;  // 21
+    virtual bool __cdecl SetSymbols(const GfxSymbolId& id, const Vector4* values) const;  // 22
     virtual bool __cdecl SetLocalConstant(int reg, const Vector4& v) const;        // 23
     virtual bool __cdecl SetLocalConstantDirect(int reg, const Vector4& v) const;  // 24
-    virtual int __cdecl Slot25();
+    virtual bool __cdecl SetLocalRange(int reg, const Vector4* v, int count) const;  // 25
     virtual bool __cdecl SetLocalConstants(int reg, const Vector4* v, int count) const;  // 26
     virtual bool __cdecl SetEnvConstant(int reg, const Vector4& v) const;          // 27
     virtual bool __cdecl SetVertexType(VertexType* type);                // 28: false when unchanged

@@ -2,7 +2,7 @@
 #include "DisplayCaps.h"
 #include "DisplayFormats.h"
 #include "DisplayResources.h"
-#include "DisplayRtti.h"
+#include "../DisplayRtti.h"
 #include <jet/RenderSystem.h>
 #include <jet/Plugin.h>
 #include <jet/VCall.h>
@@ -33,6 +33,7 @@ public:
 
 namespace DX9 {
 namespace {
+using namespace DisplayRtti;
 
 // Win32 virtual base layout: PluginInstance at +4, vtordisp at +4694, ReferenceCount at +4698.
 constexpr unsigned reference = 0x4698;

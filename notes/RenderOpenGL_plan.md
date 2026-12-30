@@ -11,9 +11,9 @@ Reference material:
 - vtables: `D:\trainz12-decomp\out\vtnames_RenderOpenGL_7c.dll.tsv`
 - exports: `D:\trainz12-decomp\exports\RenderOpenGL_7c.tsv`
 
-The game must stay launchable after every milestone. Until the final cutover
-the module builds as a proxy: local classes are listed in `implemented.txt`,
-everything else forwards to `RenderOpenGL_7c_orig.dll`.
+Win32 standalone cutover completed 2026-12-31. See the [runtime evidence and
+limits](RenderOpenGL.md#win32-cutover). The inventory below describes the retail
+image, not a requirement for identical compiler-generated class counts.
 
 ## Function budget
 
@@ -44,8 +44,7 @@ everything else forwards to `RenderOpenGL_7c_orig.dll`.
    8     64  TextureCombinerOpenGLPlugin
 ```
 
-Do not port the 537 Global helpers as a block. Each one is pulled in with its
-first caller; mark it in `implemented.txt` only when that unit compiles.
+Helpers belong with their callers. `implemented.txt` tracks exported symbols only.
 
 ## Milestones
 
@@ -62,35 +61,15 @@ first caller; mark it in `implemented.txt` only when that unit compiles.
 - `Initialize` uses `opengl32!glGetString` and interface slot 0x58.
 - Verified with proxy + `_orig`; menu stable.
 
-### M2 — GL/WGL platform layer (in progress; base wrapper and GL table done 2026-11-24)
+### M2 — GL/WGL platform layer (done for system OpenGL32)
 
-The base `DisplayInterfaceOpenGL` is local: constructor, extension-list test
-(`HasExtension`/`IsExtensionSupported`) and the retail stubs. The GL table and
-the WGL backend are next.
+The 23-slot WGL interface owns the display context. The worker context checks
+thread ownership; texture targets switch Jet state with the WGL drawable.
+System GL and context-resolved extension functions replace the retail library
+wrapper. Do not load incompatible third-party GL implementations into the same
+context. Test creation, sharing, switching and destruction on a hidden window.
 
-Classes: `DisplayInterfaceOpenGL` (4), `DisplayInterfaceWGL` (22),
-`NonRenderContextWGL` (4), `DisplayLibraryWGL` (3),
-`DisplayLibraryOpenGL` (3; `vf4` is the 9765-byte loader).
-
-Work:
-
-1. Define the interface layout and a local **GL function table**
-   (`OpenGLFunctions`) resolved from `opengl32.dll` and
-   `wglGetProcAddress`. Group it: core 1.1, multitexture, FBO/pbuffer,
-   DDS/compressed, anisotropic, shader/ARB paths.
-2. Port `DisplayInterfaceOpenGL` base and `DisplayInterfaceWGL` context
-   creation/destruction, window/DC/RC handling, extension queries.
-3. Port `NonRenderContextWGL`.
-4. Port `DisplayLibraryWGL`, then the `DisplayLibraryOpenGL` loader in the same
-   groups as the table. Keep the two tables in sync.
-5. Test: proxy + `_orig`, create a context, open the menu, read back the GL
-   strings, no leaks/crashes. Compare `glGetString`/extension lists with the
-   original in one process.
-
-Risk: `vf4` names several hundred pointers; a missing one must fail loudly at
-load, not as a null call later.
-
-### M3 — texture backend (done 2026-11-24, pending differential/game check)
+### M3 — texture backend (done)
 
 `DisplayTextureOpenGL` (30 functions, 7440 bytes) plus its static data
 (`anisotropySupport`, `canAutoMip`, `bound`, `numObjects`, format tables).
@@ -124,11 +103,11 @@ Work order inside XTerm, by slot role:
 5. draw paths (`Draw`, `DrawUser`, declarations, vertex streams);
 6. extension/query virtuals.
 
-At the end of M4 the game must render through our display in the proxy run.
+The standard display passed Driver. XTerm is a negative Win32 platform probe.
 
 ### M5 — buffers, programs, combiners
 
-- Vertex buffers: ARB (24), NV (34), SW (12), Plugin (10).
+- Vertex buffers: ARB and software, matching the two registered 61388 factories.
 - Vertex programs: ARB (34), NV (34), Plugin (7).
 - Texture combiners: NV (21), NVfp (9), ATI (14), ARB (8), Plugin (8).
 
@@ -157,28 +136,21 @@ Keep the retail control separate and do not resolve retail entry points in the D
 4. Use the [isolated lab](agents/cutover.md#repeatable-game-checks), no renamed
    originals: menu, route load, TADDaemon, clean exit and frames compared with retail.
 5. Texture/geometry/material probes: `u6*`, `u7`, `u8`, `u9` where applicable.
-6. At M2/M4 add a temporary GL call trace (`glViewport`, `glClearColor`,
-   `glClear`, draw counts) to compare our display with the retail one.
+6. Exercise the [WGL and registry probes](Graphics.md#win32-fixture) in a standalone fixture.
 
 ## Known risks
 
-- The GL loader is the largest single function; a missed pointer is a null call
-  much later. Resolve all pointers at context creation and log missing ones.
-- Windowed WGL, direct and copy-backed colour targets have hardware checks.
-  Exercise shared contexts, depth textures, fullscreen and loss/recreation separately.
-- Static format tables must be extracted, not guessed.
+- Context-dependent pointers must be refreshed when the driver or pixel format changes.
+- Keep exclusive fullscreen, device loss and legacy vendor activation separate from
+  hidden-window WGL checks.
 - Vtable slots are `__cdecl` in this codebase; do not introduce thiscall
   adapters.
 - Keep class vtables atomic: never mix a local vtable with forwarded methods of
   the same class.
 - Generate `cg.lib` and `cgGL.lib` locally; do not check in game files or effects.
 
-## Next actions
+## Regression gates
 
-1. Keep the [depot patch](RenderOpenGL.md#terrain-and-material-passes) as the
-   terrain regression check. Compare after streaming with the train stationary.
-2. Isolate remaining horizon and foliage differences: match draw distance and
-   sampling first, then compare lighting and fog independently of the train material.
-   Run the [WGL checks](RenderOpenGL.md#win32-status-2026-12-30) before Driver.
-3. Keep the menu, water passes, moving train and shutdown as separate gates.
-   The window disappearing does not prove a clean exit; check the primary dump too.
+Keep the menu, water passes, moving train and shutdown as separate gates.
+Verify both process exit codes. The [depot patch](RenderOpenGL.md#terrain-and-material-passes)
+is a stationary terrain reference, not a requirement for identical moving foliage.

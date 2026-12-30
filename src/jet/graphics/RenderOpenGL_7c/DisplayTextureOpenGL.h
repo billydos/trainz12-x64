@@ -20,15 +20,28 @@ struct PBufferContext;
 // a display format as the GL backend consumes it
 class OpenGLFormat {
 public:
-    unsigned char flags;      // bit 0 supported, bit 1 compressed, bit 2 depth
-    unsigned char blockBytes; // compressed block size (0 for uncompressed)
+    unsigned char flags;      // bit 0 supported, bit 1 compressed
     GLint internalFormat;
     GLenum format;
     GLenum type;
-    DFormatId convertTo;      // the format this one is converted to when unsupported
-    int minWidth;
-    int minHeight;
+    int blockBytes;
+    OpenGLFormat* link;
+    DisplayFormat convertTo;
 };
+JET_LAYOUT32(sizeof(OpenGLFormat) == 0x24);
+JET_LAYOUT32(offsetof(OpenGLFormat, link) == 0x14);
+
+namespace GL {
+extern OpenGLFormat formats[29];
+void InitializeFormats(bool basicOnly);
+void InstallFormatSlots(void** table);
+SharedContext* __cdecl CreateSharedContext(Display* display);
+void __cdecl CopyRenderTarget(Display* display);
+PBufferContext* __cdecl CreatePBuffer(DisplayInterfaceWGL* iface, const Size& size, bool colour, bool depth,
+                                     bool cube, bool mip, bool main, bool shared, const SharedContext* owner);
+void __cdecl DestroyPBuffer(DisplayInterfaceWGL* iface, PBufferContext*& context);
+bool __cdecl PBufferLost(DisplayInterfaceWGL* iface, const PBufferContext* context);
+}  // namespace GL
 
 class DisplayTextureOpenGL : public DisplayTexture {
 public:

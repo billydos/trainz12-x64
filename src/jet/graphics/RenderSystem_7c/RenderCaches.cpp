@@ -249,20 +249,34 @@ void __cdecl VertexBufferManager::ResetDynamicBufferForReuse() {}
 void __cdecl VertexBufferManager::ResetDynamicBufferOffsets() {}
 void __cdecl VertexBufferManager::DrawComplete(const StaticBuffer*) {}
 void __cdecl VertexBufferManager::DrawComplete(const VertexType&) {}
-int __cdecl VertexBufferManager::Slot2() { return 0; }
-int __cdecl VertexBufferManager::Slot3() { return 0; }
-int __cdecl VertexBufferManager::Slot5() { return 0; }
-int __cdecl VertexBufferManager::Slot6() { return 0; }
-int __cdecl VertexBufferManager::Slot7() { return 0; }
-int __cdecl VertexBufferManager::Slot8() { return 0; }
-int __cdecl VertexBufferManager::Slot9() { return 0; }
-int __cdecl VertexBufferManager::Slot10() { return 0; }
-int __cdecl VertexBufferManager::Slot11() { return 0; }
-int __cdecl VertexBufferManager::Slot12() { return 0; }
-int __cdecl VertexBufferManager::Slot13() { return 0; }
-int __cdecl VertexBufferManager::Slot19() { return 0; }
-int __cdecl VertexBufferManager::Slot21() { return 0; }
-int __cdecl VertexBufferManager::Slot22() { return 0; }
+int __cdecl VertexBufferManager::LoseDevice() { return 0; }
+int __cdecl VertexBufferManager::RestoreDevice() { return 0; }
+StaticBuffer* __cdecl VertexBufferManager::AllocateVertex(unsigned, unsigned) { return nullptr; }
+StaticBuffer* __cdecl VertexBufferManager::AllocateIndex(unsigned, bool) { return nullptr; }
+int __cdecl VertexBufferManager::UploadStreams(const VertexType*, const StreamEntry*, unsigned, unsigned*, bool)
+{
+    return 0;
+}
+int __cdecl VertexBufferManager::UploadVertices(const VertexType*, const StaticBuffer*, const void*, unsigned, bool,
+                                            unsigned*, bool)
+{
+    return 0;
+}
+int __cdecl VertexBufferManager::UploadDynamicVertices(const VertexType*, const void*, unsigned, unsigned*, bool)
+{
+    return 0;
+}
+int __cdecl VertexBufferManager::UploadStream(const VertexType*, const StaticBuffer*, const void*, unsigned, bool,
+                                          unsigned*, bool, unsigned)
+{
+    return 0;
+}
+const void* __cdecl VertexBufferManager::UploadIndices(const StaticBuffer*, const void*, unsigned, bool, unsigned*)
+{
+    return nullptr;
+}
+const void* __cdecl VertexBufferManager::UploadDynamicIndices(const void*, unsigned, unsigned*) { return nullptr; }
+int __cdecl VertexBufferManager::SetVertexType(const VertexType*) { return 0; }
 
 // ---------------------------------------------------------------------------------------------------------------
 // chunk creation hints

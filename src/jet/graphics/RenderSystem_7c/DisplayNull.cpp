@@ -149,22 +149,26 @@ public:
         if (buffers[1]) buffers[1]->ReleaseReference();
     }
 
-    int __cdecl Slot5() override { return BufferSlot(buffers[0]); }   // AddReference and answer it
-    int __cdecl Slot6() override { return BufferSlot(buffers[1]); }
-    int __cdecl Slot21() override { return ReleaseBuffer(buffers[0]); }
-    int __cdecl Slot22() override { return ReleaseBuffer(buffers[1]); }
+    int __cdecl LoseDevice() override { return true; }
+    int __cdecl RestoreDevice() override { return true; }
+    StaticBuffer* __cdecl AllocateVertex(unsigned, unsigned) override { return BufferSlot(buffers[0]); }
+    StaticBuffer* __cdecl AllocateIndex(unsigned, bool) override { return BufferSlot(buffers[1]); }
+    // NullRender acknowledges vertex uploads without touching either the input or the offset (0x100015d0).
+    int __cdecl UploadStreams(const VertexType*, const StreamEntry*, unsigned, unsigned*, bool) override { return true; }
+    int __cdecl UploadVertices(const VertexType*, const StaticBuffer*, const void*, unsigned, bool,
+                               unsigned*, bool) override { return true; }
+    int __cdecl UploadDynamicVertices(const VertexType*, const void*, unsigned, unsigned*, bool) override { return true; }
+    int __cdecl UploadStream(const VertexType*, const StaticBuffer*, const void*, unsigned, bool,
+                             unsigned*, bool, unsigned) override { return true; }
+    int __cdecl ReleaseVertex(StaticBuffer**) override { return buffers[0]->ReleaseReference(); }
+    int __cdecl ReleaseIndex(StaticBuffer**) override { return buffers[1]->ReleaseReference(); }
 
 private:
-    static int __cdecl BufferSlot(StaticBuffer* buffer)
+    static StaticBuffer* BufferSlot(StaticBuffer* buffer)
     {
-        if (!buffer) return 0;
+        if (!buffer) return nullptr;
         buffer->AddReference();
-        return reinterpret_cast<int>(buffer);
-    }
-    static int __cdecl ReleaseBuffer(StaticBuffer* buffer)
-    {
-        if (buffer) buffer->ReleaseReference();
-        return 0;
+        return buffer;
     }
 
     StaticBuffer* buffers[2];  // +0x78, +0x7c

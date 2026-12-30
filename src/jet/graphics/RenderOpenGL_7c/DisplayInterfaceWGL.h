@@ -1,55 +1,68 @@
-// RenderOpenGL_7c: the WGL context wrapper used by the OpenGL display and its textures.
+// RenderOpenGL_7c: Window and WGL context owner (61388, vtable RVA 0x292dc).
 #pragma once
 
-#include <jet/RenderTypes.h>
+#include "DisplayInterface.h"
 
 #include <windows.h>
 
 namespace Jet {
 
-class DisplayInterfaceWGL {
+class DisplayLibraryWGL;
+class Window;
+
+class DisplayInterfaceWGL : public DisplayInterfaceOpenGL {
 public:
-    DisplayInterfaceWGL();
-    ~DisplayInterfaceWGL();
+    DisplayInterfaceWGL(Display* display, Window* window, OS* os);
+    ~DisplayInterfaceWGL() override;
+    DisplayInterfaceWGL(const DisplayInterfaceWGL&) = delete;
+    DisplayInterfaceWGL& operator=(const DisplayInterfaceWGL&) = delete;
 
-    bool Create(HWND window, int colorBits, int depthBits, int stencilBits, int alphaBits, bool stereo);
-    void Destroy();
+    void __cdecl Destroy() override;
+    void* __cdecl AllocateMemory(unsigned size, int priority) override;
+    void __cdecl FreeMemory(void* address) override;
+    bool __cdecl IsExtensionSupported(const char* name) const override;
+    PBufferContext* __cdecl CreatePBuffer(const Size&, bool colour, bool depth, bool cube, bool mip,
+                                         bool main, bool shared, const SharedContext*) override;
+    void __cdecl DestroyPBuffer(PBufferContext*&) override;
+    bool __cdecl SupportsSwapInterval() const override;
+    void __cdecl SetVsync(int interval) override;
+    HANDLE __cdecl CreateBufferRegion(unsigned mask) override;
+    void __cdecl DeleteBufferRegion(HANDLE region) override;
+    bool __cdecl LoadLibraryGL(const Options*) override;
+    bool __cdecl InitializeExtensions(const Options*) override;
+    bool __cdecl GetDesktopMode(GL::VideoMode&) const override;
+    bool __cdecl EnumerateModes(GL::Modes&) const override;
+    bool __cdecl EnumerateFormats(GL::Formats&, bool hardware, bool software) const override;
+    bool __cdecl SetVideoMode(const GL::VideoMode&) override;
+    bool __cdecl SetVideoFormat(const GL::VideoFormat&) override;
+    bool __cdecl AttachWindow() override;
+    void __cdecl RestoreDesktop() override;
+    bool __cdecl PBufferLost(const PBufferContext*) override;
+    ContextDescriptorOpenGL* __cdecl GetContext() override { return &descriptor; }
+
     void SwapBuffers();
-    void SetVsync(bool on);
-    void MakeCurrent();
-
-    bool IsExtensionSupported(const char* name) const;
-    static bool HasExtension(const char* list, const char* name);
-
-    HWND Window() const { return window; }
+    bool MakeCurrent();
     HDC DeviceContext() const { return deviceContext; }
     HGLRC RenderContext() const { return renderContext; }
     int PixelFormat() const { return pixelFormat; }
-    const char* Extensions() const;
 
-    // retail layout ("DisplayInterfaceWGL", 0x48 bytes): the public prefix is enough for our own use;
-    // the remaining bytes are kept so a display object made by us has the retail footprint.
-    void* vtable;  // +0x00
-    int referenceCount;  // +0x04
-    unsigned char flags;  // +0x08
-    unsigned char pad[3];
-    void* owner;          // +0x0c
-    HWND window;           // +0x10
-    void* os;              // +0x14
-    void* library;         // +0x18
-    HDC deviceContext;     // +0x1c
-    HGLRC renderContext;   // +0x20
-    HGLRC sharedContext;   // +0x24
-    void* savedDc;         // +0x28
-    int savedPixelFormat;  // +0x2c
-    void* pbuffer;         // +0x30
-    int pixelFormat;       // +0x34
-    unsigned char stateFlags;  // +0x38
-    unsigned char pad2[3];
-    int samples;           // +0x3c
-    int width;             // +0x40
-    int height;            // +0x44
+    Window* window;                         // +10
+    OS* os;                                 // +14
+    DisplayLibraryWGL* library;             // +18
+    HDC deviceContext = nullptr;            // +1c
+    HGLRC renderContext = nullptr;          // +20
+    HGLRC sharedContext = nullptr;          // +24
+    HDC activeDC = nullptr;                 // +28
+    HGLRC activeRC = nullptr;               // +2c
+    void* pbuffer = nullptr;                // +30
+    int pixelFormat = -1;                   // +34
+    unsigned char stateFlags = 0;           // +38: NT, loaded, render texture, depth texture
+    ContextDescriptorOpenGLWGL descriptor;  // +3c
+
+private:
+    static bool __fastcall WindowHook(void* self, void* message, int& result);
 };
 JET_LAYOUT32(sizeof(DisplayInterfaceWGL) == 0x48);
+JET_LAYOUT32(offsetof(DisplayInterfaceWGL, deviceContext) == 0x1c && offsetof(DisplayInterfaceWGL, descriptor) == 0x3c);
 
 }  // namespace Jet

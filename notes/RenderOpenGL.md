@@ -15,20 +15,50 @@ Function/vtable inventory:
 
 ## Classes
 
-- `DisplayOpenGL` (13 functions) and `DisplayOpenGLXTerm` (146): the display
-  and its windowed backend. `DisplayTextureOpenGL` is 30 functions; the base
+- `DisplayOpenGL` (13 functions) and `DisplayOpenGLXTerm` (146): the standard
+  WGL display and the alternative rejected on Win32. `DisplayTextureOpenGL` is 30 functions; the base
   `DisplayTexture` is 0x38 bytes and the OpenGL fields start at +0x38
   (`GLuint` at +0x38, DFormatId at +0x5c, flags at +0x60/+0x61/+0x68).
   `GetDisplay` reads base +0x0c; `GetWinInterface` reads `display + 0xf00`.
 - `DisplayInterfaceOpenGL` (4), `DisplayInterfaceWGL` (22),
   `NonRenderContextWGL` (4), `ContextDescriptorOpenGL(WGL)` and
   `DisplayDescriptorOpenGL` (size 0x20, context pointer at +0x1c).
-- Vertex buffers: `VertexBufferManagerOpenGLARB/NV/SW/Plugin` (24/34/12/10).
+- Registered vertex buffers: ARB and NoHardware (software).
 - Shaders/combiner: `VertexProgramOpenGLARB/NV/Plugin` (34/34/7),
   `TextureCombinerOpenGLNV/NVfp/ATI/ARB/Plugin` (21/9/14/8/8),
   `CGShaderLoaderOpenGL`, `CGShaderTechniqueOpenGL`,
   `CGShaderConstantOpenGL`.
-- `JetGetPluginsRenderOpenGL` registers the display plugin types.
+- `JetGetPluginsRenderOpenGL` registers two displays, two buffer managers, two
+  vertex programs and four texture combiners.
+
+## Win32 cutover
+
+The build 61388 display tables at RVAs `0x2d09c` and `0x2d354` each contain 161
+methods. `graphics_plugins` checks both runtime tables and both reference bases
+against the retail and standalone fixtures. XTerm has no WGL interface; the
+standard display owns the window context. Feature selection follows the 33
+records at `0x39d10`, not just the presence of a driver function pointer.
+
+`rogl_texture_smoke` exercises the plugin registry, ARB and client memory buffers,
+nonzero index offsets, XTerm emission, projection and clip planes, readback,
+DXT1/3/5 compression, PBuffers and a shared context handed between threads.
+It exercises program translation separately from hardware activation. The local
+and retail Cg controls use separate processes. The complete display test does
+not require `RenderOpenGL_7c_orig.dll`.
+
+Three isolated OpenGL Elevated Railroad sessions reached Driver, switched to cab
+and chase, accelerated to 12 km/h, stopped, and exited without saving. The last
+session used the corrected live RenderSystem tables, stopped at 28 m, recorded
+60 distinct moving client frames and 4,888 PresentMon events. PresentMon labels
+these DXGI; the loaded backend was verified by module name and hash. Trainz and
+TADDaemon exited with code 0 each time.
+
+The two exported tables match. The optional hidden RTTI sweep still flags 12
+tables, including runtime displays, compatibility loader classes and equivalent
+import jumps. This is not a one-to-one reconstruction of the retail loader:
+incompatible third-party `GLLib` replacements fall back to system OpenGL32.
+Exclusive fullscreen, induced device loss, legacy vendor hardware and image
+parity across graphics settings are not covered by this pass.
 
 ## Win32 status (2026-12-30)
 
@@ -97,8 +127,8 @@ TADDaemon exited with code 0; no matching exception or unknown graphics commands
 The grey overlay did not recur in the six QuickDrive samples or in motion. The
 train roof, trees and depot were visible, but that build still had white ground.
 
-All 51 exports are local. Both exported tables pass the name check; the RTTI sweep
-still flags 57/65 tables. The three Cg tables match by this check.
+At that milestone both exported tables passed the name check, but the optional
+RTTI sweep flagged 57/65 tables. See [current results](#win32-cutover).
 
 ### Terrain and material passes
 

@@ -204,28 +204,32 @@ void __cdecl GetMatrix(void* display, unsigned unit, Matrix4* out)
     if (unit < Field<unsigned>(display, 0x218)) CopyMatrix(*out, Matrix(display, unit));
 }
 
+// 0xa6f0: changing the generator may also change the selected stage's texture matrix.
 void __cdecl TexGen(void* display, unsigned unit, unsigned mode, unsigned count)
 {
     static constexpr GLint modes[]{0, 0, GL_OBJECT_LINEAR, GL_SPHERE_MAP, 0x8511, 0x8512};
     if (unit >= Field<unsigned>(display, 0x218) || mode >= 6) return;
     Select(display, unit);
-    auto& previous = Field<unsigned*>(Context(display), 0x2a4)[unit];
-    if (mode < 2) count = 0;
-    else if (!count || count > 4) count = 1;
-    for (unsigned i = count; i < 4; ++i) glDisable(GL_TEXTURE_GEN_S + i);
-    for (unsigned i = count; i-- > 0;) {
-        glTexGeni(GL_S + i, GL_TEXTURE_GEN_MODE, modes[mode]);
-        glEnable(GL_TEXTURE_GEN_S + i);
-        if (mode == 2) glTexGenfv(GL_S + i, GL_OBJECT_PLANE, identity.m + 4 * i);
+    if (mode < 2) {
+        for (unsigned i = 0; i < 4; ++i) glDisable(GL_TEXTURE_GEN_S + i);
+        if (Field<unsigned*>(Context(display), 0x2a4)[unit] == 3) VCall<void>(display, 0x78, unit);
+    } else {
+        // Only explicit counts 1..3 disable unused coordinates. Other counts leave T/R/Q alone.
+        if (count) for (unsigned i = count; i < 4; ++i) glDisable(GL_TEXTURE_GEN_S + i);
+        if (!count || count > 4) count = 1;
+        for (unsigned i = count; i-- > 0;) {
+            glTexGeni(GL_S + i, GL_TEXTURE_GEN_MODE, modes[mode]);
+            glEnable(GL_TEXTURE_GEN_S + i);
+        }
+        if (mode == 2) {
+            for (unsigned i = count; i-- > 0;) glTexGenfv(GL_S + i, GL_OBJECT_PLANE, identity.m + 4 * i);
+        } else if (mode == 3) {
+            Matrix4& matrix = Matrix(display, unit);
+            for (int i = 4; i < 8; ++i) matrix.m[i] = -0.0f - matrix.m[i];
+            VCall<void>(display, 0x74, unit, &matrix);
+        }
     }
-    if (mode == 3) {
-        Matrix4& matrix = Matrix(display, unit);
-        for (int i = 4; i < 8; ++i) matrix.m[i] = -0.0f - matrix.m[i];
-        LoadMatrix(display, unit, &matrix);
-    } else if (mode < 2 && previous == 3) {
-        ResetMatrix(display, unit);
-    }
-    previous = mode;
+    Field<unsigned*>(Context(display), 0x2a4)[unit] = mode;
 }
 
 void __cdecl Projected(Display* display, unsigned unit, bool on, bool useAlpha)
@@ -236,8 +240,11 @@ void __cdecl Projected(Display* display, unsigned unit, bool on, bool useAlpha)
         if (on) {
             glTexGeni(GL_S + i, GL_TEXTURE_GEN_MODE, GL_EYE_LINEAR);
             glTexGenfv(GL_S + i, GL_EYE_PLANE, identity.m + 4 * i);
-            glEnable(GL_TEXTURE_GEN_S + i);
-        } else glDisable(GL_TEXTURE_GEN_S + i);
+        }
+    }
+    for (unsigned i = 0; i < 4; ++i) {
+        if (on) glEnable(GL_TEXTURE_GEN_S + i);
+        else glDisable(GL_TEXTURE_GEN_S + i);
     }
     if (!unit) {
         auto& src = Field<Src::Factor>(display, 0xf2c);
@@ -264,43 +271,12 @@ void SetTextureTarget(void* display, unsigned unit, GLenum target)
     Target(display, target);
 }
 
-bool InitializeContext(void* display)
-{
-    LoadExtensions();
-    const auto* version = reinterpret_cast<const char*>(glGetString(GL_VERSION));
-    if (!version || !ext.ActiveTexture || !ext.ClientActiveTexture) return false;
-    const bool gl13 = version[0] >= '2' || (version[0] == '1' && version[2] >= '3');
-    Field<bool>(display, 0xf3d) = gl13 || IsSupported("GL_ARB_texture_env_combine");
-    Field<bool>(display, 0xf3e) = IsSupported("GL_NV_texture_env_combine4");
-    Field<bool>(display, 0xf58) = gl13 || IsSupported("GL_ARB_texture_env_dot3");
-    auto& fixed = Field<GLint>(display, 0x214);
-    auto& images = Field<GLint>(display, 0x218);
-    auto& coords = Field<GLint>(display, 0x21c);
-    glGetIntegerv(0x84e2, &fixed);
-    if (fixed < 1) fixed = 1;
-    images = coords = fixed;
-    if (version[0] >= '2' || IsSupported("GL_ARB_fragment_program") || IsSupported("GL_ARB_fragment_shader")) {
-        glGetIntegerv(0x8872, &images);
-        glGetIntegerv(0x8871, &coords);
-        if (images < 1 || coords < 1) images = coords = fixed;
-    }
-    auto& lights = Field<int>(display, 0x50);
-    glGetIntegerv(GL_MAX_LIGHTS, &lights);
-    InitializeArrays(display, Context(display));
-    const unsigned white = ~0u;
-    glGenTextures(1, &Field<GLuint>(display, 0xf14));
-    glBindTexture(GL_TEXTURE_2D, Field<GLuint>(display, 0xf14));
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, 1, 1, 0, GL_RGB, GL_UNSIGNED_BYTE, &white);
-    glGenTextures(1, &Field<GLuint>(display, 0xf18));
-    glBindTexture(cube, Field<GLuint>(display, 0xf18));
-    for (int i = 0; i < 6; ++i) glTexImage2D(0x8515 + i, 0, GL_RGB, 1, 1, 0, GL_RGB, GL_UNSIGNED_BYTE, &white);
-    return true;
-}
-
 void InitializeArrays(void* display, void* ctx)
 {
+    Field<bool>(ctx, 0x158) = true;
+    Field<void*>(ctx, 0x2bc) = Field<void*>(ctx, 0x2c0) = nullptr;
     const int lights = Field<int>(display, 0x50);
-    const int images = Field<int>(display, 0x218);
+    const int images = Field<int>(display, 0x218) ? Field<int>(display, 0x218) : 1;
     Field<void*>(ctx, 0x2b8) = std::memset(Alloc::New(lights * 0x48), 0xa5, lights * 0x48);
     std::memset(&Field<DisplayMaterial>(ctx, 0x260), 0xa5, sizeof(DisplayMaterial));
     auto* targets = Field<GLenum*>(ctx, 0x2ac) = static_cast<GLenum*>(Alloc::New(images * sizeof(GLenum)));
@@ -310,15 +286,6 @@ void InitializeArrays(void* display, void* ctx)
         targets[i] = modes[i] = 0;
         matrices[i] = identity;
     }
-}
-
-void ReleaseContext(void* display)
-{
-    void* ctx = Context(display);
-    if (!ctx || !Field<GLenum*>(ctx, 0x2ac)) return;
-    glDeleteTextures(1, &Field<GLuint>(display, 0xf14));
-    glDeleteTextures(1, &Field<GLuint>(display, 0xf18));
-    ReleaseArrays(ctx);
 }
 
 void ReleaseArrays(void* ctx)

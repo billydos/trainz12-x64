@@ -5,18 +5,10 @@
 
 namespace Jet::GL {
 namespace {
-HMODULE OpenGL32()
-{
-    static HMODULE module = LoadLibraryA("opengl32.dll");
-    return module;
-}
-
 FARPROC Find(const char* name)
 {
-    HMODULE const gl = OpenGL32();
-    if (!gl) return nullptr;
     if (FARPROC p = wglGetProcAddress(name)) return p;
-    return GetProcAddress(gl, name);
+    return GetProcAddress(GetModuleHandleA("opengl32.dll"), name);
 }
 
 template <class T>
@@ -25,7 +17,6 @@ void Load(T& field, const char* name)
     field = reinterpret_cast<T>(Find(name));
 }
 
-bool loaded = false;
 }  // namespace
 
 Extensions ext{};
@@ -44,21 +35,13 @@ bool HasExtension(const char* list, const char* name)
 
 const char* ExtensionString()
 {
-    static const char* cached = nullptr;
-    if (!cached) {
-        using GetString = const GLubyte*(APIENTRY*)(GLenum);
-        auto const getString = reinterpret_cast<GetString>(Find("glGetString"));
-        if (getString) cached = reinterpret_cast<const char*>(getString(GL_EXTENSIONS));
-    }
-    return cached;
+    return reinterpret_cast<const char*>(glGetString(GL_EXTENSIONS));
 }
 
 bool IsSupported(const char* name) { return HasExtension(ExtensionString(), name); }
 
 void LoadExtensions()
 {
-    if (loaded) return;
-    loaded = true;
     Load(ext.CompressedTexImage2D, "glCompressedTexImage2DARB");
     Load(ext.CompressedTexSubImage2D, "glCompressedTexSubImage2DARB");
     Load(ext.GetCompressedTexImage, "glGetCompressedTexImageARB");
@@ -71,9 +54,19 @@ void LoadExtensions()
     Load(ext.DisableVertexAttribArray, "glDisableVertexAttribArrayARB");
     Load(ext.SecondaryColorPointer, "glSecondaryColorPointerEXT");
     Load(ext.BlendEquation, "glBlendEquationEXT");
-    Load(ext.StencilOpSeparate, "glStencilOpSeparateATI");
-    Load(ext.StencilFuncSeparate, "glStencilFuncSeparateATI");
-    Load(ext.StencilMaskSeparate, "glStencilMaskSeparateATI");
+    Load(ext.ActiveStencilFace, "glActiveStencilFaceEXT");
+    Load(ext.DrawRangeElements, "glDrawRangeElementsEXT");
+    if (!ext.DrawRangeElements) Load(ext.DrawRangeElements, "glDrawRangeElements");
+    Load(ext.MultiTexCoord[0], "glMultiTexCoord1fvARB");
+    Load(ext.MultiTexCoord[1], "glMultiTexCoord2fvARB");
+    Load(ext.MultiTexCoord[2], "glMultiTexCoord3fvARB");
+    Load(ext.MultiTexCoord[3], "glMultiTexCoord4fvARB");
+    Load(ext.VertexAttrib[0], "glVertexAttrib1fvARB");
+    Load(ext.VertexAttrib[1], "glVertexAttrib2fvARB");
+    Load(ext.VertexAttrib[2], "glVertexAttrib3fvARB");
+    Load(ext.VertexAttrib[3], "glVertexAttrib4fvARB");
+    Load(ext.VertexAttrib4Nubv, "glVertexAttrib4NubvARB");
+    Load(ext.SecondaryColor3ubv, "glSecondaryColor3ubvEXT");
     Load(ext.BlendFuncSeparate, "glBlendFuncSeparateEXT");
     Load(ext.PointParameterf, "glPointParameterfEXT");
     Load(ext.PointParameterfv, "glPointParameterfvEXT");

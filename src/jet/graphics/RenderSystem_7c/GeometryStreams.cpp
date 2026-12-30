@@ -56,12 +56,7 @@ void SyncBuffers(const Display* d)
     if (!Raw(d)[0x213]) VCall<void>(BufferManager(d), 0x40);
 }
 
-// a stream as the display's draw calls take it (12 bytes; only the low byte of the last word is written)
-struct StreamEntry {
-    const void* data;
-    const StaticBuffer* buffer;
-    unsigned char dirty;
-};
+using StreamEntry = VertexBufferManager::StreamEntry;
 
 // the bits the original passes for a "dirty" bool: the bit shifted down with everything above it
 unsigned long DirtyBits(unsigned long f, int bit) { return f >> bit & 0xffffff01; }

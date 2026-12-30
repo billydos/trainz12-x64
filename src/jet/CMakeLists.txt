@@ -144,11 +144,13 @@ add_executable(rogl_texture_smoke tests/rogl_texture_smoke.cpp ${rogl_sources})
 target_include_directories(rogl_texture_smoke PRIVATE include graphics/RenderOpenGL_7c)
 target_compile_options(rogl_texture_smoke PRIVATE /EHsc /GR /Zc:wchar_t- /Zp8)
 target_compile_definitions(rogl_texture_smoke PRIVATE _CRT_SECURE_NO_WARNINGS)
+target_link_options(RenderOpenGL_7c PRIVATE /MAP)
+target_link_options(rogl_texture_smoke PRIVATE /MAP)
 target_link_libraries(rogl_texture_smoke PRIVATE "${IMPLIB}/Render3DCore_7c.lib")
 foreach(target RenderOpenGL_7c rogl_texture_smoke)
     target_link_libraries(${target} PRIVATE "${IMPLIB}/RenderSystem_7c.lib" "${IMPLIB}/Kernel_7c.lib"
                           "${IMPLIB}/KernelStandard_7c.lib" "${IMPLIB}/cg.lib" "${IMPLIB}/cgGL.lib"
-                          opengl32 glu32)
+                          opengl32 glu32 gdi32 user32)
 endforeach()
 
 # the map lets the diff tests find the parsers' internal entry points (RsTest*)

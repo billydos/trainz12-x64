@@ -74,12 +74,49 @@ void CheckDX9()
     factory->ReleaseReference();
     counted->ReleaseReference();
 }
+
+void CheckGL(bool xterm)
+{
+    auto* factory = Find("6174F22A-5087-4ec6-B82F-1C98A354777A", xterm ? "XTermOpenGL" : "StdOpenGL");
+    auto* display = VCall<unsigned char*>(factory, 12);
+    Require(display && !std::strcmp(VCall<const char*>(display, 24), "OpenGL"), "GL display name");
+    auto* plugin = reinterpret_cast<PluginInstance*>(display + 4);
+    auto* counted = static_cast<ReferenceCount*>(plugin);
+    Require(reinterpret_cast<unsigned char*>(counted) == display + (xterm ? 0xfa4 : 0xfa0) &&
+            !std::strcmp(typeid(*counted).raw_name(), xterm ? ".?AVDisplayOpenGLXTerm@Jet@@" : ".?AVDisplayOpenGL@Jet@@") &&
+            dynamic_cast<void*>(counted) == display && dynamic_cast<PluginInstance*>(counted) == plugin &&
+            plugin->GetID() == factory->GetId(), "GL display RTTI and factory");
+    Require(VCall<bool>(display, 4, nullptr) != xterm && VCall<void*>(display, 0x150) == display + 0xf78,
+            "GL Win32 probe and descriptor");
+    if (xterm) Require(!VCall<void*>(display, 0x274, nullptr, nullptr), "XTerm should not open WGL");
+    auto** slots = *reinterpret_cast<void***>(display);
+    auto** base = reinterpret_cast<void**>(GetProcAddress(GetModuleHandleA("RenderSystem_7c.dll"),
+                                                         "??_7Display@Jet@@6B01@@"));
+    Require(base != nullptr, "GL base slots");
+    bool inherited[161]{};
+    for (unsigned i : {12, 19, 27, 36, 39, 42, 43, 47, 48, 49, 51, 56, 65, 66, 67, 68,
+                       70, 78, 80, 87, 89, 90, 91, 92, 93, 94, 136, 145}) inherited[i] = true;
+    for (unsigned i = 0; i < 161; ++i) {
+        Require(slots[i] != nullptr, "GL null virtual slot");
+        const void* target = Resolve(slots[i]);
+        HMODULE owner = nullptr;
+        const bool ok = inherited[i] ? target == Resolve(base[i]) :
+            GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                               static_cast<LPCSTR>(target), &owner) && owner == GetModuleHandleA("RenderOpenGL_7c.dll");
+        if (!ok) std::fprintf(stderr, "GL %s slot +%x\n", xterm ? "XTerm" : "Std", i * 4);
+        Require(ok, "GL wrong display method");
+    }
+    factory->ReleaseReference();
+    Require(counted->ReleaseReference(), "GL display release");
+}
 }
 
 int main()
 {
     PluginCollection keep(UId(0));
     CheckDX9();
+    CheckGL(false);
+    CheckGL(true);
     for (auto name : {"kin", "kintxt", "avi-tex", "mpg-tex", "mov-tex", "movie.txt"}) {
         auto* factory = Find("4C414E80-BBDA-11d4-9AD7-0001025364B8", name);
         Require(VCall<unsigned>(factory, 16) == (name[0] == 'k' ? 0x64 : 0x94), "resource size");
@@ -92,7 +129,8 @@ int main()
             "registered haze material type and back pointer");
     material->ReleaseReference();
     haze->ReleaseReference();
-    for (auto name : {"RenderDirectX9_7c_orig.dll", "Render3DFoundation_7c_orig.dll", "Render3DExtension_7c_orig.dll"})
+    for (auto name : {"RenderDirectX9_7c_orig.dll", "RenderOpenGL_7c_orig.dll",
+                      "Render3DFoundation_7c_orig.dll", "Render3DExtension_7c_orig.dll"})
         Require(!GetModuleHandleA(name), name);
-    std::puts("DirectX9 display create/release, 6 resource factories and haze: OK");
+    std::puts("DirectX9 (155 slots), Std/XTerm OpenGL (2 x 161 slots), 6 resource factories and haze: OK");
 }

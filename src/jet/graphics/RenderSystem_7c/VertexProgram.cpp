@@ -166,19 +166,19 @@ bool __cdecl VertexProgram::LoadNativeFormat(const PString& name, const char* so
 VertexProgram* __cdecl VertexProgram::CreateShared() { return nullptr; }
 void __cdecl VertexProgram::SetProgramManager(VertexProgramManager* m) { manager = m; }
 VertexProgramManager* __cdecl VertexProgram::GetProgramManager() { return manager; }
-int __cdecl VertexProgram::Slot12() { return 0; }
+bool __cdecl VertexProgram::LoadOptions(const GfxNameList&) { return false; }
 bool __cdecl VertexProgram::LoadSymbolTable(const VertexSymbolTable&, bool) { return false; }
 bool __cdecl VertexProgram::LoadInstructions(const Array<VertexInstruction*, 128>&) { return false; }
-int __cdecl VertexProgram::Slot15() { return 0; }
+bool __cdecl VertexProgram::Activate(bool) { return false; }
 bool __cdecl VertexProgram::RestoreProgram() { return true; }
 void __cdecl VertexProgram::SetProgramState(const DisplayLightList&, Color, const DisplayMaterial&, const Matrix4&) const {}
 void __cdecl VertexProgram::LoadConstantRegisters() const {}
-int __cdecl VertexProgram::Slot20() { return 0; }
-int __cdecl VertexProgram::Slot21() { return 0; }
-int __cdecl VertexProgram::Slot22() { return 0; }
+bool __cdecl VertexProgram::SetSymbol(const GfxSymbolId&, const Vector4*) const { return false; }
+bool __cdecl VertexProgram::SetSymbolDirect(const GfxSymbolId&, const Vector4*) const { return false; }
+bool __cdecl VertexProgram::SetSymbols(const GfxSymbolId&, const Vector4*) const { return false; }
 bool __cdecl VertexProgram::SetLocalConstant(int, const Vector4&) const { return false; }
 bool __cdecl VertexProgram::SetLocalConstantDirect(int, const Vector4&) const { return false; }
-int __cdecl VertexProgram::Slot25() { return 0; }
+bool __cdecl VertexProgram::SetLocalRange(int, const Vector4*, int) const { return false; }
 bool __cdecl VertexProgram::SetLocalConstants(int, const Vector4*, int) const { return false; }
 bool __cdecl VertexProgram::SetEnvConstant(int, const Vector4&) const { return false; }
 int __cdecl VertexProgram::GetMaxLocalRegisters() const { return 0; }

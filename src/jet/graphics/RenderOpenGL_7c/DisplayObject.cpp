@@ -1,17 +1,20 @@
 // RenderOpenGL_7c: local display object, 161-slot vtable and plugin registration.
 //
-// The primary table is the module's own Display table (RenderSystem_7c exports it) with the renderer's
-// pure virtual slots filled in. The slot numbers are byte offsets / 4, exactly as RenderSystem calls them.
-// The rendering model is the fixed-function OpenGL 1.1 pipeline plus the extension entry points the local
-// texture class already uses: client vertex arrays, multitexture, stencil, fog, lights and materials.
+// Both primary tables start with the exported Display methods; the GL overrides and
+// the virtual ReferenceCount base differ between the standard and XTerm factories.
 #include "DisplayObject.h"
 
+#include "BufferManagerOpenGL.h"
+#include "DisplayModes.h"
+#include "DisplayReadback.h"
 #include "DisplayInterfaceWGL.h"
 #include "DisplayTextureOpenGL.h"
 #include "OpenGLExtensions.h"
 #include "RenderOpenGLTypes.h"
 #include "ShaderLoaderOpenGL.h"
-#include "StaticBufferOpenGL.h"
+#include "TextureCombiners.h"
+#include "VertexPrograms.h"
+#include "../DisplayRtti.h"
 
 #include <jet/Geometry.h>
 #include <jet/KernelStandard.h>
@@ -19,17 +22,37 @@
 #include <jet/Plugin.h>
 #include <jet/RenderSystem.h>
 #include <jet/RenderTypes.h>
-
+#include <jet/VCall.h>
 #include <jet/Window.h>
 
 #include <windows.h>
 
 #include <GL/gl.h>
-#include <GL/glu.h>
 
 #include <cstdint>
 #include <cstring>
 #include <new>
+
+namespace Jet {
+class DisplayOpenGL {};
+class DisplayOpenGLXTerm {};
+
+struct Display::DisplayContext {
+    DisplayContext();
+    virtual ~DisplayContext();
+    unsigned char state[0x154];
+};
+
+struct GLDisplayContext final : Display::DisplayContext {
+    JET_HEAP_OBJECT
+    unsigned char transforms[0x108]{};
+    DisplayMaterial material;
+    unsigned char arrays[0x24]{};
+    ~GLDisplayContext() override { GL::ReleaseArrays(this); }
+};
+JET_LAYOUT32(sizeof(GLDisplayContext) == 0x2c8);
+JET_LAYOUT32(offsetof(GLDisplayContext, material) == 0x260);
+}
 
 namespace GL = Jet::GL;
 using GL::Field;
@@ -64,9 +87,7 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID)
 namespace {
 
 constexpr int kDisplayObjectSize = 0xfac;
-constexpr int kPluginBaseOffset = 0xfa4;  // ReferenceCount virtual base inside the display
 constexpr int kDescriptorOffset = 0xf78;
-constexpr int kContextSize = 0x2c8;
 
 using Jet::DisplayInterfaceWGL;
 
@@ -76,30 +97,21 @@ constexpr GLenum kFuncSubtract = 0x800A;
 constexpr GLenum kFuncReverseSubtract = 0x800B;
 constexpr GLenum kMin = 0x8007;
 constexpr GLenum kMax = 0x8008;
-constexpr GLenum kMaxTextureMaxAnisotropy = 0x84FF;
 constexpr GLenum kDepthClampNv = 0x864F;
 constexpr GLenum kLightModelColorControl = 0x81F8;
 constexpr GLenum kSeparateSpecularColor = 0x81FA;
 constexpr GLenum kSingleColor = 0x81F9;
-constexpr GLenum kPolygonOffsetPoint = 0x2A01;
-constexpr GLenum kPolygonOffsetLine = 0x2A02;
-constexpr GLenum kPolygonOffsetFill = 0x8037;
 constexpr GLenum kTexture0 = 0x84C0;
 
-int g_vbtableXTerm[2] = {0, 0xfa0};
-int g_vbtableBase[2] = {0, 0xf9c};
+const int g_vbtableXTerm[2] = {0, 0xfa0};
+const int g_vbtableBase[2] = {0, 0xf9c};
+bool drawComplete = true;
 
 unsigned char* Bytes(void* object) { return static_cast<unsigned char*>(object); }
 
 HMODULE RsModule()
 {
     static HMODULE module = GetModuleHandleA("RenderSystem_7c.dll");
-    return module;
-}
-
-HMODULE KernelModule()
-{
-    static HMODULE module = GetModuleHandleA("Kernel_7c.dll");
     return module;
 }
 
@@ -111,49 +123,19 @@ T Sym(HMODULE module, const char* name)
 
 // ---- base Display entry points, called through RenderSystem_7c --------------------------------
 
-using BaseBool = bool(__cdecl*)(void*);
 using BaseInitFn = bool(__cdecl*)(void*, void*);
 using BaseOpenFn = bool(__cdecl*)(void*, const void*, bool);
 using BaseFrameFn = void(__cdecl*)(void*, float);
-using BaseVoidFn = void(__cdecl*)(void*);
-using BasePreOpenFn = bool(__cdecl*)(void*, const void*);
-using BaseInitializeStateFn = bool(__cdecl*)(void*, void*, bool, bool, const void*);
 
 BaseInitFn BaseInit() { static auto fn = Sym<BaseInitFn>(RsModule(), "?Init@Display@Jet@@UAA_NPAVOS@2@@Z"); return fn; }
 BaseOpenFn BaseOpen() { static auto fn = Sym<BaseOpenFn>(RsModule(), "?Open@Display@Jet@@UAA_NPBVOptions@2@_N@Z"); return fn; }
 BaseFrameFn BaseBeginFrame() { static auto fn = Sym<BaseFrameFn>(RsModule(), "?BeginFrame@Display@Jet@@UAAXM@Z"); return fn; }
 BaseFrameFn BaseEndFrame() { static auto fn = Sym<BaseFrameFn>(RsModule(), "?EndFrame@Display@Jet@@UAAXM@Z"); return fn; }
-BaseVoidFn BaseShutdown() { static auto fn = Sym<BaseVoidFn>(RsModule(), "?Shutdown@Display@Jet@@UAAXXZ"); return fn; }
-BasePreOpenFn BasePreOpen() { static auto fn = Sym<BasePreOpenFn>(RsModule(), "?PreOpen@Display@Jet@@MAA_NPBVOptions@2@@Z"); return fn; }
-BaseInitializeStateFn InitializeState()
-{
-    static auto fn = Sym<BaseInitializeStateFn>(RsModule(),
-        "?InitializeState@Display@Jet@@MAA_NAAUDisplayContext@12@_N1PBVOptions@2@@Z");
-    return fn;
-}
-BaseVoidFn DisplayDtor() { static auto fn = Sym<BaseVoidFn>(RsModule(), "??1Display@Jet@@MAE@XZ"); return fn; }
+using Jet::VCall;
+using Jet::VertexBufferManager;
+using StreamEntry = VertexBufferManager::StreamEntry;
 
-// ---- renderer state -------------------------------------------------------------------------
-
-struct RendererState {
-    void* self;
-    DisplayInterfaceWGL* iface;
-    void* bufferManager;
-    const void* options;
-    bool initialized;
-    bool shutdown;
-    bool destroyed;
-    bool inFrame;
-    unsigned frame;
-};
-
-RendererState g_state;
-
-RendererState& State(void* self)
-{
-    g_state.self = self;
-    return g_state;
-}
+VertexBufferManager* Buffers(void* self) { return Field<VertexBufferManager*>(self, 0x20c); }
 
 DisplayInterfaceWGL* Interface(void* self)
 {
@@ -172,7 +154,7 @@ GLenum BlendSrc(int f)
     case 4: return GL_SRC_ALPHA;
     case 5: return GL_ONE_MINUS_SRC_ALPHA;
     case 6: return GL_DST_ALPHA;
-    case 7: return GL_ZERO;  // 61388: both factor tables leave this entry zero.
+    case 7: return GL_ONE_MINUS_DST_ALPHA;
     case 8: return GL_SRC_ALPHA_SATURATE;
     default: return GL_ONE;
     }
@@ -188,6 +170,7 @@ GLenum BlendDst(int f)
     case 4: return GL_SRC_ALPHA;
     case 5: return GL_ONE_MINUS_SRC_ALPHA;
     case 6: return GL_DST_ALPHA;
+    case 7: return GL_ONE_MINUS_DST_ALPHA;
     default: return GL_ZERO;
     }
 }
@@ -242,7 +225,7 @@ GLenum Primitive(int primitive)
     }
 }
 
-GLenum StencilOperation(int op)
+GLenum StencilOperation(void* self, int op)
 {
     switch (op) {
     case 0: return GL_KEEP;
@@ -250,152 +233,47 @@ GLenum StencilOperation(int op)
     case 2: return GL_REPLACE;
     case 3: return GL_INCR;
     case 4: return GL_DECR;
-    case 5: return GL_INVERT;
-    case 6: return 0x8507;  // GL_INCR_WRAP
-    case 7: return 0x8508;  // GL_DECR_WRAP
+    case 5: return Field<bool>(self, 0xf49) ? 0x8507 : GL_INCR;
+    case 6: return Field<bool>(self, 0xf49) ? 0x8508 : GL_DECR;
+    case 7: return GL_INVERT;
     default: return GL_KEEP;
     }
 }
 
-void SetMatrixMode(GLenum mode)
-{
-    glMatrixMode(mode);
-}
-
-
-// ---- static buffers and their manager --------------------------------------------------------
-
-using RoglStaticBuffer = GL::StaticBufferOpenGL;
-
-RoglStaticBuffer* AsBuffer(const void* buffer)
-{
-    return const_cast<RoglStaticBuffer*>(static_cast<const RoglStaticBuffer*>(buffer));
-}
-
-void* NewStaticBuffer(unsigned count, unsigned stride)
-{
-    void* memory = Jet::Alloc::New(sizeof(RoglStaticBuffer));
-    if (!memory) return nullptr;
-    return ::new (memory) RoglStaticBuffer(count, stride);
-}
-
-extern "C" void* __cdecl SlotAllocStaticVertex(void*, unsigned count, unsigned stride)
-{
-    return NewStaticBuffer(count, stride);
-}
-
-extern "C" void* __cdecl SlotAllocStaticIndex(void*, unsigned count, bool wide)
-{
-    return NewStaticBuffer(count, wide ? 4u : 2u);
-}
-
-// Trainz allocates directly through the manager as well as through the display.
-void* g_bufferVtable[23];
-
-// VertexBufferManager's slot 0 is a virtual destructor: RenderSystem_7c calls it thiscall.
-void* __fastcall BufferDelete(void* self, void*, unsigned)
-{
-    if (g_state.bufferManager == self) g_state.bufferManager = nullptr;
-    if (self) Jet::Alloc::Delete(self);
-    return self;
-}
-
-bool __cdecl BufferInitialize(void* self, void* display, const void*)
-{
-    Field<void*>(self, 4) = display;
-    return true;
-}
-
-bool __cdecl BufferUploadVertex(void*, void*, void* buffer, const void* data, unsigned count, bool force,
-                                unsigned* out, void*)
-{
-    if (!buffer) return false;
-    if (out) *out = 0;
-    return AsBuffer(buffer)->Upload(data, count, force);
-}
-
-int __cdecl BufferUploadIndex(void*, void* buffer, const void* data, unsigned count, bool force, unsigned*)
-{
-    return buffer && AsBuffer(buffer)->Upload(data, count, force) ? 0 : -1;
-}
-
-void __cdecl BufferVoid(void*) {}
-int __cdecl BufferZero() { return 0; }
-
-void BuildBufferVtable()
-{
-    static bool built = false;
-    if (built) return;
-    built = true;
-    for (void*& slot : g_bufferVtable) slot = reinterpret_cast<void*>(&BufferZero);
-    g_bufferVtable[0] = reinterpret_cast<void*>(&BufferDelete);
-    g_bufferVtable[1] = reinterpret_cast<void*>(&BufferInitialize);
-    g_bufferVtable[4] = reinterpret_cast<void*>(&BufferVoid);
-    g_bufferVtable[5] = reinterpret_cast<void*>(&SlotAllocStaticVertex);
-    g_bufferVtable[6] = reinterpret_cast<void*>(&SlotAllocStaticIndex);
-    g_bufferVtable[8] = reinterpret_cast<void*>(&BufferUploadVertex);
-    g_bufferVtable[11] = reinterpret_cast<void*>(&BufferUploadIndex);
-    g_bufferVtable[14] = reinterpret_cast<void*>(&BufferVoid);
-    g_bufferVtable[15] = reinterpret_cast<void*>(&BufferVoid);
-    g_bufferVtable[16] = reinterpret_cast<void*>(&BufferVoid);
-    g_bufferVtable[17] = reinterpret_cast<void*>(&BufferVoid);
-    g_bufferVtable[18] = reinterpret_cast<void*>(&BufferVoid);
-    g_bufferVtable[20] = reinterpret_cast<void*>(&BufferVoid);
-}
-
-void* CreateBufferManager(void* self)
-{
-    BuildBufferVtable();
-    auto* manager = static_cast<unsigned char*>(Jet::Alloc::New(0x78));
-    if (!manager) return nullptr;
-    std::memset(manager, 0, 0x78);
-    *reinterpret_cast<void**>(manager) = g_bufferVtable;
-    Field<void*>(manager, 4) = self;
-    // The base class' dynamic-buffer defaults (0x108000 / 0xffff) are not needed by the client-array
-    // backend, but keeping them makes the layouts of the statistics structs sane.
-    Field<unsigned>(manager, 8) = 0x108000;
-    Field<unsigned>(manager, 0xc) = 0xffff;
-    return manager;
-}
-
-// ---- vertex arrays --------------------------------------------------------------------------
-
-struct StreamEntry {
-    const void* data;
-    const Jet::StaticBuffer* buffer;
-    unsigned char dirty;
-};
-
-const void* StreamData(const StreamEntry& entry)
-{
-    if (entry.data) return entry.data;
-    if (!entry.buffer) return nullptr;
-    return AsBuffer(entry.buffer)->data;
-}
-
 using VertexType = Jet::VertexType;
 
-unsigned ItemMask(int type, bool builtin)
+unsigned ItemMask(int type)
 {
     if (type >= 15) return 1u << (type - 7); // UV0..7, then Attrib0..15
-    if (builtin && type >= 5 && type <= 10) return type == 10 ? 0x400000 : 0x20000;
     static constexpr unsigned masks[]{0, 1, 4, 8, 2, 0x20000, 16, 16, 16, 16, 16, 16, 16, 16, 32};
     return masks[type];
 }
 
 unsigned ArrayMask(const VertexType* type)
 {
-    const int id = type->GetVertexTypeID();
-    // Three built-in layouts differ from RenderSystem's recipe (0x28ca4).
-    if (id == 6) return 0x20005;
-    if (id == 58) return 0x705;
-    if (id == 59) return 0xf0d;
+    // 0x8460 selects built-ins by ID, even on an empty or modified vertex declaration.
+    static constexpr unsigned builtin[] = {
+        0x1, 0x1, 0x3, 0x5, 0x101, 0x20003, 0x20005, 0x420003, 0x420003,
+        0x420005, 0x420003, 0x420003, 0x420003, 0x420003, 0x420005, 0x420005, 0x420005, 0x420005,
+        0x103, 0x105, 0x107, 0x20103, 0x420103, 0x420105, 0x420107, 0x420103, 0x420103,
+        0x420103, 0x420103, 0x420105, 0x420105, 0x420105, 0x420105, 0x20105, 0x303, 0x305,
+        0x20303, 0x20305, 0x20101, 0x100103, 0x100107, 0x80303, 0xa0103, 0xa0303, 0x480103,
+        0x4a0103, 0x420303, 0x420305, 0x420303, 0x420303, 0x420303, 0x420303, 0x420305, 0x420305,
+        0x420305, 0x420305, 0x70100, 0x305, 0x705, 0xf0d, 0x705, 0xf0d, 0xf05,
+        0x100001, 0x1100001, 0x5100001, 0x15100001, 0x55100001, 0x720001, 0x3720001, 0xf720001, 0x3f720001,
+        0xff720001, 0x1100001, 0x5140001, 0x15140001, 0x55140001, 0x3720001, 0xf7e0001, 0x3f7e0001, 0xff7e0001,
+        0x1100001, 0x5100001, 0x15100001, 0x55100001, 0x3720001, 0xf720001, 0x3f720001, 0xff720001, 0x100001,
+        0x140001, 0x140001, 0x140001, 0x720001, 0x7e0001, 0x7e0001, 0x7e0001, 0x103, 0x105,
+    };
+    static_assert(sizeof builtin / sizeof *builtin == 99);
+    const unsigned id = type->GetVertexTypeID();
+    if (id < 99) return builtin[id];
     unsigned mask = 0;
     const auto* streams = type->GetStreamList();
     const unsigned count = type->GetNumStreams();
     for (unsigned s = 0; s < count; ++s)
         for (unsigned i = 0; i < streams[s].count; ++i)
-            mask |= ItemMask(streams[s].items[i].type, id < 99);
+            mask |= ItemMask(streams[s].items[i].type);
     return mask;
 }
 
@@ -413,7 +291,7 @@ void ClientUnit(void* context, unsigned unit)
     active = unit;
 }
 
-void SetArrays(void* context, unsigned mask)
+void SetClientArrays(void* context, unsigned mask)
 {
     auto& enabled = Field<unsigned>(context, 0x2a8);
     const unsigned changed = enabled ^ mask;
@@ -425,24 +303,25 @@ void SetArrays(void* context, unsigned mask)
     toggle(1, GL_VERTEX_ARRAY);
     toggle(2, GL_NORMAL_ARRAY);
     toggle(4, GL_COLOR_ARRAY);
-    toggle(8, 0x845e); // SECONDARY_COLOR_ARRAY_EXT
-    for (unsigned i = 0; i < 8 && (changed & 0xff00); ++i) {
+    if (GL::ext.SecondaryColorPointer) toggle(8, 0x845e);
+    for (unsigned i = 0; GL::ext.ClientActiveTexture && i < 8 && (changed & 0xff00); ++i) {
         if (!(changed & (0x100u << i))) continue;
         ClientUnit(context, i);
         toggle(0x100u << i, GL_TEXTURE_COORD_ARRAY);
     }
+    if (!GL::ext.EnableVertexAttribArray || !GL::ext.DisableVertexAttribArray) return;
     for (unsigned bits = changed >> 16, i = 0; bits; ++i, bits >>= 1)
         if (bits & 1) (mask & (0x10000u << i) ? GL::ext.EnableVertexAttribArray : GL::ext.DisableVertexAttribArray)(i);
 }
 
-void BindStream(void* context, const VertexType::Stream& stream, const unsigned char* data, int id, bool generic)
+void BindPointers(void* context, const VertexType::Stream& stream, const void* data, int id, bool generic)
 {
     if (id == 62) return; // VT_TBt4 only changes the enabled arrays (0x1da2d).
     const unsigned stride = id == 6 ? 20 : stream.stride;
     for (unsigned i = 0; i < stream.count; ++i) {
         const auto& item = stream.items[i];
         const int type = id == 6 && item.type == 4 ? 2 : item.type;
-        const auto* at = data + item.offset;
+        const void* at = reinterpret_cast<const void*>(reinterpret_cast<uintptr_t>(data) + item.offset);
         const int count = item.dataType == 8 ? item.count * 4 : item.count;
         switch (type) {
         case 1: glVertexPointer(count, GL_FLOAT, stride, at); break;
@@ -462,242 +341,121 @@ void BindStream(void* context, const VertexType::Stream& stream, const unsigned 
             } else if (generic && ((type >= 5 && type <= 13) || type >= 23)) {
                 const GLuint index = type >= 23 ? type - 23 : type == 10 ? 6 : 1;
                 const GLenum format = item.dataType == 8 ? GL_UNSIGNED_BYTE : GL_BYTE + item.dataType - 1;
-                GL::ext.VertexAttribPointer(index, count, format, item.flag, stride, at);
+                GL::BindVertexAttribute(index, count, format, item.flag, stride, at);
             }
         }
     }
 }
 
-bool BindStreams(void* self, const VertexType* type, const StreamEntry* entries, unsigned count)
+}  // namespace
+
+void Jet::GL::SetArrays(void* context, unsigned mask)
 {
-    if (!type || !entries || !count || count > type->GetNumStreams()) return false;
+    SetClientArrays(context, mask);
+}
+
+bool Jet::GL::BindStream(void* self, const VertexType* type, unsigned stream, const void* data, bool enable)
+{
+    if (!type || stream >= type->GetNumStreams()) return false;
     auto* context = Field<void*>(self, 0x54);
     const auto* streams = type->GetStreamList();
     const int id = type->GetVertexTypeID();
     const bool generic = id < 99 || (type->GetApiFlags() & 0x80000000u);
     unsigned mask = type->GetApiData();
     if (!mask) mask = ArrayMask(type);
-    if ((mask >> 16) && (!GL::ext.VertexAttribPointer || !GL::ext.EnableVertexAttribArray ||
+    if ((mask >> 16) && (!GL::HasVertexAttributePointer() || !GL::ext.EnableVertexAttribArray ||
                          !GL::ext.DisableVertexAttribArray)) return false;
     if ((mask & 8) && !GL::ext.SecondaryColorPointer) return false;
     if ((mask & 0xff00) && !GL::ext.ClientActiveTexture) return false;
-    for (unsigned s = 0; s < count; ++s) {
-        const auto* data = static_cast<const unsigned char*>(StreamData(entries[s]));
-        if (!data) return false;
-        BindStream(context, streams[s], data, id, generic);
-    }
-    SetArrays(context, mask);
+    BindPointers(context, streams[stream], data, id, generic);
+    if (enable) SetArrays(context, mask);
     return true;
 }
 
-void DrawElementBatch(void* self, const VertexType* type, const StreamEntry& stream,
-                      const void* indices, const Jet::StaticBuffer* indexBuffer, unsigned count, int primitive)
+Jet::DisplayInterfaceWGL* Jet::GL::EnsureInterface(void* self)
 {
-    if (!indices && indexBuffer) indices = AsBuffer(indexBuffer)->data;
-    if (count && indices && BindStreams(self, type, &stream, 1))
-        glDrawElements(Primitive(primitive), count, GL_UNSIGNED_SHORT, indices);
-}
-
-// ---- display descriptor ---------------------------------------------------------------------
-
-struct DescriptorAccess : Jet::DisplayDescriptorOpenGL {
-    void SetFallback()
-    {
-        const Jet::PString api("OpenGL");
-        const Jet::PString version("1.1");
-        const Jet::PString vendor("OpenGL");
-        const Jet::PString card("OpenGL");
-        SetData(api, version, vendor, card, 1.1f);
-    }
-};
-
-// ---- display interface ----------------------------------------------------------------------
-
-void UpdateDescriptorContext(void* self, DisplayInterfaceWGL* iface)
-{
-    auto* descriptor = reinterpret_cast<Jet::DisplayDescriptorOpenGL*>(Bytes(self) + kDescriptorOffset);
-    auto* context = new Jet::ContextDescriptorOpenGLWGL();
-    context->SetContext(iface ? iface->DeviceContext() : nullptr, iface ? iface->RenderContext() : nullptr);
-    Field<Jet::ContextDescriptorOpenGL*>(descriptor, 0x1c) = context;
-}
-
-DisplayInterfaceWGL* EnsureInterface(void* self)
-{
-    if (DisplayInterfaceWGL* existing = Interface(self)) return existing;
-    auto* window = Field<Jet::Window*>(self, 0x40);
-    if (!window) return nullptr;
-    HWND hwnd = window->Handle();
-    if (!hwnd) return nullptr;
-    auto* iface = new DisplayInterfaceWGL();
-    if (!iface->Create(hwnd, 32, 24, 8, 8, false)) {
-        if (!iface->Create(hwnd, 16, 24, 8, 0, false)) {
-            delete iface;
-            return nullptr;
-        }
-    }
-    Field<DisplayInterfaceWGL*>(self, 0xf00) = iface;
-    g_state.iface = iface;
-    UpdateDescriptorContext(self, iface);
+    auto& iface = Field<DisplayInterfaceWGL*>(self, 0xf00);
+    if (!iface) iface = VCall<DisplayInterfaceWGL*>(self, 0x274, Field<OS*>(self, 0x44), Field<Window*>(self, 0x40));
     return iface;
 }
 
-void ApplyDefaults(void* self)
+namespace {
+// The corresponding retail slots share the same single RET (RVA 7730).
+void __cdecl SlotIgnored(void*) {}
+
+bool __cdecl SlotInit(void* self, Jet::OS* os)
 {
+    if (!BaseInit()(self, os)) return false;
+    if (Interface(self)) return true;
+    auto* iface = GL::EnsureInterface(self);
+    return iface && iface->LoadLibraryGL(os->GetOptions());
+}
+
+// XTerm's 0xb8c0 normalizes the base result to bool; Win32's interface factory is absent there.
+bool __cdecl SlotInitXTerm(void* self, Jet::OS* os) { return SlotInit(self, os); }
+
+bool __cdecl SlotOpen(void* self, const Jet::Options* options, bool select)
+{
+    if (options->Get("noDrawComplete")) drawComplete = false;
+    Field<unsigned long>(self, 0xf74) = Jet::Thread::GetCurrentId();
+    VCall<void>(self, 0x260, options);
+    if (!BaseOpen()(self, options, select)) return false;
     auto* iface = Interface(self);
-    const int width = Field<int>(self, 0x28c);
-    const int height = Field<int>(self, 0x290);
-    glViewport(0, 0, width > 0 ? width : (iface ? iface->width : 1),
-               height > 0 ? height : (iface ? iface->height : 1));
-    glEnable(GL_DEPTH_TEST);
-    glDepthFunc(GL_LEQUAL);
-    glDepthMask(GL_TRUE);
-    glDisable(GL_CULL_FACE);
-    glCullFace(GL_BACK);
-    glFrontFace(GL_CCW);
-    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-    glDisable(GL_BLEND);
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    if (GL::ext.BlendEquation) GL::ext.BlendEquation(kFuncAdd);
-    glDisable(GL_ALPHA_TEST);
-    glAlphaFunc(GL_GREATER, 0.0f);
-    glDisable(GL_LIGHTING);
-    glDisable(GL_FOG);
-    glDisable(GL_SCISSOR_TEST);
-    glDisable(GL_STENCIL_TEST);
-    glMatrixMode(GL_MODELVIEW);
-    glLoadIdentity();
-    glMatrixMode(GL_PROJECTION);
-    glLoadIdentity();
-    glMatrixMode(GL_MODELVIEW);
+    if (!iface || !iface->AttachWindow() || !iface->InitializeExtensions(options) ||
+        !GL::InitializeContext(self, options)) return false;
+    if (Field<bool>(self, 0xf0c)) {
+        auto& sync = Field<int>(self, 0xf10);
+        if (options->Get("vSync", sync, sync)) {
+            Jet::String value;
+            options->Get("vSync", value);
+            if (!value.Length()) sync = 1;
+            iface->SetVsync(sync);
+        }
+    }
+    Field<Jet::DisplayDescriptorOpenGL>(self, kDescriptorOffset).Initialize(iface);
+    static_cast<Jet::Display*>(self)->SetPolygonOffset(-1.0f, -2.0f);
+    return true;
+}
+
+void InitializeDefaults(void* self)
+{
     const GLfloat black[4]{};
     glLightfv(GL_LIGHT0, GL_DIFFUSE, black);
     glLightfv(GL_LIGHT0, GL_SPECULAR, black);
+    const GLuint white = ~0u;
+    auto& flat = Field<GLuint>(self, 0xf14);
+    glGenTextures(1, &flat);
+    glBindTexture(GL_TEXTURE_2D, flat);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, 1, 1, 0, GL_RGB, GL_UNSIGNED_BYTE, &white);
+    auto& cube = Field<GLuint>(self, 0xf18);
+    glGenTextures(1, &cube);
+    glBindTexture(0x8513, cube);
+    for (unsigned i = 0; i < 6; ++i)
+        glTexImage2D(0x8515 + i, 0, GL_RGB, 1, 1, 0, GL_RGB, GL_UNSIGNED_BYTE, &white);
 }
 
-// ---- vtable slots ----------------------------------------------------------------------------
-
-extern "C" int __cdecl SlotZero() { return 0; }
-extern "C" bool __cdecl SlotTrue() { return true; }
-extern "C" float __cdecl SlotOne() { return 1.0f; }
-extern "C" void __cdecl SlotVoid(void*) {}
-
-extern "C" bool __cdecl SlotInit(void* self, void* os)
+bool __cdecl SlotOpenXTerm(void* self, const Jet::Options* options, bool)
 {
-    if (auto fn = BaseInit()) {
-        if (!fn(self, os)) return false;
-    }
-    return true;
+    return SlotOpen(self, options, true);
 }
 
-extern "C" void __cdecl SlotShutdown(void* self)
+void __cdecl SlotBeginFrame(void* self, float delta)
 {
-    if (g_state.shutdown) return;
-    g_state.shutdown = true;
-    if (Field<void*>(self, 0xf38)) static_cast<Jet::Display*>(self)->SetRenderTarget(nullptr, 0);
-    if (g_state.initialized) {
-        if (auto fn = BaseShutdown()) fn(self);
-    }
-    GL::ReleaseContext(self);
-    if (auto* iface = Interface(self)) {
-        iface->Destroy();
-        delete iface;
-        Field<void*>(self, 0xf00) = nullptr;
-        g_state.iface = nullptr;
-    }
+    BaseBeginFrame()(self, delta);
+    Buffers(self)->ResetDynamicBufferForReuse();
+    if (Field<bool>(self, 0x294) && Field<unsigned>(self, 0x3c) > 1) Interface(self)->SwapBuffers();
 }
 
-bool InitializeDevice(void* self)
+void __cdecl SlotEndFrame(void* self, float delta)
 {
-    if (g_state.initialized) return true;
-    auto init = InitializeState();
-    if (!init || !GL::InitializeContext(self)) return false;
-    auto* context = Field<void*>(self, 0x58);
-    g_state.initialized = init(self, context, true, true, g_state.options);
-    return g_state.initialized;
-}
-
-extern "C" bool __cdecl SlotOpen(void* self, const void* options, bool select)
-{
-    g_state.options = options;
-    bool opened = false;
-    if (auto fn = BaseOpen()) opened = fn(self, options, select);
-    if (!opened) return false;
-    if (!EnsureInterface(self)) return false;
-    // Display::Open creates the host window after PreOpen; initialize after it exists.
-    if (!InitializeDevice(self)) return false;
-    ApplyDefaults(self);
-    return true;
-}
-
-extern "C" void __cdecl SlotBeginFrame(void* self, float delta)
-{
-    if (auto fn = BaseBeginFrame()) fn(self, delta);
-    if (auto* iface = Interface(self)) iface->MakeCurrent();
-    g_state.inFrame = true;
-    ++g_state.frame;
-}
-
-extern "C" void __cdecl SlotEndFrame(void* self, float delta)
-{
-    if (auto fn = BaseEndFrame()) fn(self, delta);
-    g_state.inFrame = false;
-    if (auto* iface = Interface(self)) {
-        iface->MakeCurrent();
-        iface->SwapBuffers();
-    }
+    BaseEndFrame()(self, delta);
+    if (!Field<bool>(self, 0x294)) Interface(self)->SwapBuffers();
 }
 
 extern "C" const char* __cdecl SlotName(void*) { return "OpenGL"; }
-extern "C" const char* __cdecl SlotApi(void*) { return "OpenGL"; }
-
-extern "C" unsigned char __cdecl SlotExtension(void* self, int id)
-{
-    switch (id) {
-    case 0: return 1;  // D_MULTI_TEXTURE
-    case 1: case 4: return Field<bool>(self, 0xf3d);
-    case 2: case 3: return Field<bool>(self, 0xf3e);
-    case 5: return GL::ext.GenerateMipmap != nullptr;  // D_AUTOMIP
-    case 6: case 7: return 0;  // alpha to coverage
-    case 8: return 0;  // render to texture
-    case 9: return 0;  // depth texture
-    case 10: return 1;  // stencil buffer
-    case 11: return 0;  // depth-stencil
-    case 12: return GL::ext.StencilOpSeparate != nullptr;  // two-sided stencil
-    case 13: return 0;
-    case 14: return 1;  // object-space texgen
-    case 15: return 0;  // save buffers
-    case 16: return GL::IsSupported("GL_NV_depth_clamp") ? 1 : 0;
-    case 17: case 18: case 19: case 20: case 21: case 22: case 23: case 24: case 25: return 0;
-    case 26: return 1;  // sphere mapping
-    case 27: return 1;  // cube mapping
-    case 28: return Field<bool>(self, 0xf58);
-    case 29: return 0;  // hardware vertex processing
-    case 30: return 0;  // vertex buffers (client arrays are used)
-    case 31: return 0;  // concurrent contexts
-    default: return 0;
-    }
-}
-
-extern "C" float __cdecl SlotMaxAnisotropy(void*)
-{
-    if (!GL::IsSupported("GL_EXT_texture_filter_anisotropic")) return 1.0f;
-    GLfloat value = 1.0f;
-    glGetFloatv(kMaxTextureMaxAnisotropy, &value);
-    return value < 1.0f ? 1.0f : value;
-}
-
-extern "C" float __cdecl SlotTexelOffset(void*) { return 0.0f; }
-extern "C" float __cdecl SlotGamma(void* self) { return Field<float>(self, 0xf20); }
-
-extern "C" void __cdecl SlotSetGamma(void* self, float gamma)
-{
-    if (gamma < 1.0f) gamma = 1.0f;
-    Field<float>(self, 0xf20) = gamma;
-}
-
 extern "C" void __cdecl SlotClear(void* self, unsigned mask)
 {
-    (void)self;
+    if (!Field<bool>(self, 0xf1c)) mask &= ~4u;
     GLbitfield bits = 0;
     if (mask & 1) bits |= GL_COLOR_BUFFER_BIT;
     if (mask & 2) bits |= GL_DEPTH_BUFFER_BIT;
@@ -710,8 +468,14 @@ extern "C" void __cdecl SlotClearColor(void*, const Jet::Color* color)
     if (color) glClearColor(color->r, color->g, color->b, color->a);
 }
 
-extern "C" void __cdecl SlotClearDepth(void*, float depth) { glClearDepth(depth); }
-extern "C" void __cdecl SlotClearStencil(void*, long stencil) { glClearStencil(stencil); }
+void __cdecl SlotClearDepth(void*, float depth)
+{
+    glClearDepth(depth > 0 ? (depth > 1 ? 1 : depth) : 0);
+}
+void __cdecl SlotClearStencil(void* self, long stencil)
+{
+    if (Field<bool>(self, 0xf1c)) glClearStencil(stencil);
+}
 
 extern "C" void __cdecl SlotViewport(void*, const Jet::Rect* rect)
 {
@@ -729,12 +493,15 @@ extern "C" void __cdecl SlotScissorMode(void*, bool on)
     else glDisable(GL_SCISSOR_TEST);
 }
 
-extern "C" void __cdecl SlotMask(void*, int kind, unsigned value)
+void __cdecl SlotMask(void* self, int kind, unsigned value)
 {
     if (kind == 1) {
         glColorMask(value & 1, (value >> 1) & 1, (value >> 2) & 1, (value >> 3) & 1);
     } else if (kind == 2) {
         glDepthMask(value != 0);
+    } else if (kind == 4 && Field<bool>(self, 0xf1c)) {
+        if (GL::ext.ActiveStencilFace) GL::ext.ActiveStencilFace(GL_FRONT);
+        glStencilMask(value);
     }
 }
 
@@ -755,44 +522,46 @@ extern "C" void __cdecl SlotDepthClamp(void*, bool on)
 
 extern "C" bool __cdecl SlotStencilTest(void* self, bool on, bool twoSided)
 {
-    (void)self;
-    (void)twoSided;
+    if (!Field<bool>(self, 0xf1c)) return false;
     if (on) glEnable(GL_STENCIL_TEST);
     else glDisable(GL_STENCIL_TEST);
+    if (Field<bool>(self, 0xf1d)) {
+        if (on && twoSided) glEnable(0x8910);
+        else glDisable(0x8910);
+    }
     return true;
 }
 
-extern "C" void __cdecl SlotStencilMask(void*, int face, unsigned mask)
+bool SelectStencilFace(void* self, int face)
 {
-    if (face == 0) {
-        glStencilMask(mask);
-    } else if (GL::ext.StencilMaskSeparate) {
-        GL::ext.StencilMaskSeparate(GL_BACK, mask);
-    }
+    if (!Field<bool>(self, 0xf1c)) return false;
+    if (GL::ext.ActiveStencilFace) GL::ext.ActiveStencilFace(face ? GL_BACK : GL_FRONT);
+    return true;
 }
 
-extern "C" void __cdecl SlotStencilFunction(void*, int face, int function, int reference, unsigned mask)
+void __cdecl SlotStencilMask(void* self, int face, unsigned mask)
 {
-    const GLenum side = face == 0 ? GL_FRONT : GL_BACK;
-    if (GL::ext.StencilFuncSeparate) GL::ext.StencilFuncSeparate(side, DepthFunction(function), reference, mask);
-    else glStencilFunc(DepthFunction(function), reference, mask);
+    if (SelectStencilFace(self, face)) glStencilMask(mask);
 }
 
-extern "C" void __cdecl SlotStencilOperation(void*, int face, int fail, int depthFail, int pass)
+void __cdecl SlotStencilFunction(void* self, int face, int function, int reference, unsigned mask)
 {
-    const GLenum side = face == 0 ? GL_FRONT : GL_BACK;
-    if (GL::ext.StencilOpSeparate) {
-        GL::ext.StencilOpSeparate(side, StencilOperation(fail), StencilOperation(depthFail), StencilOperation(pass));
-    } else {
-        glStencilOp(StencilOperation(fail), StencilOperation(depthFail), StencilOperation(pass));
+    if (SelectStencilFace(self, face)) glStencilFunc(DepthFunction(function), reference, mask);
+}
+
+void __cdecl SlotStencilOperation(void* self, int face, int fail, int depthFail, int pass)
+{
+    if (SelectStencilFace(self, face)) {
+        glStencilOp(StencilOperation(self, fail), StencilOperation(self, depthFail), StencilOperation(self, pass));
     }
 }
 
 extern "C" void __cdecl SlotStencilSetup(void* self, int face, int function, int reference, unsigned mask, int fail,
                                          int depthFail, int pass)
 {
-    SlotStencilFunction(self, face, function, reference, mask);
-    SlotStencilOperation(self, face, fail, depthFail, pass);
+    if (!SelectStencilFace(self, face)) return;
+    glStencilFunc(DepthFunction(function), reference, mask);
+    glStencilOp(StencilOperation(self, fail), StencilOperation(self, depthFail), StencilOperation(self, pass));
 }
 
 extern "C" void __cdecl SlotCullMode(void*, int mode)
@@ -980,152 +749,165 @@ extern "C" void __cdecl SlotPolygonOffsetMode(void*, int mode, bool on)
         for (GLenum cap : modes) toggle(cap);
 }
 
-extern "C" void __cdecl SlotMatrixIdentity(void* self)
-{
-    SetMatrixMode(GL_MODELVIEW);
-    glLoadIdentity();
-    auto* context = Field<unsigned char*>(self, 0x54);
-    if (context) {
-        float* const matrix = reinterpret_cast<float*>(context + 0x1dc);
-        for (int i = 0; i < 16; ++i) matrix[i] = (i % 5 == 0) ? 1.0f : 0.0f;
-    }
-}
-
-extern "C" void __cdecl SlotLoadModelView(void* self, const Jet::Matrix4* matrix)
-{
-    if (!matrix) return;
-    SetMatrixMode(GL_MODELVIEW);
-    glLoadMatrixf(matrix->m);
-    GL::CopyMatrix(Field<Jet::Matrix4>(Field<void*>(self, 0x54), 0x1dc), *matrix);
-}
-
-extern "C" void __cdecl SlotMatrixLoad(void* self, unsigned mode, const Jet::Matrix4* matrix)
-{
-    // Index 1 is MODELVIEW1_ARB, not the projection matrix.
-    glMatrixMode(mode ? 0x850a : GL_MODELVIEW);
-    glLoadMatrixf(matrix->m);
-    GL::CopyMatrix(Field<Jet::Matrix4>(Field<void*>(self, 0x54), 0x1dc + 64 * mode), *matrix);
-    glMatrixMode(GL_MODELVIEW);
-}
-
-extern "C" void __cdecl SlotMatrixLoadIdentity(void* self, unsigned mode)
-{
-    constexpr Jet::Matrix4 identity{{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}};
-    SlotMatrixLoad(self, mode, &identity);
-}
-
-extern "C" void __cdecl SlotGetProjection(void*, float* out)
-{
-    if (out) glGetFloatv(GL_PROJECTION_MATRIX, out);
-}
-
-extern "C" void __cdecl SlotGetMatrixIndexed(void* self, unsigned index, Jet::Matrix4* out)
-{
-    GL::CopyMatrix(*out, Field<Jet::Matrix4>(Field<void*>(self, 0x54), 0x1dc + 64 * index));
-}
-
-// 0x6c: Display::LoadProjectionMatrix(const Matrix4&) - a whole projection matrix, not the extents of 0x180.
-extern "C" void __cdecl SlotLoadProjectionMatrix(void*, const Jet::Matrix4* matrix)
-{
-    if (!matrix) return;
-    SetMatrixMode(GL_PROJECTION);
-    glLoadMatrixf(matrix->m);
-    SetMatrixMode(GL_MODELVIEW);
-}
-
-extern "C" void __cdecl SlotProjection(void*, float left, float right, float bottom, float top, float nearPlane,
-                                       float farPlane)
-{
-    SetMatrixMode(GL_PROJECTION);
-    glLoadIdentity();
-    if (right == left || top == bottom || farPlane == nearPlane) {
-        glOrtho(-1.0, 1.0, -1.0, 1.0, -1.0, 1.0);
-    } else {
-        glOrtho(left, right, bottom, top, nearPlane, farPlane);
-    }
-    SetMatrixMode(GL_MODELVIEW);
-}
-
-extern "C" void __cdecl SlotPerspective(void*, float width, float height, float nearPlane, float farPlane)
-{
-    if (height <= 0.0f || width <= 0.0f) return;
-    if (farPlane <= nearPlane || nearPlane <= 0.0f) return;
-    SetMatrixMode(GL_PROJECTION);
-    glLoadIdentity();
-    gluPerspective(45.0, static_cast<double>(width) / static_cast<double>(height), nearPlane, farPlane);
-    SetMatrixMode(GL_MODELVIEW);
-}
-
-extern "C" void __cdecl SlotTransitional(void* self, float a, float b, float c, float d, float e, float f, float g)
-{
-    (void)e;
-    (void)f;
-    (void)g;
-    if (a > 0.0f && b > 0.0f) {
-        SlotPerspective(self, a, b, c > 0.0f ? c : 1.0f, d > c ? d : 1000.0f);
-    }
-}
-
-extern "C" void __cdecl SlotLoadProjection(void*, const Jet::Matrix4* matrix)
-{
-    if (!matrix) return;
-    SetMatrixMode(GL_PROJECTION);
-    glLoadMatrixf(matrix->m);
-    SetMatrixMode(GL_MODELVIEW);
-}
-
 extern "C" void* __cdecl SlotCreateTexture(void* self)
 {
     return new Jet::DisplayTextureOpenGL(static_cast<Jet::Display*>(self));
 }
 
-extern "C" void __cdecl SlotDrawUser(void* self, const VertexType* type, int primitive, int,
-                                     const void* vertices, int count)
+using Jet::StaticBuffer;
+const void* BindIndices(VertexBufferManager* manager, const StaticBuffer* buffer, const void* indices,
+                        unsigned count, bool dirty)
 {
-    const StreamEntry entry{vertices};
-    if (count > 0 && BindStreams(self, type, &entry, 1)) glDrawArrays(Primitive(primitive), 0, count);
+    if (!buffer) {
+        GL::UnbindIndices();
+        return indices;
+    }
+    unsigned first;
+    return manager->UploadIndices(buffer, indices, count, dirty, &first);
 }
 
-extern "C" void __cdecl SlotDrawBuffers(void* self, const VertexType* type, int primitive, int,
-                                        const RoglStaticBuffer* vertices, unsigned, unsigned,
-                                        const RoglStaticBuffer* indices, unsigned count, unsigned first,
-                                        unsigned byteOffset)
+bool Failed(const void* offset) { return offset == reinterpret_cast<const void*>(~uintptr_t{}); }
+
+void __cdecl SlotDrawUser(void* self, const VertexType* type, int primitive, int primitives,
+                          const void* vertices, int count)
 {
-    if (!vertices || !vertices->data || !indices) return;
-    const void* start = indices->IndexRange(first, count, byteOffset);
-    if (start) DrawElementBatch(self, type, {nullptr, vertices}, start, nullptr, count, primitive);
+    unsigned first;
+    auto* manager = Buffers(self);
+    if (primitives <= 0 || count <= 0 || !manager->UploadDynamicVertices(type, vertices, count, &first, true)) return;
+    GL::UnbindIndices();
+    glDrawArrays(Primitive(primitive), 0, count);
+    manager->DrawComplete(*type);
 }
 
-extern "C" void __cdecl SlotDrawStatic(void* self, const VertexType* type, int primitive, int, const void* vertices,
-                                       int, const void* indices, unsigned count, const Jet::StaticBuffer* vertexBuffer,
-                                       int, const Jet::StaticBuffer* indexBuffer, int)
+void __cdecl SlotDrawBuffers(void* self, const VertexType*, int primitive, int, const StaticBuffer* vertices,
+                             unsigned, unsigned, const StaticBuffer*, unsigned count, unsigned first, unsigned offset)
 {
-    DrawElementBatch(self, type, {vertices, vertexBuffer}, indices, indexBuffer, count, primitive);
+    glDrawElements(Primitive(primitive), count, GL_UNSIGNED_SHORT, reinterpret_cast<const void*>(offset + first * 2));
+    Buffers(self)->DrawComplete(vertices);
 }
 
-extern "C" void __cdecl SlotDrawDynamic(void* self, const VertexType* type, int primitive, int, const void* vertices,
-                                        int, const void* indices, unsigned count)
+void __cdecl SlotDrawStatic(void* self, const VertexType* type, int primitive, int, const void* vertices,
+                            unsigned size, const void* indices, unsigned count, const StaticBuffer* vertexBuffer,
+                            bool dirty, const StaticBuffer* indexBuffer, bool dirtyIndices)
 {
-    DrawElementBatch(self, type, {vertices}, indices, nullptr, count, primitive);
+    auto* manager = Buffers(self);
+    unsigned first;
+    if (!manager->UploadVertices(type, vertexBuffer, vertices, size, dirty, &first, true)) return;
+    const void* start = BindIndices(manager, indexBuffer, indices, count, dirtyIndices);
+    if (Failed(start)) return;
+    glDrawElements(Primitive(primitive), count, GL_UNSIGNED_SHORT, start);
+    manager->DrawComplete(vertexBuffer);
 }
 
-extern "C" void __cdecl SlotDrawMulti(void* self, const VertexType* type, int primitive, int,
-                                      const StreamEntry* entries, int, const void* indices,
-                                      const Jet::StaticBuffer* indexBuffer, unsigned count, int)
+void __cdecl SlotDrawDynamic(void* self, const VertexType* type, int primitive, int, const void* vertices,
+                             unsigned size, const void* indices, unsigned count)
 {
-    if (!indices && indexBuffer) indices = AsBuffer(indexBuffer)->data;
-    if (type && count && indices && BindStreams(self, type, entries, type->GetNumStreams()))
-        glDrawElements(Primitive(primitive), count, GL_UNSIGNED_SHORT, indices);
+    auto* manager = Buffers(self);
+    unsigned first;
+    if (!manager->UploadDynamicVertices(type, vertices, size, &first, true)) return;
+    const void* start = manager->UploadDynamicIndices(indices, count, &first);
+    if (Failed(start)) return;
+    if (GL::ext.DrawRangeElements)
+        GL::ext.DrawRangeElements(Primitive(primitive), 0, size, count, GL_UNSIGNED_SHORT, start);
+    else
+        glDrawElements(Primitive(primitive), count, GL_UNSIGNED_SHORT, start);
+    manager->DrawComplete(*type);
 }
 
-extern "C" bool __cdecl SlotSetupPass(void* self, const VertexType* type, const StreamEntry* entries, int,
-                                      const Jet::StaticBuffer* buffer, const void* indices, unsigned count, int)
+void __cdecl SlotDrawMulti(void* self, const VertexType* type, int primitive, int, const StreamEntry* entries,
+                           unsigned size, const void* indices, const StaticBuffer* indexBuffer, unsigned count, bool dirty)
 {
-    if (!indices && buffer) indices = AsBuffer(buffer)->data;
-    if (!type || !indices || !BindStreams(self, type, entries, type->GetNumStreams())) return false;
+    auto* manager = Buffers(self);
+    unsigned first;
+    if (!manager->UploadStreams(type, entries, size, &first, true)) return;
+    const void* start = BindIndices(manager, indexBuffer, indices, count, dirty);
+    if (Failed(start)) return;
+    glDrawElements(Primitive(primitive), count, GL_UNSIGNED_SHORT, start);
+    manager->DrawComplete(*type);
+}
+
+// 0xbb10: XTerm emits each position last, after all attributes at the same index.
+void Immediate(const VertexType* type, int primitive, const void* vertices, const void* indices, unsigned count)
+{
+    auto* streams = type->GetStreamList();
+    const unsigned streamCount = type->GetNumStreams();
+    glBegin(Primitive(primitive));
+    for (unsigned i = 0; i < count; ++i) {
+        const unsigned index = indices ? static_cast<const unsigned short*>(indices)[i] : i;
+        const GLfloat* position = nullptr;
+        int components = 0;
+        for (unsigned s = 0; s < streamCount; ++s) {
+            const auto& stream = streams[s];
+            const auto* data = static_cast<const GLubyte*>(vertices) + index * stream.stride;
+            for (unsigned j = 0; j < stream.count; ++j) {
+                const auto& item = stream.items[j];
+                const auto* bytes = data + item.offset;
+                const auto* value = reinterpret_cast<const GLfloat*>(bytes);
+                const int kind = item.type;
+                if (kind == 1) {
+                    position = value;
+                    components = item.count;
+                } else if (kind == 2) glColor4ubv(bytes);
+                else if (kind == 3 && GL::ext.SecondaryColor3ubv) GL::ext.SecondaryColor3ubv(bytes);
+                else if (kind == 4) glNormal3fv(value);
+                else if (kind >= 15 && kind <= 22 && item.count >= 1 && item.count <= 4) {
+                    if (auto set = GL::ext.MultiTexCoord[item.count - 1]) set(kTexture0 + kind - 15, value);
+                } else if ((kind >= 5 && kind <= 13) || kind >= 23) {
+                    const GLuint slot = kind >= 23 ? kind - 23 : kind < 10 ? 1 : 6;
+                    if (item.dataType == 8 && GL::ext.VertexAttrib4Nubv) GL::ext.VertexAttrib4Nubv(slot, bytes);
+                    if (item.dataType == 7 && item.count >= 1 && item.count <= 4)
+                        if (auto set = GL::ext.VertexAttrib[item.count - 1]) set(slot, value);
+                }
+            }
+        }
+        if (components == 2) glVertex2fv(position);
+        if (components == 3) glVertex3fv(position);
+        if (components == 4) glVertex4fv(position);
+    }
+    glEnd();
+}
+
+void __cdecl XTermUser(void* self, const VertexType* type, int primitive, int primitives, const void* data, int count)
+{
+    if (Field<bool>(self, 0xf9d)) SlotDrawUser(self, type, primitive, primitives, data, count);
+    else if (count > 0) Immediate(type, primitive, data, nullptr, count);
+}
+
+void __cdecl XTermStatic(void* self, const VertexType* type, int primitive, int primitives, const void* data,
+                         unsigned size, const void* indices, unsigned count, const StaticBuffer* buffer, bool dirty,
+                         const StaticBuffer* indexBuffer, bool dirtyIndices)
+{
+    if (Field<bool>(self, 0xf9d))
+        SlotDrawStatic(self, type, primitive, primitives, data, size, indices, count, buffer, dirty, indexBuffer, dirtyIndices);
+    else Immediate(type, primitive, data, indices, count);
+}
+
+void __cdecl XTermDynamic(void* self, const VertexType* type, int primitive, int primitives, const void* data,
+                          unsigned size, const void* indices, unsigned count)
+{
+    if (Field<bool>(self, 0xf9d)) SlotDrawDynamic(self, type, primitive, primitives, data, size, indices, count);
+    else Immediate(type, primitive, data, indices, count);
+}
+
+void __cdecl XTermMulti(void* self, const VertexType* type, int primitive, int primitives, const StreamEntry* entries,
+                        unsigned size, const void* indices, const StaticBuffer* buffer, unsigned count, bool dirty)
+{
+    if (Field<bool>(self, 0xf9d)) SlotDrawMulti(self, type, primitive, primitives, entries, size, indices, buffer, count, dirty);
+}
+
+bool __cdecl SlotSetupPass(void* self, const VertexType* type, const StreamEntry* entries, unsigned size,
+                           const StaticBuffer* buffer, const void* indices, unsigned count, bool dirty)
+{
+    auto* manager = Buffers(self);
+    unsigned first;
+    auto& last = Field<const StaticBuffer*>(self, 0xf98);
+    last = nullptr;
+    if (!manager->UploadStreams(type, entries, size, &first, true)) return false;
+    last = entries[0].buffer;
+    auto& start = Field<const void*>(self, 0xf70);
+    start = BindIndices(manager, buffer, indices, count, dirty);
+    if (Failed(start)) return false;
     Field<unsigned>(self, 0xf6c) = count;
-    Field<const void*>(self, 0xf70) = indices;
-    Field<const Jet::StaticBuffer*>(self, 0xf98) = entries[0].buffer;
     return true;
 }
 
@@ -1137,227 +919,154 @@ extern "C" void __cdecl SlotDrawPass(void* self, int primitive, int)
 
 extern "C" bool __cdecl SlotEndPass(void* self)
 {
+    if (drawComplete) Buffers(self)->DrawComplete(Field<const StaticBuffer*>(self, 0xf98));
     Field<const Jet::StaticBuffer*>(self, 0xf98) = nullptr;
     return true;
 }
 
-extern "C" bool __cdecl SlotReadColor(void*, const Jet::Rect* area, void* destination)
+void __cdecl SlotMultisample(void*, bool on)
 {
-    if (!area || !destination) return false;
-    glReadPixels(area->x, area->y, area->w, area->h, 0x80E1 /* GL_BGRA_EXT */, GL_UNSIGNED_BYTE, destination);
-    return true;
+    (on ? glEnable : glDisable)(0x809d);
 }
 
-extern "C" bool __cdecl SlotReadDepth(void*, const Jet::Rect* area, void* destination)
+void __cdecl SlotVertexWeights(void*, bool on)
 {
-    if (!area || !destination) return false;
-    glReadPixels(area->x, area->y, area->w, area->h, GL_DEPTH_COMPONENT, GL_FLOAT, destination);
-    return true;
+    (on ? glEnable : glDisable)(0x8509);
 }
 
-extern "C" void* __cdecl SlotDescriptor(void* self) { return Bytes(self) + kDescriptorOffset; }
-
-extern "C" void* __cdecl SlotCreateShaderLoader(void*)
+void __cdecl SlotAlphaCoverage(void* self, bool on)
 {
-    return CreateShaderLoaderOpenGL();
+    if (!VCall<bool>(self, 0x1c, 6)) return;
+    (on ? glEnable : glDisable)(0x809e);
+    auto& flags = Field<unsigned char>(Field<void*>(self, 0x54), 0xa0);
+    flags = (flags & 0x7f) | (on << 7);
 }
 
-extern "C" void __cdecl SlotCreateVertexType(void* self, int id)
+void __cdecl SlotZBias(void* self, bool on)
 {
-    using Fn = void(__cdecl*)(void*, int);
-    if (auto fn = Sym<Fn>(RsModule(), "?CreateVertexTypeObject@Display@Jet@@MAAXW4VertexTypeID@2@@Z")) fn(self, id);
+    auto& previous = Field<bool>(self, 0x68);
+    if (previous == on) return;
+    previous = on;
+    VCall<void>(self, 0x238, 2, on);
 }
 
-extern "C" bool __cdecl SlotPreOpen(void* self, const void* options)
+const Jet::DisplayDescriptorOpenGL* __cdecl SlotDescriptor(void* self)
 {
-    g_state.options = options;
-    auto fn = BasePreOpen();
-    bool ok = fn ? fn(self, options) : false;
-    if (ok) EnsureInterface(self);
-    return ok;
+    return &Field<Jet::DisplayDescriptorOpenGL>(self, kDescriptorOffset);
 }
-
-extern "C" bool __cdecl SlotSetupVideoFormat(void*, const void*, void*) { return true; }
-
-extern "C" bool __cdecl SlotResetVideoMode(void* self, const void*)
-{
-    auto* words = reinterpret_cast<unsigned*>(Bytes(self) + 0x24c);
-    words[0] = words[1] = words[2] = words[3] = 0;
-    return true;
-}
-
-extern "C" bool __cdecl SlotResetVideoFormat(void* self)
-{
-    auto* words = reinterpret_cast<unsigned*>(Bytes(self) + 0x25c);
-    words[0] = words[1] = words[2] = words[3] = words[4] = words[5] = words[6] = words[7] = 0;
-    return true;
-}
-
-extern "C" bool __cdecl SlotSelectVideoMode(void*, const void*) { return true; }
-extern "C" void __cdecl SlotInitializeFormats(void*, const void*) {}
-
-extern "C" bool __cdecl SlotFinishVideoMode(void* self, const void*)
-{
-    auto* iface = EnsureInterface(self);
-    if (!iface) { return false; }
-    if (!InitializeDevice(self)) return false;
-    Jet::InitializeBufferManager(self);
-    ApplyDefaults(self);
-    return true;
-}
-
-extern "C" void __cdecl SlotFullscreen(bool*) {}
-extern "C" unsigned __cdecl SlotCapability(void* self, int* value)
-{
-    (void)self;
-    (void)value;
-    return 0;
-}
-
-extern "C" bool __cdecl SlotCreateSaveBuffer(void*, unsigned) { return false; }
-
-extern "C" void __cdecl SlotFlushState(void* self)
-{
-    if (g_state.bufferManager) {
-        // Nothing to flush in the client-array backend.
-    }
-    glFlush();
-    (void)self;
-}
-
-extern "C" void __cdecl SlotSwapHint(void*) {}
 
 // ---- plugin instance table and display factory ----------------------------------------------
 
-void* g_pluginStorageXTerm[3];
-void* g_pluginStorageBase[3];
-void** g_pluginVtableXTerm = g_pluginStorageXTerm + 1;
-void** g_pluginVtableBase = g_pluginStorageBase + 1;
+using namespace Jet::DisplayRtti;
+extern const Hierarchy refClass, pluginClass, displayClass, glClass, xClass;
+const Base ref{&typeid(Jet::ReferenceCount), 0, 0, -1, 0, 0x40, &refClass};
+const Base plugin{&typeid(Jet::PluginInstance), 1, 0, -1, 0, 0x40, &pluginClass};
+const Base pluginRef{ref.type, 0, 0, 0, 4, 0x50, &refClass};
+const Base displayRef{ref.type, 0, 0, 4, 4, 0x50, &refClass};
+const Base displayPlugin{plugin.type, 1, 4, -1, 0, 0x40, &pluginClass};
+const Base displayBase{&typeid(Jet::Display), 2, 0, -1, 0, 0x40, &displayClass};
+const Base glBase{&typeid(Jet::DisplayOpenGL), 3, 0, -1, 0, 0x40, &glClass};
+const Base xBase{&typeid(Jet::DisplayOpenGLXTerm), 4, 0, -1, 0, 0x40, &xClass};
+const Base* const refBases[]{&ref};
+const Base* const pluginBases[]{&plugin, &pluginRef};
+const Base* const bases[]{&xBase, &glBase, &displayBase, &displayPlugin, &displayRef};
+const Hierarchy refClass{0, 0, 1, refBases}, pluginClass{0, 0, 2, pluginBases};
+const Hierarchy displayClass{0, 0, 3, bases + 2}, glClass{0, 0, 4, bases + 1}, xClass{0, 0, 5, bases};
+const Locator primary{0, 0, 0, glBase.type, &glClass}, secondary{0, 0xfa0, 4, glBase.type, &glClass};
+const Locator primaryX{0, 0, 0, xBase.type, &xClass}, secondaryX{0, 0xfa4, 4, xBase.type, &xClass};
 
-void __cdecl PluginDeleteThisXTerm(void* pluginBase)
+using Dtor = void(__thiscall*)(void*);
+extern "C" Dtor GlDisplayDtor, GlReferenceDtor;
+extern "C" void (__cdecl* GlDeletePlugin)(void*);
+#pragma comment(linker, "/alternatename:_GlDisplayDtor=__imp_??1Display@Jet@@MAE@XZ")
+#pragma comment(linker, "/alternatename:_GlReferenceDtor=__imp_??1ReferenceCount@Jet@@MAE@XZ")
+#pragma comment(linker, "/alternatename:_GlDeletePlugin=__imp_?DeleteThis@PluginInstance@Jet@@MBAXXZ")
+
+template<unsigned Offset>
+void __cdecl DeleteInstance(unsigned char* base)
 {
-    Jet::DestroyDisplayObject(static_cast<unsigned char*>(pluginBase) - 0xfa4);
+    GlDeletePlugin(base - (Offset - 0x10) - Field<int>(base - 4, 0));
 }
 
-void* __cdecl PluginDeletingDtorXTerm(void* pluginBase, unsigned)
+template<unsigned Offset>
+void* __fastcall DeleteDisplay(unsigned char* base, void*, unsigned flags)
 {
-    Jet::DestroyDisplayObject(static_cast<unsigned char*>(pluginBase) - 0xfa4);
-    return pluginBase;
-}
-
-void __cdecl PluginDeleteThisBase(void* pluginBase)
-{
-    Jet::DestroyDisplayObject(static_cast<unsigned char*>(pluginBase) - 0xfa0);
-}
-
-void* __cdecl PluginDeletingDtorBase(void* pluginBase, unsigned)
-{
-    Jet::DestroyDisplayObject(static_cast<unsigned char*>(pluginBase) - 0xfa0);
-    return pluginBase;
-}
-
-class DisplayFactory : public Jet::PluginFactoryBase<Jet::Display> {
-public:
-    DisplayFactory(const Jet::PString& name, const Jet::UId& id, const Jet::UId& parent, bool xterm)
-        : PluginFactoryBase<Jet::Display>(name, id, parent), xterm(xterm)
-    {
+    using namespace Jet;
+    base -= Field<int>(base - 4, 0);
+    auto* d = base - Offset;
+    if (Field<void*>(d, 0xf38)) reinterpret_cast<Display*>(d)->SetRenderTarget(nullptr, 0);
+    if (auto* manager = Buffers(d)) {
+        auto* plugin = reinterpret_cast<PluginInstance*>(Bytes(manager) + 0x78);
+        static_cast<ReferenceCount*>(plugin)->ReleaseReference();
+        Field<void*>(d, 0x20c) = nullptr;
     }
+    VCall<void>(d, 0x30);
+    auto* iface = Interface(d);
+    const auto rc = wglGetCurrentContext();
+    if (Field<GLuint>(d, 0xf14) && rc && (!iface || rc == iface->RenderContext()))
+        glDeleteTextures(2, &Field<GLuint>(d, 0xf14));
+    delete Field<GLDisplayContext*>(d, 0xf68);
+    delete iface;
+    Field<DisplayDescriptorOpenGL>(d, kDescriptorOffset).~DisplayDescriptorOpenGL();
+    Field<PString>(d, 0xf64).~PString();
+    Field<PString>(d, 0xf60).~PString();
+    GlDisplayDtor(d + 0xf04);
+    GlReferenceDtor(base);
+    if (flags & 1) Alloc::Delete(d);
+    return d;
+}
 
-    Jet::Display* __cdecl CreateInstance() const override
-    {
-        auto* display = static_cast<Jet::Display*>(Jet::CreateDisplayObject(xterm));
-        if (display) {
-            // PluginInstance lives at +0xf98 (XTerm) or +0xf94 (base); Assign writes its factory at +4.
-            this->AssignFactory(reinterpret_cast<Jet::PluginInstance*>(
-                Bytes(display) + (xterm ? 0xf98 : 0xf94)));
-        }
-        return display;
-    }
-
-private:
-    bool xterm;
-};
-
-}  // namespace
-
-// The module's primary and plugin tables.
-void* g_vtableStorage[162];
-void** g_vtable = g_vtableStorage + 1;
-
-namespace {
-
-void BuildTables()
+template<unsigned Offset>
+Table<2> ReferenceTable(const Locator& locator)
 {
-    static bool built = false;
-    if (built) return;
-    built = true;
+    return {&locator, {reinterpret_cast<void*>(&DeleteInstance<Offset>), reinterpret_cast<void*>(&DeleteDisplay<Offset>)}};
+}
 
+Jet::CGShaderLoader* __cdecl SlotCreateShaderLoader(void*) { return CreateShaderLoaderOpenGL(); }
+
+void BuildTable(void** g_vtable, bool xterm)
+{
     auto* base = reinterpret_cast<void**>(GetProcAddress(RsModule(), "??_7Display@Jet@@6B01@@"));
-    for (int i = 0; i < 161; ++i) g_vtable[i] = reinterpret_cast<void*>(&SlotZero);
-    if (base) {
-        std::memcpy(g_vtable, base, 152 * sizeof(void*));
-        g_vtable[-1] = base[-1];  // the local table's RTTI locator
-    }
+    std::memcpy(g_vtable, base, 152 * sizeof(void*));
+    GL::InstallFormatSlots(g_vtable);
+    GL::InstallModeSlots(g_vtable, xterm);
+    GL::InstallDeviceSlots(g_vtable);
+    GL::InstallTransformSlots(g_vtable);
+    GL::InstallReadbackSlots(g_vtable);
+    GL::InstallVertexProgramSlots(g_vtable);
+    GL::InstallTextureCombinerSlots(g_vtable);
 
-    g_vtable[0x00 / 4] = reinterpret_cast<void*>(&SlotInit);
-    g_vtable[0x04 / 4] = reinterpret_cast<void*>(&SlotTrue);
-    g_vtable[0x08 / 4] = reinterpret_cast<void*>(&SlotTrue);
-    g_vtable[0x0c / 4] = reinterpret_cast<void*>(&SlotTrue);
-    g_vtable[0x10 / 4] = reinterpret_cast<void*>(&SlotTrue);
-    g_vtable[0x14 / 4] = reinterpret_cast<void*>(&SlotZero);
+    g_vtable[0x00 / 4] = reinterpret_cast<void*>(xterm ? SlotInitXTerm : SlotInit);
     g_vtable[0x18 / 4] = reinterpret_cast<void*>(&SlotName);
-    g_vtable[0x1c / 4] = reinterpret_cast<void*>(&SlotExtension);
-    g_vtable[0x28 / 4] = reinterpret_cast<void*>(&SlotMaxAnisotropy);
-    g_vtable[0x30 / 4] = reinterpret_cast<void*>(&SlotShutdown);
-    g_vtable[0x34 / 4] = reinterpret_cast<void*>(&SlotOpen);
+    g_vtable[0x34 / 4] = reinterpret_cast<void*>(xterm ? SlotOpenXTerm : SlotOpen);
     g_vtable[0x38 / 4] = reinterpret_cast<void*>(&SlotVertexFormat);
-    g_vtable[0x3c / 4] = reinterpret_cast<void*>(&SlotVoid);
-    g_vtable[0x40 / 4] = reinterpret_cast<void*>(&SlotVoid);
+    g_vtable[0x3c / 4] = g_vtable[0x40 / 4] = reinterpret_cast<void*>(&SlotIgnored);
     g_vtable[0x44 / 4] = reinterpret_cast<void*>(&SlotBeginFrame);
     g_vtable[0x48 / 4] = reinterpret_cast<void*>(&SlotEndFrame);
-    g_vtable[0x50 / 4] = reinterpret_cast<void*>(&SlotMatrixIdentity);
-    g_vtable[0x54 / 4] = reinterpret_cast<void*>(&SlotLoadModelView);
-    g_vtable[0x58 / 4] = reinterpret_cast<void*>(&SlotMatrixLoadIdentity);
-    g_vtable[0x5c / 4] = reinterpret_cast<void*>(&SlotMatrixLoad);
-    g_vtable[0x64 / 4] = reinterpret_cast<void*>(&SlotVoid);
-    g_vtable[0x68 / 4] = reinterpret_cast<void*>(&SlotGetMatrixIndexed);
-    g_vtable[0x6c / 4] = reinterpret_cast<void*>(&SlotLoadProjectionMatrix);
-    g_vtable[0x70 / 4] = reinterpret_cast<void*>(&SlotGetProjection);
+    g_vtable[0x60 / 4] = g_vtable[0x64 / 4] = reinterpret_cast<void*>(&SlotIgnored);
     GL::InstallTextureSlots(g_vtable);
-    g_vtable[0x80 / 4] = reinterpret_cast<void*>(&SlotTexelOffset);
-    g_vtable[0x88 / 4] = reinterpret_cast<void*>(&SlotZero);
-    g_vtable[0x8c / 4] = reinterpret_cast<void*>(&SlotCapability);
     g_vtable[0x94 / 4] = reinterpret_cast<void*>(&SlotEndLightingUpdate);
     g_vtable[0x98 / 4] = reinterpret_cast<void*>(&SlotCreateTexture);
     g_vtable[0xd0 / 4] = reinterpret_cast<void*>(&SlotClear);
-    g_vtable[0xd4 / 4] = reinterpret_cast<void*>(&SlotReadColor);
-    g_vtable[0xd8 / 4] = reinterpret_cast<void*>(&SlotReadDepth);
-    g_vtable[0xdc / 4] = reinterpret_cast<void*>(&SlotCreateSaveBuffer);
-    g_vtable[0xe4 / 4] = reinterpret_cast<void*>(&SlotDrawUser);
+    g_vtable[0xb0 / 4] = reinterpret_cast<void*>(&GL::CreateSharedContext);
+    g_vtable[0xb8 / 4] = reinterpret_cast<void*>(&GL::CopyRenderTarget);
+    g_vtable[0xe4 / 4] = reinterpret_cast<void*>(xterm ? XTermUser : SlotDrawUser);
     g_vtable[0xe8 / 4] = reinterpret_cast<void*>(&SlotDrawBuffers);
-    g_vtable[0xec / 4] = reinterpret_cast<void*>(&SlotDrawStatic);
-    g_vtable[0xf0 / 4] = reinterpret_cast<void*>(&SlotDrawDynamic);
-    g_vtable[0xf4 / 4] = reinterpret_cast<void*>(&SlotDrawMulti);
+    g_vtable[0xec / 4] = reinterpret_cast<void*>(xterm ? XTermStatic : SlotDrawStatic);
+    g_vtable[0xf0 / 4] = reinterpret_cast<void*>(xterm ? XTermDynamic : SlotDrawDynamic);
+    g_vtable[0xf4 / 4] = reinterpret_cast<void*>(xterm ? XTermMulti : SlotDrawMulti);
     g_vtable[0xf8 / 4] = reinterpret_cast<void*>(&SlotDrawPass);
     g_vtable[0xfc / 4] = reinterpret_cast<void*>(&SlotSetupPass);
     g_vtable[0x100 / 4] = reinterpret_cast<void*>(&SlotEndPass);
-    g_vtable[0x104 / 4] = reinterpret_cast<void*>(&SlotAllocStaticVertex);
-    g_vtable[0x108 / 4] = reinterpret_cast<void*>(&SlotAllocStaticIndex);
-    g_vtable[0x114 / 4] = reinterpret_cast<void*>(&SlotZero);
-    g_vtable[0x144 / 4] = reinterpret_cast<void*>(&SlotZero);
+    g_vtable[0x14c / 4] = reinterpret_cast<void*>(&SlotIgnored);
     g_vtable[0x150 / 4] = reinterpret_cast<void*>(&SlotDescriptor);
     g_vtable[0x154 / 4] = reinterpret_cast<void*>(&SlotCreateShaderLoader);
-    g_vtable[0x158 / 4] = reinterpret_cast<void*>(&SlotZero);
-    g_vtable[0x15c / 4] = reinterpret_cast<void*>(&SlotVoid);
-    g_vtable[0x160 / 4] = reinterpret_cast<void*>(&SlotVoid);
-    g_vtable[0x180 / 4] = reinterpret_cast<void*>(&SlotProjection);
-    g_vtable[0x184 / 4] = reinterpret_cast<void*>(&SlotTransitional);
-    g_vtable[0x188 / 4] = reinterpret_cast<void*>(&SlotPerspective);
+    g_vtable[0x158 / 4] = reinterpret_cast<void*>(&SlotAlphaCoverage);
+    g_vtable[0x160 / 4] = reinterpret_cast<void*>(&SlotZBias);
     g_vtable[0x18c / 4] = reinterpret_cast<void*>(&SlotWireframe);
     g_vtable[0x190 / 4] = reinterpret_cast<void*>(&SlotViewport);
     g_vtable[0x194 / 4] = reinterpret_cast<void*>(&SlotScissor);
     g_vtable[0x198 / 4] = reinterpret_cast<void*>(&SlotScissorMode);
-    g_vtable[0x19c / 4] = reinterpret_cast<void*>(&SlotLoadProjection);
     g_vtable[0x1a0 / 4] = reinterpret_cast<void*>(&SlotClearColor);
     g_vtable[0x1a4 / 4] = reinterpret_cast<void*>(&SlotClearDepth);
     g_vtable[0x1a8 / 4] = reinterpret_cast<void*>(&SlotClearStencil);
@@ -1371,7 +1080,7 @@ void BuildTables()
     g_vtable[0x1c8 / 4] = reinterpret_cast<void*>(&SlotStencilOperation);
     g_vtable[0x1cc / 4] = reinterpret_cast<void*>(&SlotStencilSetup);
     g_vtable[0x1d0 / 4] = reinterpret_cast<void*>(&Jet::DisplayTextureOpenGL::SetRenderTarget);
-    g_vtable[0x1d4 / 4] = reinterpret_cast<void*>(&SlotVoid);
+    g_vtable[0x1d4 / 4] = reinterpret_cast<void*>(&SlotMultisample);
     g_vtable[0x1d8 / 4] = reinterpret_cast<void*>(&SlotCullMode);
     g_vtable[0x1dc / 4] = reinterpret_cast<void*>(&SlotBlendFunction);
     g_vtable[0x1e0 / 4] = reinterpret_cast<void*>(&SlotBlendEquation);
@@ -1386,143 +1095,112 @@ void BuildTables()
     g_vtable[0x204 / 4] = reinterpret_cast<void*>(&SlotFogRange);
     g_vtable[0x208 / 4] = reinterpret_cast<void*>(&SlotFogColor);
     g_vtable[0x20c / 4] = reinterpret_cast<void*>(&SlotColorMaterial);
-    g_vtable[0x210 / 4] = reinterpret_cast<void*>(&SlotVoid);
+    g_vtable[0x210 / 4] = reinterpret_cast<void*>(&SlotVertexWeights);
     g_vtable[0x21c / 4] = reinterpret_cast<void*>(&SlotMaterial);
-    g_vtable[0x220 / 4] = reinterpret_cast<void*>(&SlotCreateVertexType);
     g_vtable[0x224 / 4] = reinterpret_cast<void*>(&SlotLightMode);
     g_vtable[0x228 / 4] = reinterpret_cast<void*>(&SlotLightingUpdate);
     g_vtable[0x22c / 4] = reinterpret_cast<void*>(&SlotLightState);
     g_vtable[0x230 / 4] = reinterpret_cast<void*>(&SlotGlobalAmbient);
     g_vtable[0x234 / 4] = reinterpret_cast<void*>(&SlotPolygonOffset);
     g_vtable[0x238 / 4] = reinterpret_cast<void*>(&SlotPolygonOffsetMode);
-    g_vtable[0x23c / 4] = reinterpret_cast<void*>(&SlotInitializeFormats);
-    g_vtable[0x244 / 4] = reinterpret_cast<void*>(&SlotPreOpen);
-    g_vtable[0x248 / 4] = reinterpret_cast<void*>(&SlotSetupVideoFormat);
-    g_vtable[0x24c / 4] = reinterpret_cast<void*>(&SlotResetVideoMode);
-    g_vtable[0x250 / 4] = reinterpret_cast<void*>(&SlotResetVideoFormat);
-    g_vtable[0x254 / 4] = reinterpret_cast<void*>(&SlotInitializeFormats);
-    g_vtable[0x258 / 4] = reinterpret_cast<void*>(&SlotSelectVideoMode);
-    g_vtable[0x25c / 4] = reinterpret_cast<void*>(&SlotFinishVideoMode);
-    g_vtable[0x260 / 4] = reinterpret_cast<void*>(&SlotVoid);
-    g_vtable[0x264 / 4] = reinterpret_cast<void*>(&SlotTrue);
-    g_vtable[0x268 / 4] = reinterpret_cast<void*>(&SlotVoid);
-    g_vtable[0x26c / 4] = reinterpret_cast<void*>(&SlotVoid);
-    g_vtable[0x270 / 4] = reinterpret_cast<void*>(&SlotTrue);
-    g_vtable[0x278 / 4] = reinterpret_cast<void*>(&SlotZero);
-    g_vtable[0x27c / 4] = reinterpret_cast<void*>(&SlotZero);
-    g_vtable[0x280 / 4] = reinterpret_cast<void*>(&SlotZero);
-
-    g_pluginVtableXTerm[0] = reinterpret_cast<void*>(&PluginDeleteThisXTerm);
-    g_pluginVtableXTerm[1] = reinterpret_cast<void*>(&PluginDeletingDtorXTerm);
-    g_pluginVtableBase[0] = reinterpret_cast<void*>(&PluginDeleteThisBase);
-    g_pluginVtableBase[1] = reinterpret_cast<void*>(&PluginDeletingDtorBase);
-    if (auto* pluginBase = reinterpret_cast<void**>(
-            GetProcAddress(RsModule(), "??_7Display@Jet@@6BPluginInstance@1@@"))) {
-        g_pluginVtableXTerm[-1] = pluginBase[-1];
-        g_pluginVtableBase[-1] = pluginBase[-1];
-    }
 }
 
 }  // namespace
 
 namespace Jet {
 
-void __cdecl InitializeBufferManager(void* display)
+bool GL::InitializeContext(void* display, const Options* options)
 {
-    if (!g_state.bufferManager) g_state.bufferManager = CreateBufferManager(display);
-    Field<void*>(display, 0x20c) = g_state.bufferManager;
+    if (!Interface(display)) Field<unsigned long>(display, 0xf74) = Thread::GetCurrentId();
+    if (!VCall<bool>(display, 0x264, options)) return false;
+    auto* context = Field<void*>(display, 0xf68);
+    InitializeArrays(display, context);
+    if (Field<bool>(display, 0x211) && !VCall<bool>(display, 0x27c, options)) Field<bool>(display, 0x211) = false;
+    if (!VCall<bool>(display, 0x278, options)) Field<bool>(display, 0x212) = false;
+    if (Interface(display)) VCall<bool>(display, 0x174, context, true, true, options);
+    else VCall<void>(display, 0x23c, options);
+    InitializeDefaults(display);
+    return true;
 }
 
-void* GL::CreateState()
+void GL::ConstructState(void* context)
 {
-    auto* context = static_cast<unsigned char*>(Alloc::New(kContextSize));
-    std::memset(context, 0, kContextSize);
-    using Ctor = void*(__thiscall*)(void*);
-    static const auto make = Sym<Ctor>(RsModule(), "??0DisplayContext@Display@Jet@@QAE@XZ");
-    make(context);
-    ::new (context + 0x260) DisplayMaterial;
-    return context;
+    ::new (context) GLDisplayContext;
 }
 
-void GL::DestroyState(void* context)
+void GL::DestructState(void* context)
 {
-    using Dtor = void(__thiscall*)(void*);
-    static const auto destroy = Sym<Dtor>(RsModule(), "??1DisplayContext@Display@Jet@@UAE@XZ");
-    destroy(context);
-    Alloc::Delete(context);
+    static_cast<GLDisplayContext*>(context)->~GLDisplayContext();
 }
 
 void* __cdecl CreateDisplayObject(bool xterm)
 {
-    BuildTables();
-    std::memset(&g_state, 0, sizeof g_state);
+    static const auto standard = ReferenceTable<0xfa0>(secondary);
+    static const auto remote = ReferenceTable<0xfa4>(secondaryX);
+    static Table<161> tables[]{{&primary}, {&primaryX}};
+    static const bool built = [] {
+        BuildTable(tables[0].slots, false);
+        BuildTable(tables[1].slots, true);
+        return true;
+    }();
 
     const int size = xterm ? kDisplayObjectSize : 0xfa8;
     const int vbase = xterm ? 0xfa0 : 0xf9c;
-    void** const pluginTable = xterm ? g_pluginVtableXTerm : g_pluginVtableBase;
-    int* const vbtable = xterm ? g_vbtableXTerm : g_vbtableBase;
+    auto* const pluginTable = xterm ? remote.slots : standard.slots;
+    const int* const vbtable = xterm ? g_vbtableXTerm : g_vbtableBase;
 
     auto* object = static_cast<unsigned char*>(Alloc::New(size));
     if (!object) return nullptr;
     std::memset(object, 0, size);
 
-    *reinterpret_cast<int**>(object + 4) = vbtable;
+    Field<const int*>(object, 4) = vbtable;
 
     // Display::Display(bool createContext = false, bool mostDerived = false)
     using Ctor = void*(__thiscall*)(void*, bool, int);
-    if (auto ctor = Sym<Ctor>(RsModule(), "??0Display@Jet@@IAE@_N@Z")) ctor(object, false, 0);
+    Sym<Ctor>(RsModule(), "??0Display@Jet@@IAE@_N@Z")(object, false, 0);
 
-    *reinterpret_cast<void**>(object) = g_vtable;
-    *reinterpret_cast<int**>(object + 4) = vbtable;
+    Field<void*>(object, 0) = tables[xterm].slots;
     Field<int>(object, vbase) = 0;
-    Field<void*>(object, vbase + 4) = pluginTable;
+    Field<void* const*>(object, vbase + 4) = pluginTable;
     Field<unsigned>(object, vbase + 8) = 1;
 
-    auto* context = GL::CreateState();
+    auto* context = new GLDisplayContext;
     Field<void*>(object, 0x54) = context;
-    Field<void*>(object, 0x58) = context;
     Field<void*>(object, 0xf68) = context;
 
-    auto* descriptor = ::new (static_cast<void*>(object + kDescriptorOffset)) DisplayDescriptorOpenGL();
-    auto* contextDescriptor = new ContextDescriptorOpenGLWGL();
-    Field<ContextDescriptorOpenGL*>(descriptor, 0x1c) = contextDescriptor;
-    static_cast<DescriptorAccess*>(descriptor)->SetFallback();
-
+    ::new (object + 0xf60) PString("None");
+    ::new (object + 0xf64) PString();
+    ::new (object + kDescriptorOffset) DisplayDescriptorOpenGL();
+    Field<bool>(object, 0xf04) = true;
+    Field<int>(object, 0xf10) = -1;
     Field<float>(object, 0xf20) = 1.0f;
     Field<float>(object, 0xf24) = 1.0f;
-    Field<int>(object, 0x4c) = 0;
-    Field<int>(object, 0x50) = 8;
-    Field<unsigned char>(object, 0x294) = 1;
-    Field<unsigned char>(object, 0x4a) = 1;
-    Field<unsigned char>(object, 0x7a) = 1;
-    Field<unsigned char>(object, 0x7b) = 1;
-    Field<unsigned char>(object, 0x213) = 1;
-    Field<unsigned char>(object, 0xf1c) = 1;  // two-sided stencil
-    Field<unsigned char>(object, 0xf1d) = 0;
-    Field<unsigned char>(object, 0xf1e) = 1;  // separate specular
     return object;
 }
 
 void __cdecl DestroyDisplayObject(void* display)
 {
-    if (!display || g_state.destroyed) return;
-    g_state.destroyed = true;
-    auto* object = static_cast<unsigned char*>(display);
+    if (!display) return;
+    const int offset = Field<const int*>(display, 4)[1] + 4;
+    auto* base = Bytes(display) + offset;
+    using Delete = void*(__thiscall*)(void*, unsigned);
+    Field<Delete*>(base, 0)[1](base, 1);
+}
 
-    SlotShutdown(display);
-    auto* descriptor = reinterpret_cast<DisplayDescriptorOpenGL*>(object + kDescriptorOffset);
-    auto* contextDescriptor = Field<ContextDescriptorOpenGL*>(descriptor, 0x1c);
-    Field<ContextDescriptorOpenGL*>(descriptor, 0x1c) = nullptr;
-    delete contextDescriptor;
-    descriptor->~DisplayDescriptorOpenGL();
+template<>
+Display* __cdecl PluginFactoryOf<DisplayOpenGL, Display>::CreateInstance() const
+{
+    auto* d = static_cast<Display*>(CreateDisplayObject(false));
+    if (d) AssignFactory(reinterpret_cast<PluginInstance*>(Bytes(d) + 4));
+    return d;
+}
 
-    if (void* context = Field<void*>(object, 0x58)) {
-        GL::DestroyState(context);
-        Field<void*>(object, 0x54) = nullptr;
-        Field<void*>(object, 0x58) = nullptr;
-        Field<void*>(object, 0xf68) = nullptr;
-    }
-    Alloc::Delete(object);
+template<>
+Display* __cdecl PluginFactoryOf<DisplayOpenGLXTerm, Display>::CreateInstance() const
+{
+    auto* d = static_cast<Display*>(CreateDisplayObject(true));
+    if (d) AssignFactory(reinterpret_cast<PluginInstance*>(Bytes(d) + 4));
+    return d;
 }
 
 extern "C" void __cdecl JetGetPluginsRenderOpenGL()
@@ -1530,10 +1208,11 @@ extern "C" void __cdecl JetGetPluginsRenderOpenGL()
     UId const parent("6174F22A-5087-4ec6-B82F-1C98A354777A");
     UId const baseId("0C74D616-2160-4eda-8F08-4B9EE42A7C78");
     UId const xtermId("A17C47F6-56FA-42c0-AC20-284C75D848DB");
-    PString const baseName("StdOpenGL");
-    PString const xtermName("XTermOpenGL");
-    new DisplayFactory(baseName, baseId, parent, false);
-    new DisplayFactory(xtermName, xtermId, parent, true);
+    new PluginFactoryOf<DisplayOpenGL, Display>(PString("StdOpenGL"), baseId, parent);
+    new PluginFactoryOf<DisplayOpenGLXTerm, Display>(PString("XTermOpenGL"), xtermId, parent);
+    GL::RegisterBufferManagers();
+    GL::RegisterVertexPrograms();
+    GL::RegisterTextureCombiners();
 }
 
 }  // namespace Jet

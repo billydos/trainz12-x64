@@ -2,6 +2,7 @@
 #include "DisplayDX9.h"
 #include "DisplayFrame.h"
 #include "../../core/KernelStandard_7c/X87.h"
+#include "../RenderSystem_7c/GfxParse.h"
 
 #include <jet/Geometry.h>
 #include <jet/GfxLanguage.h>
@@ -305,14 +306,6 @@ public:
     }
     bool __cdecl SetEnvConstant(int reg, const Vector4& value) const override { return SetEnvironment(reg, &value, 1); }
 
-    // These Win32 cdecl slots have extra stack arguments not declared on the RenderSystem base.
-    int __cdecl Slot12() override;
-    int __cdecl Slot15() override;
-    int __cdecl Slot20() override;
-    int __cdecl Slot21() override;
-    int __cdecl Slot22() override;
-    int __cdecl Slot25() override;
-
 private:
     void __cdecl GetProgramHeader(AnsiString& header) const override
     {
@@ -396,36 +389,34 @@ private:
         }
         return true;
     }
-    // The vtordisp thunk passes the virtual VertexProgram subobject, 0x7c bytes into the allocation.
-    static VertexProgramDirectX9* Program(VertexProgram* base)
+    bool __cdecl LoadOptions(const GfxNameList& names) override { return !names.head; }
+    bool __cdecl Activate(bool loadConstants) override
     {
-        return reinterpret_cast<VertexProgramDirectX9*>(reinterpret_cast<char*>(base) - 0x7c);
-    }
-    static bool __cdecl NoLights(VertexProgram*, const DisplayLightList& lights) { return lights.Count() == 0; }
-    static bool __cdecl BindProgram(VertexProgram* base, bool loadConstants)
-    {
-        auto* p = Program(base);
-        bound = p;
-        if (loadConstants) p->LoadConstantRegisters();
-        p->LoadProgramMatrices();
-        p->SetShader(p->shader);
-        if (p->field5c) {
-            p->oldSpecular = Field<bool>(p->owner, 0x1c0d);
-            p->SetSpecular(true);
+        bound = this;
+        if (loadConstants) LoadConstantRegisters();
+        LoadProgramMatrices();
+        SetShader(shader);
+        if (field5c) {
+            oldSpecular = Field<bool>(owner, 0x1c0d);
+            SetSpecular(true);
         }
         return true;
     }
-    static bool __cdecl SetSymbol(VertexProgram* base, const GfxSymbolId& id, const Vector4* value)
+    bool __cdecl SetSymbol(const GfxSymbolId& id, const Vector4* value) const override
     {
-        return id.extra == 1 && SetSymbols(base, id, value);
+        return id.extra == 1 && SetSymbols(id, value);
     }
-    static bool __cdecl SetSymbols(VertexProgram* base, const GfxSymbolId& id, const Vector4* values)
+    bool __cdecl SetSymbolDirect(const GfxSymbolId& id, const Vector4* value) const override
     {
-        return id.local ? SetEnvironment(id.number, values, id.extra) : Program(base)->SetLocals(id.number, values, id.extra);
+        return SetSymbol(id, value);
     }
-    static bool __cdecl SetLocalRange(VertexProgram* base, int reg, const Vector4* values, int count)
+    bool __cdecl SetSymbols(const GfxSymbolId& id, const Vector4* values) const override
     {
-        return Program(base)->SetLocals(reg, values, count);
+        return id.local ? SetEnvironment(id.number, values, id.extra) : SetLocals(id.number, values, id.extra);
+    }
+    bool __cdecl SetLocalRange(int reg, const Vector4* values, int count) const override
+    {
+        return SetLocals(reg, values, count);
     }
 
     inline static VertexProgramDirectX9* bound;
@@ -435,13 +426,6 @@ private:
     bool oldSpecular = false;
 };
 JET_LAYOUT32(sizeof(VertexProgramDirectX9) == 0xc4);
-
-__declspec(naked) int __cdecl VertexProgramDirectX9::Slot12() { __asm jmp NoLights }
-__declspec(naked) int __cdecl VertexProgramDirectX9::Slot15() { __asm jmp BindProgram }
-__declspec(naked) int __cdecl VertexProgramDirectX9::Slot20() { __asm jmp SetSymbol }
-__declspec(naked) int __cdecl VertexProgramDirectX9::Slot21() { __asm jmp SetSymbol }
-__declspec(naked) int __cdecl VertexProgramDirectX9::Slot22() { __asm jmp SetSymbols }
-__declspec(naked) int __cdecl VertexProgramDirectX9::Slot25() { __asm jmp SetLocalRange }
 
 namespace {
 VertexProgram* __cdecl CreateVertexProgram(Display* display, VertexType* type)

@@ -1,5 +1,5 @@
 #include "DisplayDX9.h"
-#include "DisplayRtti.h"
+#include "../DisplayRtti.h"
 
 #include <jet/Geometry.h>
 #include <jet/VCall.h>
@@ -9,6 +9,7 @@
 namespace Jet {
 using namespace DX9;
 namespace {
+using namespace DisplayRtti;
 using VB = IDirect3DVertexBuffer9;
 using IB = IDirect3DIndexBuffer9;
 

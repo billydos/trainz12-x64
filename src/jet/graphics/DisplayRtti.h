@@ -2,7 +2,7 @@
 
 #include <typeinfo>
 
-namespace Jet::DX9 {
+namespace Jet::DisplayRtti {
 
 // Win32 MSVC reads the complete-object locator at vfptr[-1], including on secondary bases.
 struct Hierarchy;
