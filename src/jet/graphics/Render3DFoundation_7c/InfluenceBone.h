@@ -28,7 +28,11 @@ JET_LAYOUT32(sizeof(InfluenceChunk::Vertex) == 0x14);
 JET_LAYOUT32(sizeof(InfluenceChunk) == 8);
 
 class InfluenceBone {
+    friend class InfluenceMesh;
+
 public:
+    JET_HEAP_ARRAYS
+
     struct ChunkData {
         bool hardware = false;
         unsigned int count = 0;
