@@ -7,8 +7,14 @@ cover and the distinction between the extracted animation shader and executable 
 The [build 61388 in-game checks](agents/cutover.md#in-game-checks-build-61388) covered driving
 Elevated Railroad on the retail DirectX 9 and OpenGL backends, plus stationary cab and free-camera
 views on Moscow-Ramenskoe in DirectX 9. The final DX9 runs used the separate TNI shutdown fix;
-OpenGL exited cleanly with stock TNI. This is not full shader parity: the
-[GenericShader chunk path](agents/tails3.md) still lacks the original shader/cache branches.
+OpenGL exited cleanly with stock TNI. These were route checks on the December 29 build.
+
+The December 30 [dispatch audit](../PORT_PLAN.md#win32-abi-audit-before-further-cutover)
+corrected the Plane/Sphere and Particle overloads, portal and primitive table lengths,
+separate-normal append, strict cylinder/tube NaN selection and the
+[GenericShader paths](agents/tails3.md). The latest menu runs used local WaterSystem
+with either retail DX9 or local OpenGL, both versions of RenderSystem and corrected TNI. They do
+not repeat the route checks or establish parity for all shaders.
 
 Sources: `src/jet/graphics/Render3DCore_7c/`, header `src/jet/include/jet/Render3DCore.h`, test
 `src/jet/tests/diff_r3d_u1.cpp`. Decompiled from the pristine `D:\trainz12-decomp\bin\Render3DCore_7c.dll` with the

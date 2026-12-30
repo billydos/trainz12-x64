@@ -4192,3 +4192,49 @@ Rechecked `diff_ws_u9` (75/75) and `diff_r3d_u10` (172,200/172,200 at 100 rounds
 U10 still reports one mismatch in 344,400 checks: cylinder radius NaN bits `ffc00001` vs `7fc00000`.
 The original at RVA 0x643dd multiplies radius by the chosen scale; the current Release code at
 0x43006 uses the scale as the destination. This is a candidate explanation, not a confirmed fix.
+
+## 2026-12-30 — Win32 graphics integration
+
+### Graphics dispatch and runtime checks
+
+- Render3DCore: fixed Plane/Sphere and Particle const overloads, Portal vs PhysicalPortal,
+  Primitive3D and ParticleFXRenderItem table lengths, separate-normal chunk append,
+  GenericShader loaded-state and vertex/pixel program chunk selection. Cylinder and tube
+  now preserve the retail multiply operand order with competing NaNs. The new strict cases
+  failed twice on the previous build. U10 passed 1,722,003 checks at 1,000 rounds without
+  relaxing the bit comparison. U5a final passed 17,148 checks with either RenderSystem.
+- [WaterSystem](notes/WaterSystem.md#2026-12-30-live-dispatch): restored the configuration,
+  animation and geometry overloads and replaced the material slot rotation with compiler
+  tables. U1 28,027, U5 26, U7 71, U8a 1,073 and U9 99 passed. Standalone checks without
+  renamed originals: Water U5 13, Render3DCore U9b rem 22 and U11 277.
+- [RenderSystem](notes/RenderSystem.md): the Foundation NullRender test caught recursion in
+  RenderKernel destruction. Call the imported Task destructor directly, not slot 0. U13
+  covers both subobject destructors and the 250-entry screenshot FIFO, U11 all 31 data
+  checks. Restored the missing material property sentinel and isolated texture/cache and
+  Display color-format state. U6: 50 scenarios with 400 texture files; U6c/U6c2/U6d:
+  500/200/500 scenarios; U7: 2,022 checks; U9: 209,802 matching trace entries.
+- [OpenGL](notes/RenderOpenGL.md): removed the fixed-path probes and exception handler.
+  Restored image/bind target separation, readback, 1D and cube transfers and sampler state.
+  The isolated WGL test checked 2,264 pixels with no differences or GL errors.
+
+Win32 Release exports, ordinals, forbidden original imports and thunk checks passed on the
+four replacements below. Static vtable candidates at limit 256 (not runtime failure counts):
+
+| Module | Local exports | Historical | With local names | With names and RTTI |
+|---|---:|---:|---:|---:|
+| Render3DCore | 2,500 | 26/155 | 37/155 | 78/376 |
+| WaterSystem | 490 | 4/36 | 7/36 | 24/87 |
+| RenderSystem | 2,687 | 24/76 | 32/76 | 84/191 |
+| RenderOpenGL | 51 | 0/2 | 0/2 | 60/65 |
+
+PresentMon works with the updated Windows logon token. An early stock-TNI DX9 control still
+crashed after `End.`. Subsequent menu comparisons used corrected TNI and the same previously
+modified TADDaemon. The lab runner now checks the paths of RenderSystem and Foundation in
+both processes and Render2DCore in the game as well as recording their hashes.
+
+Local RenderSystem, Render3DCore and WaterSystem together showed a textured main menu with
+either local OpenGL or **retail** DirectX 9. Both final runs passed module checks, Windows
+Graphics Capture inspection and clean shutdown (Trainz, TADDaemon and PresentMon all 0).
+PresentMon reported DXGI for OpenGL and D3D9 for DX9; module lists identify the actual backend.
+No renamed originals in the game. The five swapped lab files were restored by hash. No route,
+performance comparison, unmodified-daemon test or full differential matrix in this pass.

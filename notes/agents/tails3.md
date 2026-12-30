@@ -88,8 +88,12 @@ The exact names are in `implemented.d/tails3.txt` (26 lines).
 - `ReflectiveMaterial::CreateGeometryChunk` (also inherited by Gloss) now shares the factory in `U5aRem.cpp`.
   The original hint and mapping flags select normals, colors, UV count and the animation program. Forcing PCT
   for every chunk darkened the metro roofs in Elevated Railroad. `diff_r3d_u5a_rem` compares the actual chunks.
-- `GenericShaderMaterial::CreateGeometryChunk` still uses the local no-texture PN chunk with
-  `MakeGeometryChunkFlags`; its original shader/cache branches are not reproduced.
+- `GenericShaderMaterial::CreateGeometryChunk` in `Tails3Materials.cpp` uses the requested
+  vertex program or the cached vertex type, falling back to PCT/PNT. The stream count selects
+  the chunk class. Pixel program lookup follows chunk construction; a failed combiner creation
+  returns null after allocation, as in retail. `diff_r3d_u5a_final` exercises both stream paths,
+  failure ordering, hint flags, cache ownership and the slot 22 texture-ring loaded-state check.
+  Missing program properties must return RenderSystem's exported `Material::STRING_NOT_FOUND`.
 
 ## Test
 

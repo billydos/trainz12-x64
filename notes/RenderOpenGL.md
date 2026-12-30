@@ -30,7 +30,26 @@ Function/vtable inventory:
   `CGShaderConstantOpenGL`.
 - `JetGetPluginsRenderOpenGL` registers the display plugin types.
 
-## Current state
+## Win32 status (2026-12-30)
+
+The local backend showed the textured main menu in the build 61388 fixture, both before
+and after the texture changes below. With local Render3DCore and WaterSystem, changing
+from retail to local RenderSystem did not reproduce the earlier white menu. These runs
+used corrected TNI. The loaded module was RenderOpenGL, even though PresentMon reported
+DXGI. Trainz and TADDaemon exited with code 0. No new Railyard or route result, and the
+earlier white menu has not been attributed to a specific change.
+
+`rogl_texture_smoke` checks actual uploads and RGB readback in a WGL context: 320 2D
+pixels, 1,920 cube pixels and 24 1D pixels, with no mismatches or GL errors. The bind
+target at +0x58 is distinct from a cube image face. The tests include mip/face limits,
+partial updates and both Bind slots. The DLL no longer installs a diagnostic exception
+handler or writes draw traces and texture dumps to fixed paths.
+
+All 51 exports are local, but this is **not** a complete renderer. Both exported tables
+pass the name check; including private RTTI flags 60/65 tables. Prioritize the private
+vertex program, combiner and Cg paths and a combined 3D scene test.
+
+## Earlier display reconstruction
 
 The module still builds as a standalone 51/51 export drop-in and the local display opens in the
 game. This pass replaced the hand-built slot table with the module's own 152-slot `Display` table
@@ -64,7 +83,7 @@ Verification in this pass:
 
 - Win32 Release builds, `51/51` exports, no `_orig` import or forwarder.
 - The game reaches the JET window, `Init -> PreOpen -> Finish -> Open`, frames are presented.
-- Current local backend: the window stays white. Draws execute (static/dynamic batches with valid
+- In this earlier run the window stayed white. Draws executed (static/dynamic batches with valid
   vertex types, positions, colours and indices), but **no `Display::CreateTexture` call is made**,
   so every UI quad samples an unbound texture and the menu is white. Railyard was not verified
   with this module.
@@ -79,7 +98,7 @@ Verification in this pass:
   the retail `RenderOpenGL_7c.dll`.
 
 
-## Port order
+## Original port order
 
 1. `DisplayDescriptorOpenGL`, `ContextDescriptorOpenGL(WGL)` — done.
 2. `DisplayInterfaceOpenGL/WGL` + `NonRenderContextWGL` (WGL context and GL
@@ -96,7 +115,7 @@ The retail `DisplayTextureOpenGL::Create` is 1174 bytes and needs the GL
 function table from the interface, so unit 3 cannot be tested in isolation
 before unit 2 exists; keep the proxy until then.
 
-## In-game window facts
+## Earlier in-game window facts
 
 The live `JET` window is 1029x663 (client 1024x640) at the default launch,
 with hidden `NVOpenGLPbuffer` helper windows. `-Width=1280 -Height=800` did

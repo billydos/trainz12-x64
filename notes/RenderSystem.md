@@ -1138,4 +1138,27 @@ Fixture note: `diff_rs_u7` compared the MaterialConfig subobject's vtable agains
 only. Since the U16 local tables the port installs its own `??_7MaterialConfig@Jet@@6B@` mirror
 (`RsMaterialConfigSetVtable` in MaterialConfigExtract.cpp), so the fixture resolves the table per side.
 500 rounds, 10 000 checks, 0 mismatches. `diff_rs_u6c` (format-table crash) and `diff_rs_u6d` ("cacheA" flag)
-remain red as before the change; see MODLOG.
+remained red at that point; see the follow-up below.
+
+### 2026-12-30: independent texture state and RenderKernel teardown
+
+- U6c validates each module's DisplayTexture slots and its own format rows, not pointers into
+  the other module. U6d seeds and checks the two distinct SharedTextureCollection arrays,
+  including the manager's Find slot. U6 and U6c no longer return references to temporary
+  function pointers. The missing property result is the exported `StringNotFound` PString,
+  not a string with different text. U7 tests both overloads, addresses and reference counts.
+- With no renamed RenderSystem present, the Foundation shadow test overflowed the stack on
+  RenderKernel teardown. A virtual call through Task slot 0 re-entered the deleting destructor.
+  Retail at RVA 0x39636 calls the imported Task destructor directly. The port now qualifies
+  that call. U13 loads the rebuilt DLL first so its own Task and LayerManager tables are live,
+  checks both deleting entries and hooks the imported destructor rather than replacing a slot.
+  U11 still tests the separate original-first data mirror path. Keep the matching Release
+  linker map next to the DLL for the U13 FIFO test.
+- U9 now varies each module's own exported Display color format. The getter and converters
+  read that same field, initially 2, as at retail RVAs 0x4500 and 0x1b8e0. The earlier test
+  and port both used the original DLL's storage. The new two-value test fails on that build;
+  after the fix all 209,802 trace entries match. This does not identify the cause of the
+  earlier intermittent report at entry 48353, which did not reproduce before this fix.
+- U6c and U6d each passed 500 scenarios. The real NullRender shadow test also passes without
+  `RenderSystem_7c_orig.dll`. Local OpenGL and retail DX9 both reached a textured menu and
+  clean shutdown with the rebuilt RenderSystem. This is not a full U16 rerun.

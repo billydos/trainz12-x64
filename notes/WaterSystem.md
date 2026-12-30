@@ -164,9 +164,8 @@ All 490 exports are local. `build32-final\Release\WaterSystem_7c.dll` is 215,552
 no import, delay import or export forwarder to the original, and the string
 `WaterSystem_7c_orig.dll` no longer occurs in the DLL.
 
-- **U7b**: `WaterMaterial` lifetime/state and all appended virtuals; local vtables plus a
-  slot-rotation fix (`WaterMaterialTables.cpp`) because VS 2026 puts the added
-  `CreateGeometryChunk` overload at slot 23 while TS12 has it at 46. The four factory
+- **U7b**: `WaterMaterial` lifetime/state and all appended virtuals. The initial slot
+  rotation was superseded by compiler-generated material tables (see below). The four factory
   vtables are hand-built from the imported `PluginType::AddReference/ReleaseReference` and
   `MaterialPlugin::CreateInstance` addresses; RTTI locators are intentionally absent.
 - **U8**: Bump, Ocean, FresWave and OneTex, including their local chunk templates, off-screen
@@ -201,6 +200,17 @@ manager 0x20/0x2c; `CreateArray` leaves +8/+c as allocated like the template cto
 virtual. The retail water vtables (0x1001e4b4 and the concrete tables) point slot 11 at the base
 `Material::GetNumPasses` imported from `RenderSystem_7c.dll` (IAT thunk 0x1001799e, shared by all five water
 materials), so the local `ReservedVirtual11` override is gone and the compiler tables inherit the base entry.
-Same story for slots 2/9/10/18..22 (`SetResourcePriority`, `SetTexture` x2, `AddProperty`, `GetPropertyString` x2,
-`GetSortKey`, `IsLoaded`): the original uses the base implementations there, and so do the local tables.
+Slots 2/9/10/18..22 on the base table likewise inherit the RenderSystem implementations.
+Concrete materials can override these entries, notably FresWave's slot 22.
 `diff_ws_u7` stays 71 scenarios, 0 mismatches.
+
+### 2026-12-30: live dispatch
+
+The declaration order now puts the extra `CreateGeometryChunk` at 46, without a table copy
+or rotation at startup. The concrete material tables retain compiler RTTI. This does not
+give the four separate factory tables RTTI. U8a checks factory instances, FresWave and OneTex
+dispatch including the inherited slots, missing detail textures and refraction state.
+U1 and U5 exercise the two Load and Initialize overloads and the WaterGeometry family;
+U9 distinguishes the const/mutable Particle pairs via Water and WaterTiled. The 13 standalone
+U5 checks run without the renamed original. See the [audit](../MODLOG.md#graphics-dispatch-and-runtime-checks)
+for the tested configurations.

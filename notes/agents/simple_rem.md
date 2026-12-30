@@ -28,11 +28,12 @@ sequence instead of helper 0x10008c10); they are reproduced lane by lane so NaN 
 line from `centers[1]-centers[0]`, normalise, then compare `Line::Distance - radii < 1e-4` (constant
 0x1007d27c); unordered compares answer false like the original's `fcomip`/`jbe`.
 
-**Primitive3D (4 bytes)** – vftable only, 12 slots, no virtual destructor. `Transform`/`InverseTransform`
+**Primitive3D (4 bytes)** – vftable only, 18 slots, no virtual destructor. `Transform`/`InverseTransform`
 call slots 2/3 with `(this, &transformation, &transformation.translation)`; slot 4 is `Intersects` (false);
 the rest return 0. Ctor/copy/assignment set the vtable only.
 
-**ParticleFXRenderItem (4 bytes)** – vftable only, the same 12-slot shape; ctor/copy/assignment only.
+**ParticleFXRenderItem (4 bytes)** – one virtual `Render(Display*, ViewPort*, const Matrix4*) const`
+slot, dispatched by the particle FX cache. It does not share the Primitive3D layout.
 
 **DebugRender (empty)** – ctor ignores its Color/mask, assignment is trivial, `Cull`/setters are no-ops,
 `GetShowBoundingVolume` false, `GetBoundingVolumeMask` 0, `GetBoundingVolumeColor` returns the function-local

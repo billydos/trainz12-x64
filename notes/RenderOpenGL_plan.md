@@ -185,9 +185,8 @@ geometry probes (`u5`, `u7`, `u8`, `u9`).
 
 ## Next actions
 
-1. Add `OpenGLFunctions` and the interface/base headers.
-2. Port `DisplayInterfaceOpenGL`, then `DisplayInterfaceWGL` and
-   `NonRenderContextWGL`; keep the proxy build green.
-3. Port `DisplayLibraryWGL` and the `DisplayLibraryOpenGL` loader in groups,
-   with a missing-pointer log.
-4. Move to `DisplayTextureOpenGL` (M3) only after the GL table is complete.
+1. Use the [textured menu check](RenderOpenGL.md#win32-status-2026-12-30) with local
+   RenderSystem as a control. If white, compare the TextureManager and Display texture
+   factory paths before changing draw code.
+2. Verify private buffer and shader dispatch against retail and extend the WGL tests.
+3. Check a real 3D scene, driving and shutdown. A successful menu is not M6 acceptance.

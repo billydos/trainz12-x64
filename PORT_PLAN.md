@@ -62,15 +62,16 @@ at every step and catches mistakes while they are small.
   or recorded (MODLOG "Kernel_7c on x64").
 - Phase 3 deps: x64 builds via vcpkg (OpenAL Soft, OpenSSL 3, libjpeg-turbo, nvtt).
   See steps 6 and 7 for the browser, Cg and SpeedTree decisions.
-- Phase 2, RenderOpenGL_7c: 51/51 exports local. The standalone display presents frames, but the
-  lab run showed a white menu. Texture creation and the remaining backend work are tracked in
+- Phase 2, RenderOpenGL_7c: 51/51 exports local. Textured menu with either RenderSystem;
+  3D scenes and private display classes still need verification. See
   [notes/RenderOpenGL.md](notes/RenderOpenGL.md).
 - Phase 2, RenderSystem_7c U16: private `DisplayNull` + 29-entry format table, bitmap
   resource/factories, shared texture data and local vtables/RTTI are implemented. With zero
   `*_orig*` files in `bin`, the game reaches the route/session page and renders its background
-  and route thumbnail. One optional retail-data mirror literal remains. Still open: clean
-  differential fixture and all `diff_rs_*`, OpenGL/DirectX9/NullRender launches, driving
-  session and clean exit. See MODLOG "RenderSystem U16: independent module".
+  and route thumbnail. Original-first tests can still activate data mirrors. The combined
+  menu and shutdown checks passed on local OpenGL and retail DX9 with corrected TNI.
+  Still open: all `diff_rs_*`, a NullRender game launch and a driving session with clean
+  exit on the combined stack. See [RenderSystem](notes/RenderSystem.md).
 - Phase 2, Render3DCore_7c: **2500/2500 exports local**. Standalone Win32 checks exercise portal
   traversal, stencil passes, factory registration and animation programs without the original module.
   The shader text is staged once, like export metadata. [Scope and checks](notes/agents/cutover.md).
@@ -227,11 +228,9 @@ When export ownership changes, also pass `--exports DIR` with the full set of Je
         runtime load of `WaterSystem_7c_orig.dll`). U7b/U8 (the material base, Bump, Ocean,
         FresWave and OneTex), U9 (WaterTile/Water/WaterTiled/WaterSurface) and U10 (the three
         managers plus `JetGetPluginsWaterSystem`) landed together. The game reaches the main
-        menu and Railyard with the retail DLL removed from the lab copy. Differential tests:
-        U1 (1,000+ grid/noise checks; the CRT rand table stream is the only allowed
-        difference), U5 4 scenarios, U7 71 scenarios, U8a 78 checks, U9 35 checks, U10 66
-        checks, all 0 mismatches. The remaining U8a simplifications (display-state save,
-        lerp detail constants, VP matrix quirk) are listed in `notes/WaterSystem.md`.
+        menu and Railyard with the retail DLL removed from the lab copy. See
+        [WaterSystem](notes/WaterSystem.md) for the later ABI checks and the retail
+        uninitialized stack component in the vertex program constants.
    8f. RenderDirectX9_7c, the launcher's other renderer (d3dx9_42; x64 uses d3dx9_43). Checks with DirectX
        picked in the launcher.
    8g. ~~InputDirectX_7c, the DirectInput driver (joysticks, wheels, force feedback through InputSystem's
@@ -253,15 +252,16 @@ names and table lengths. Neither mode can prove what an object dispatches after 
 Treat disjoint names as leads: check folded addresses, adjustor thunks and runtime-written slots.
 See the [build 61388 audit](MODLOG.md#win32-dispatch-audit) for the measured baseline.
 
-1. Exercise both overloads of `WaterManagerConfig::Load` and `WaterTextureAnimation::Initialize`
-   through the actual vptr. Check the WaterGeometry family next. Different argument counts make
-   the order especially important on Win32.
-2. Compare live WaterMaterialFresWave and WaterMaterialOneTex slots 23–46 with the original after
-   initialization, including the inherited material methods. Verify the factory-created objects.
-3. Check Plane/Sphere dispatch on Line, LineSegment and Ray, then the GenericShaderMaterial
-   loaded-state and geometry paths. Add isolated regressions before changing declarations.
-4. Isolate the competing NaNs in RenderCylinder's radius calculation. Check generated instruction
-   order as well as C++ source order; keep the exact-bit comparison.
+The [December 30 pass](MODLOG.md#graphics-dispatch-and-runtime-checks) covered the Water
+configuration, animation, geometry and material slots, Line/Ray/LineSegment overloads,
+GenericShader loaded-state and stream selection, and cylinder/tube NaN operand order.
+
+1. Check remaining live Light, MultiPass and RenderPrimitive tables, and distinguish
+   dynamically filled Water plugin slots from real dispatch mismatches.
+2. Keep the RenderSystem original-first mirror test separate from the local-first U13
+   teardown test. Verify the combined OpenGL stack in a 3D scene before renderer acceptance.
+3. Exercise the partial graphics modules in differential fixtures only. Do not run
+   a forwarding backend as a replacement in the game.
 
 ## Honest scale
 trainz.exe alone is ~6.7 MB of x86 (tens of thousands of functions); with the Jet modules ~9 MB.
