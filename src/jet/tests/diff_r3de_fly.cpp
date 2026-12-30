@@ -183,6 +183,7 @@ struct Flight {
     Query spline = Proc<Query>(module, "?GetSpline@FlyThrough@Jet@@QAAPBVSpline@2@H@Z");
     Query target = Proc<Query>(module, "?GetLookAtSpline@FlyThrough@Jet@@QAAPBVSpline@2@H@Z");
     Method<float, int> speed = Proc<Method<float, int>>(module, "?GetSpeed@FlyThrough@Jet@@QAAMH@Z");
+    Method<void, float, int> setSpeed = Proc<Method<void, float, int>>(module, "?SetSpeed@FlyThrough@Jet@@QAAXMH@Z");
     Method<bool> loop = Proc<Method<bool>>(module, "?GetLoopingFlag@FlyThrough@Jet@@QAA_NXZ");
     Method<void, bool> setLoop = Proc<Method<void, bool>>(module, "?SetLoopingFlag@FlyThrough@Jet@@QAAX_N@Z");
     Method<bool> init = Proc<Method<bool>>(module, "?InitSplines@FlyThrough@Jet@@QAA_NXZ");
@@ -254,6 +255,11 @@ struct Flight {
               "failed second path keeps first");
         Check(!self->pathSegment.node && !self->lookAtSegment.node, "failed init clears iterators");
         Check(!loop(self) && speed(self, 0) == 1.0f && speed(self, 99) == 2.5f, "speed clamp");
+        const float active = speed(self, -1);
+        setSpeed(self, 3.25f, 1);
+        setSpeed(self, 8.0f, 2);
+        Check(speed(self, 1) == 3.25f && speed(self, -1) == active, "indexed speed and past-end write");
+        setSpeed(self, 2.5f, 1);
         Check(&path(self, 99) == &path(self, 1) && &look(self, 99) == &look(self, 1), "definition clamp");
         for (auto* definition : {&path(self, 1), &look(self, 1)}) {
             core.Configure(*definition, SplineDefinition::Bezier);
@@ -278,6 +284,17 @@ struct Flight {
         auto* empty = reinterpret_cast<FlyThrough*>(emptyBytes);
         auto* other = reinterpret_cast<FlyThrough*>(copyBytes);
         construct(empty);
+        if (module == GetModuleHandleA("Render3DExtension_7c.dll")) {
+            setSpeed(empty, 8.0f, -1);
+            Check(speed(empty, -1) == 0.0f, "empty current path");
+            auto saved = self->speed;
+            auto& current = self->paths[self->current]->speed;
+            const auto prior = current;
+            setSpeed(self, 3.0f, -1);
+            Check(current == 3.0f && speed(self, -1) == current, "current path and live speed");
+            current = prior;
+            self->speed = saved;
+        }
         Check(init(empty), "empty source");
         copy(other, *self);
         for (int pass = 0; pass < 2; ++pass) {

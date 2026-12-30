@@ -5,6 +5,9 @@
 
 namespace Jet {
 
+class Particle;
+class RenderKernel;
+
 class FlyThrough {
 public:
     JET_HEAP_OBJECT
@@ -26,6 +29,8 @@ public:
     bool __cdecl GetLoopingFlag();
     void __cdecl SetLoopingFlag(bool enabled);
     float __cdecl GetSpeed(int index);
+    void __cdecl SetSpeed(float value, int index);
+    void __cdecl TestRender(Particle* parent, RenderKernel* kernel);
     const Spline* __cdecl GetSpline(int index);
     const Spline* __cdecl GetLookAtSpline(int index);
     SplineDefinition& __cdecl GetPathSplineDefinition(int index);

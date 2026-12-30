@@ -1,6 +1,7 @@
 #include "FlyThrough.h"
 
 #include <jet/Config.h>
+#include <jet/Render3DCorePrimitives.h>
 #include <jet/Resource.h>
 
 #include <bit>
@@ -58,6 +59,28 @@ void FlyThrough::Path::ClearSplines()
     spline = nullptr;
     delete lookAtSpline;
     lookAtSpline = nullptr;
+}
+
+void __cdecl FlyThrough::SetSpeed(float value, int index)
+{
+    // At 0x39a9 the original also writes through paths[-1] after updating the current path.
+    const int selected = index == -1 ? current : index;
+    if (static_cast<unsigned>(selected) >= paths.Count()) return;
+    paths[selected]->speed = value;
+    if (index == -1) speed = value;
+}
+
+void __cdecl FlyThrough::TestRender(Particle* parent, RenderKernel* kernel)
+{
+    auto attach = [&](const Spline& spline, const Color& color, unsigned samples) {
+        auto* line = new RenderSpline;
+        line->Init(kernel, color, spline, samples, 0);
+        parent->Add(line);
+    };
+    for (unsigned index = 0; index < paths.Count(); ++index) {
+        attach(*paths[index]->spline, {1, 0, 0, 1}, 100);
+        attach(*paths[index]->lookAtSpline, {0, 0, 1, 1}, 10);
+    }
 }
 
 bool __cdecl FlyThrough::LoadConfigData(ResourceDatabase* database, const ConfigData& config)

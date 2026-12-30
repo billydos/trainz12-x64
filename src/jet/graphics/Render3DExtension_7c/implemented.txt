@@ -19,3 +19,5 @@
 ?SaveConfigData@FlyThrough@Jet@@QAA_NAAVConfigData@2@ABV?$DynamicArray@VPString@Jet@@$0N@U?$Less@VPString@Jet@@V12@@2@@2@1_N@Z
 ?SaveFile@FlyThrough@Jet@@QAA_NPAVResourceDatabase@2@ABVPString@2@ABV?$DynamicArray@VPString@Jet@@$0N@U?$Less@VPString@Jet@@V12@@2@@2@2@Z
 ?SetLoopingFlag@FlyThrough@Jet@@QAAX_N@Z
+?SetSpeed@FlyThrough@Jet@@QAAXMH@Z
+?TestRender@FlyThrough@Jet@@QAAXPAVParticle@2@PAVRenderKernel@2@@Z
