@@ -4,9 +4,155 @@
 #include <jet/VCall.h>
 
 #include <cstring>
+#include <xmmintrin.h>
 
 namespace Jet {
+
+bool __cdecl Convert(const DisplayFormat& from, const DisplayFormat& to, void*& data, int& pitch,
+                     int& left, int& top, int width, int height);
+
 namespace {
+
+using TextureRegistry = FastDynamicArray<TextureCreationData, 10>;
+JET_LAYOUT32(sizeof(TextureRegistry::Chunk) == 0x14c);
+
+template <class Value>
+Value& DisplayField(Display* display, std::size_t offset)
+{
+    return *reinterpret_cast<Value*>(reinterpret_cast<unsigned char*>(display) + offset);
+}
+
+TextureRegistry& RegisteredTextures(Display* display)
+{
+    return DisplayField<TextureRegistry>(display, 0x1be4);
+}
+
+const D3DCAPS9& DeviceCaps(Display* display)
+{
+    return DisplayField<D3DCAPS9>(display, 0xf18);
+}
+
+template <D3DFORMAT Format, int PixelBytes, int BlockBytes = 0>
+DirectXFormat* NativeFormat()
+{
+    static DirectXFormat entry{BlockBytes ? 3 : 1, BlockBytes, Format, PixelBytes, nullptr, {}};
+    return &entry;
+}
+
+DirectXFormat* NativeFormat(unsigned id)
+{
+    switch (id) {
+    case 1: return NativeFormat<D3DFMT_A8R8G8B8, 4>();
+    case 2: return NativeFormat<D3DFMT_A8B8G8R8, 4>();
+    case 3: return NativeFormat<D3DFMT_X8R8G8B8, 4>();
+    case 4: return NativeFormat<D3DFMT_X8B8G8R8, 4>();
+    case 5: return NativeFormat<D3DFMT_R8G8B8, 3>();
+    case 7: return NativeFormat<D3DFMT_A4R4G4B4, 2>();
+    case 8: return NativeFormat<D3DFMT_R5G6B5, 2>();
+    case 9: return NativeFormat<D3DFMT_X1R5G5B5, 2>();
+    case 10: return NativeFormat<D3DFMT_DXT1, 3, 8>();
+    case 11: return NativeFormat<D3DFMT_DXT3, 4, 16>();
+    case 12: return NativeFormat<D3DFMT_DXT5, 4, 16>();
+    case 13: return NativeFormat<D3DFMT_L8, 1>();
+    case 14: return NativeFormat<D3DFMT_L16, 2>();
+    case 15: return NativeFormat<D3DFMT_A8L8, 2>();
+    case 16: return NativeFormat<D3DFMT_A8, 1>();
+    case 17: return NativeFormat<D3DFMT_D16, 2>();
+    case 18: return NativeFormat<D3DFMT_D24X8, 4>();
+    case 19: return NativeFormat<D3DFMT_D32, 4>();
+    default: return nullptr;
+    }
+}
+
+const DisplayFormat* ConversionTarget(Display* display, const DisplayFormat& format)
+{
+    return VCall<const DisplayFormat*>(display, 9 * sizeof(void*), &format);
+}
+
+bool ValidDimension(int value)
+{
+    return value >= 0 && (value & (value - 1)) == 0;
+}
+
+D3DTEXTUREFILTERTYPE AutoFilter(char hint, const D3DCAPS9& caps)
+{
+    if (hint == 2 || !(caps.Caps2 & D3DCAPS2_CANAUTOGENMIPMAP)) return D3DTEXF_POINT;
+    if (hint == 3) {
+        if (caps.TextureFilterCaps & D3DPTFILTERCAPS_MINFGAUSSIANQUAD) return D3DTEXF_GAUSSIANQUAD;
+        if (caps.TextureFilterCaps & D3DPTFILTERCAPS_MINFPYRAMIDALQUAD) return D3DTEXF_PYRAMIDALQUAD;
+    }
+    return (caps.TextureFilterCaps & D3DPTFILTERCAPS_MINFLINEAR) ? D3DTEXF_LINEAR : D3DTEXF_POINT;
+}
+
+float AnisotropyToken()
+{
+#if defined(_WIN64)
+    return TextureResource::ANISOTROPY_DEFAULT_TOKEN_VALUE;
+#else
+    static const auto* token = reinterpret_cast<const float*>(GetProcAddress(
+        GetModuleHandleA("RenderSystem_7c.dll"), "?ANISOTROPY_DEFAULT_TOKEN_VALUE@TextureResource@Jet@@2MA"));
+    return *token;
+#endif
+}
+
+D3DTEXTUREFILTERTYPE Filter(TextureFilter filter)
+{
+    if (filter == 0) return D3DTEXF_POINT;
+    if (filter == 1) return D3DTEXF_LINEAR;
+    return static_cast<D3DTEXTUREFILTERTYPE>(0x80 + static_cast<int>(filter) - 2);
+}
+
+D3DTEXTUREADDRESS Address(TextureWrap wrap, const D3DCAPS9& caps)
+{
+    if (wrap == 2) return D3DTADDRESS_WRAP;
+    if (wrap == 0 && (caps.TextureAddressCaps & D3DPTADDRESSCAPS_BORDER)) return D3DTADDRESS_BORDER;
+    return D3DTADDRESS_CLAMP;
+}
+
+DWORD MaxAnisotropy(float value)
+{
+    const __m128 shifted = _mm_sub_ss(_mm_set_ss(value), _mm_set_ss(0.5f));
+#if defined(_M_IX86)
+    float input;
+    _mm_store_ss(&input, shifted);
+    int rounded;
+    __asm {
+        fld input
+        fistp rounded
+    }
+    return static_cast<DWORD>(rounded);
+#else
+    return static_cast<DWORD>(_mm_cvtss_si32(shifted));
+#endif
+}
+
+class TextureState {
+public:
+    TextureState(Display* owner, unsigned stage) : display(owner), unit(stage) {}
+
+    void SetTexture(IDirect3DBaseTexture9* texture) const
+    {
+        auto& current = DisplayField<IDirect3DBaseTexture9*>(display, 0x1c14 + 0x1c04 + unit * sizeof(void*));
+        if (!Forced() && current == texture) return;
+        current = texture;
+        Device()->SetTexture(unit, texture);
+    }
+
+    void SetSampler(D3DSAMPLERSTATETYPE type, DWORD value) const
+    {
+        auto& current = DisplayField<DWORD>(display, 0x1c14 + 0xc04 + (unit * 64 + type) * sizeof(DWORD));
+        if (!Forced() && current == value) return;
+        current = value;
+        Device()->SetSamplerState(unit, type, value);
+    }
+
+private:
+    bool Forced() const { return DisplayField<unsigned char>(display, 0x1c14 + 0x2a74) != 0; }
+    IDirect3DDevice9* Device() const { return DisplayField<IDirect3DDevice9*>(display, 0x1c14 + 0x2a78); }
+
+    Display* display;
+    unsigned unit;
+};
 
 IDirect3DDevice9* DisplayDevice(const DisplayDirectX9* display)
 {
@@ -72,6 +218,180 @@ DisplayTextureDirectX9& DisplayTextureDirectX9::operator=(const DisplayTextureDi
     addressU = other.addressU;
     addressV = other.addressV;
     return *this;
+}
+
+bool __cdecl DisplayTextureDirectX9::Create(const Size& dimensions, const DisplayFormat& format, TextureDimension kind,
+                                           unsigned mips, TextureAutoMip automatic, unsigned depth, float level,
+                                           TextureHint hint, TextureFilter min, TextureFilter mag, TextureFilter mip,
+                                           TextureWrap wrapS, TextureWrap wrapT, const RenderTextureConstruct& target)
+{
+    const auto fail = [this] {
+        state = 2;
+        return false;
+    };
+    if (!ValidDimension(dimensions.w) || !ValidDimension(dimensions.h)) return fail();
+    if (min == 2) min = TextureResource::GetDefaultMinFilter();
+    if (mag == 2) mag = TextureResource::GetDefaultMagFilter();
+    if (mip == 2) mip = static_cast<TextureFilter>(1);
+    depthLevels = depth;
+    dimension = kind;
+    requestedAnisotropy = level;
+    if (level == AnisotropyToken()) requestedAnisotropy = TextureResource::GetDefaultAnisotropyFilterLevel();
+    DisplayTextureDirectX9::RefreshFromChangedSettings();
+    size = dimensions;
+    const TextureTarget renderType = target.GetRenderType();
+    formatId = static_cast<DFormatId>(format.id);
+    const auto* alternate = ConversionTarget(display, format);
+    const auto* native = NativeFormat(alternate ? alternate->id : format.id);
+    DWORD usage = 0;
+    D3DPOOL pool = D3DPOOL_MANAGED;
+    if (renderType != 0) {
+        usage = D3DUSAGE_RENDERTARGET;
+        pool = D3DPOOL_DEFAULT;
+        void* storage = Alloc::New(sizeof(RenderTextureConstruct));
+        construct = storage ? ::new (storage) RenderTextureConstruct(target) : nullptr;
+        firstLevel = 0;
+    }
+    const auto& caps = DeviceCaps(display);
+    if ((kind == 1 && !(caps.TextureCaps & D3DPTEXTURECAPS_MIPCUBEMAP)) ||
+        (kind == 2 && !(caps.TextureCaps & D3DPTEXTURECAPS_MIPVOLUMEMAP)) || hint == 1 || mips <= 1)
+        mips = 1;
+    mipLevels = mips;
+    minFilter = Filter(min);
+    mipFilter = mips > 1 ? Filter(mip) : D3DTEXF_NONE;
+    flags = static_cast<unsigned char>((flags & ~2) | (mips > 1 ? 2 : 0));
+    magFilter = Filter(mag);
+    addressU = Address(wrapS, caps);
+    addressV = Address(wrapT, caps);
+    if (automatic != 0 && mips > 1 && (caps.Caps2 & D3DCAPS2_CANAUTOGENMIPMAP)) {
+        usage |= D3DUSAGE_AUTOGENMIPMAP;
+        autoMip = static_cast<char>(automatic);
+        mips = 1;
+    }
+    if (kind == 2 || (kind == 1 && dimensions.w != dimensions.h)) return fail();
+    if (static_cast<unsigned>(kind) <= 3) {
+        const HRESULT result = kind == 1
+            ? GetDevice()->CreateCubeTexture(dimensions.w, mips, usage, native->format, pool, &cube, nullptr)
+            : GetDevice()->CreateTexture(dimensions.w, dimensions.h, mips, usage, native->format, pool, &texture, nullptr);
+        if (renderType == 3 && VCall<bool>(display, 7 * sizeof(void*), 11))
+            GetDevice()->CreateTexture(dimensions.w, dimensions.h, 1, D3DUSAGE_DEPTHSTENCIL, D3DFMT_D24S8,
+                                       D3DPOOL_DEFAULT, &depthTexture, nullptr);
+        if (result < 0) return fail();
+    }
+    if (!texture && !cube && !volume) return fail();
+    if (autoMip) {
+        const auto filter = AutoFilter(autoMip, caps);
+        if (texture) texture->SetAutoGenFilterType(filter);
+        if (cube) cube->SetAutoGenFilterType(filter);
+        if (volume) volume->SetAutoGenFilterType(filter);
+        if (depthTexture) depthTexture->SetAutoGenFilterType(filter);
+    }
+    if (pool != D3DPOOL_MANAGED) {
+        RegisteredTextures(display).Add({dimensions, mips, depth, usage, native->format, pool, this});
+        registered = true;
+    }
+    const unsigned pixels = static_cast<unsigned>(dimensions.w) * dimensions.h;
+    if (native->flags & 2) {
+        flags |= 1;
+        memorySize = (pixels * native->blockBytes) >> 4;
+    } else {
+        memorySize = pixels * native->pixelBytes;
+    }
+    state = 1;
+    return true;
+}
+
+DirectXFormat* __cdecl DisplayTextureDirectX9::CheckFormat(DisplayFormat& format, void*& data, int& pitch,
+                                                          int& left, int& top, int width, int height)
+{
+    const auto* alternate = ConversionTarget(display, format);
+    if (!alternate) return NativeFormat(format.id);
+    auto* native = NativeFormat(alternate->id);
+    if (!native || !Convert(format, *alternate, data, pitch, left, top, width, height)) return nullptr;
+    return native;
+}
+
+void __cdecl DisplayTextureDirectX9::Destroy()
+{
+    if (!mipLevels) return;
+    if (texture) texture->Release();
+    if (cube) cube->Release();
+    if (volume) volume->Release();
+    if (depthTexture) depthTexture->Release();
+    texture = nullptr;
+    cube = nullptr;
+    volume = nullptr;
+    mipLevels = 0;
+    unit = 0;
+    firstLevel = -1;
+    if (!registered) return;
+    auto& textures = RegisteredTextures(display);
+    for (auto entry = textures.First(); entry != textures.End(); ++entry) {
+        if ((*entry).texture == this) {
+            textures.Remove(entry);
+            return;
+        }
+    }
+}
+
+bool __cdecl DisplayTextureDirectX9::Bind(unsigned stage) const
+{
+    if (!CheckInitialized("Bind")) return false;
+    unit = stage;
+    if (firstLevel == -1) {
+        VCall<void>(display, 40 * sizeof(void*), stage);
+        return true;
+    }
+    const TextureState cache(display, stage);
+    if (dimension == 0 || dimension == 3)
+        cache.SetTexture(texture);
+    else if (dimension == 1)
+        cache.SetTexture(cube);
+    else if (dimension == 2)
+        return false;
+    const bool anisotropic = anisotropy != 1.0f;
+    cache.SetSampler(D3DSAMP_MIPFILTER, mipFilter);
+    cache.SetSampler(D3DSAMP_MAGFILTER, magFilter);
+    cache.SetSampler(D3DSAMP_MINFILTER, anisotropic ? D3DTEXF_ANISOTROPIC : minFilter);
+    if (anisotropic) cache.SetSampler(D3DSAMP_MAXANISOTROPY, MaxAnisotropy(anisotropy));
+    cache.SetSampler(D3DSAMP_ADDRESSU, addressU);
+    cache.SetSampler(D3DSAMP_ADDRESSV, addressV);
+    return true;
+}
+
+bool __cdecl DisplayTextureDirectX9::Bind(unsigned stage, bool keep, float level, TextureWrap wrapS,
+                                         TextureWrap wrapT, TextureFilter min, TextureFilter mag, TextureFilter mip)
+{
+    const auto newMip = (flags & 2) ? (mip == 2 ? mipFilter : Filter(mip)) : D3DTEXF_NONE;
+    const auto newMin = min == 2 ? minFilter : Filter(min);
+    const auto newMag = mag == 2 ? magFilter : Filter(mag);
+    const auto newAddressU = Address(wrapS, DeviceCaps(display));
+    const auto newAddressV = Address(wrapT, DeviceCaps(display));
+    if (requestedAnisotropy == AnisotropyToken())
+        requestedAnisotropy = TextureResource::GetDefaultAnisotropyFilterLevel();
+    if (level < 0.0f)
+        level = anisotropy;
+    else if (level > VCall<float>(display, 10 * sizeof(void*)))
+        level = VCall<float>(display, 10 * sizeof(void*));
+    const auto oldMin = minFilter, oldMag = magFilter, oldMip = mipFilter;
+    const auto oldAddressU = addressU, oldAddressV = addressV;
+    const float oldLevel = anisotropy;
+    minFilter = newMin;
+    magFilter = newMag;
+    mipFilter = newMip;
+    addressU = newAddressU;
+    addressV = newAddressV;
+    anisotropy = level;
+    const bool result = Bind(stage);
+    if (!keep) {
+        minFilter = oldMin;
+        magFilter = oldMag;
+        mipFilter = oldMip;
+        addressU = oldAddressU;
+        addressV = oldAddressV;
+        anisotropy = oldLevel;
+    }
+    return result;
 }
 
 DFormatId __cdecl DisplayTextureDirectX9::GetJetFormat() const { return formatId; }

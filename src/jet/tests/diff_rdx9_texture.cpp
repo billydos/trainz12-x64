@@ -21,6 +21,14 @@ using Method = void(__cdecl*)(void*);
 using Getter = void*(__cdecl*)(const void*);
 using Surface = IDirect3DSurface9*(__cdecl*)(const void*, unsigned, unsigned);
 using Texture = std::array<Word, 0x6c / 4>;
+using Ctor = void(__thiscall*)(void*, void*);
+using Create = bool(__cdecl*)(void*, const int*, const void*, unsigned, unsigned, int, unsigned, float,
+                              int, int, int, int, int, int, const void*);
+using FormatCtor = void(__thiscall*)(void*, int);
+using TargetCtor = void(__thiscall*)(void*, int, bool, bool, bool, const void*);
+using CheckFormat = void*(__cdecl*)(void*, void*, void**, int*, int*, int*, int, int);
+constexpr char createName[] = "?Create@DisplayTextureDirectX9@Jet@@UAA_NABUSize@2@ABVDisplayFormat@2@W4TextureDimension@2@IW4TextureAutoMip@2@IMW4TextureHint@2@W4TextureFilter@2@55W4TextureWrap@2@6ABVRenderTextureConstruct@2@@Z";
+constexpr char checkName[] = "?CheckFormat@DisplayTextureDirectX9@Jet@@IAAPAVDirectXFormat@2@AAVDisplayFormat@2@AAPAXAAH22HH@Z";
 
 HMODULE original, local, renderSystem;
 unsigned checks;
@@ -64,8 +72,9 @@ IDirect3DTexture9 color{&textureTable}, depth{&textureTable};
 IDirect3DCubeTexture9 cube{&cubeTable};
 IDirect3DSurface9 surface{&surfaceTable};
 std::array<unsigned char, 160> pixels;
-Word display[0x1be8 / 4]{};
+Word display[0x4690 / 4]{};
 void* displaySlots[144]{};
+D3DCAPS9 deviceCaps{};
 float maximum;
 int failure;
 
@@ -109,8 +118,27 @@ HRESULT WINAPI CreateCube(IDirect3DDevice9*, UINT edge, UINT levels, DWORD usage
     return S_FALSE;
 }
 
-void PrepareDevice()
+void __cdecl Unbind(const void*, unsigned stage)
 {
+    trace.insert(trace.end(), {40, stage});
+}
+
+template <class Interface>
+HRESULT WINAPI SetAutoFilter(Interface* resource, D3DTEXTUREFILTERTYPE filter)
+{
+    trace.insert(trace.end(), {14, Word(resource), Word(filter)});
+    return E_FAIL;
+}
+
+void PrepareDevice(bool autogen)
+{
+    deviceCaps.TextureCaps = D3DPTEXTURECAPS_MIPCUBEMAP;
+    if (autogen) {
+        deviceCaps.Caps2 = D3DCAPS2_CANAUTOGENMIPMAP;
+        deviceCaps.TextureCaps = D3DPTEXTURECAPS_MIPVOLUMEMAP;
+        deviceCaps.TextureFilterCaps = D3DPTFILTERCAPS_MINFLINEAR | D3DPTFILTERCAPS_MINFPYRAMIDALQUAD;
+        deviceCaps.TextureAddressCaps = D3DPTADDRESSCAPS_BORDER;
+    }
     apiTable.Release = Release<IDirect3D9>;
     apiTable.GetAdapterIdentifier = [](IDirect3D9*, UINT adapter, DWORD flags, D3DADAPTER_IDENTIFIER9* info) {
         trace.insert(trace.end(), {5, adapter, flags});
@@ -127,8 +155,7 @@ void PrepareDevice()
         return S_OK;
     };
     deviceTable.GetDeviceCaps = [](IDirect3DDevice9*, D3DCAPS9* caps) {
-        *caps = {};
-        caps->TextureCaps = D3DPTEXTURECAPS_MIPCUBEMAP;
+        *caps = deviceCaps;
         return S_OK;
     };
     deviceTable.GetDisplayMode = [](IDirect3DDevice9*, UINT, D3DDISPLAYMODE* mode) {
@@ -142,7 +169,16 @@ void PrepareDevice()
     };
     deviceTable.CreateTexture = CreateTexture;
     deviceTable.CreateCubeTexture = CreateCube;
+    deviceTable.SetTexture = [](IDirect3DDevice9*, DWORD stage, IDirect3DBaseTexture9* buffer) {
+        trace.insert(trace.end(), {65, stage, Word(buffer)});
+        return E_FAIL;
+    };
+    deviceTable.SetSamplerState = [](IDirect3DDevice9*, DWORD stage, D3DSAMPLERSTATETYPE type, DWORD value) {
+        trace.insert(trace.end(), {69, stage, Word(type), value});
+        return E_FAIL;
+    };
     textureTable.Release = Release<IDirect3DTexture9>;
+    textureTable.SetAutoGenFilterType = SetAutoFilter<IDirect3DTexture9>;
     textureTable.GetSurfaceLevel = [](IDirect3DTexture9* buffer, UINT level, IDirect3DSurface9** result) {
         trace.insert(trace.end(), {Word(buffer), level});
         if (level == 7) return E_FAIL;
@@ -150,6 +186,7 @@ void PrepareDevice()
         return S_OK;
     };
     cubeTable.Release = Release<IDirect3DCubeTexture9>;
+    cubeTable.SetAutoGenFilterType = SetAutoFilter<IDirect3DCubeTexture9>;
     cubeTable.GetCubeMapSurface = [](IDirect3DCubeTexture9*, D3DCUBEMAP_FACES face, UINT level,
                                      IDirect3DSurface9** result) {
         trace.insert(trace.end(), {Word(&cube), Word(face), level});
@@ -169,11 +206,15 @@ void PrepareDevice()
     display[0] = Word(displaySlots);
     display[0xf04 / 4] = Word(&api);
     display[0xf08 / 4] = Word(&device);
+    std::memcpy(display + 0xf18 / 4, &deviceCaps, sizeof(deviceCaps));
     displaySlots[7] = reinterpret_cast<void*>(Query);
     displaySlots[10] = reinterpret_cast<void*>(MaxAnisotropy);
+    displaySlots[40] = reinterpret_cast<void*>(Unbind);
     const auto base = reinterpret_cast<unsigned char*>(original);
     Require(Proc<void*>(original, "??_7DisplayTextureDirectX9@Jet@@6B@") == base + 0x1448c, "61388 texture table");
     const auto slots = reinterpret_cast<void* const*>(base + 0x14dfc);
+    Require(slots[9] == base + 0x5e10, "61388 conversion target slot");
+    displaySlots[9] = slots[9];
     Require(slots[143] == base + 0x95b0, "61388 InitializeFormats slot");
     displaySlots[143] = slots[143];
     using InitializeFormats = void(__cdecl*)(void*, const void*);
@@ -228,14 +269,38 @@ void Snapshot(const Texture& object)
         trace.push_back(index == 0x34 / 4 ? Word(object[index] != 0) : object[index]);
 }
 
+void BindTexture(HMODULE module, Texture& source)
+{
+    using ShortBind = bool(__cdecl*)(const void*, unsigned);
+    using LongBind = bool(__cdecl*)(void*, unsigned, bool, float, int, int, int, int, int);
+    const LongBind settings = Slot<LongBind>(module, source, 7, "?Bind@DisplayTextureDirectX9@Jet@@UAA_NI_NMW4TextureWrap@2@1W4TextureFilter@2@22@Z");
+    const ShortBind bind = Slot<ShortBind>(module, source, 8, "?Bind@DisplayTextureDirectX9@Jet@@UBA_NI@Z");
+    Word* cache = display + 0x1c14 / 4;
+    std::fill_n(cache, 0x2a78 / 4, 0);
+    cache[0x2a78 / 4] = Word(&device);
+    maximum = 5.0f;
+    for (Word force : {0u, 0u, 1u}) {
+        cache[0x2a74 / 4] = force;
+        trace.push_back(bind(source.data(), 3));
+        Snapshot(source);
+    }
+    cache[0x2a74 / 4] = 0;
+    for (bool keep : {false, true}) {
+        for (float level : {-1.0f, 0.0f, 1.0f, 3.0f, 6.25f, 20.0f, std::bit_cast<float>(0x7fc01234u)}) {
+            trace.push_back(settings(source.data(), 1, keep, level, 0, 2, 0, 1, 0));
+            Snapshot(source);
+            trace.push_back(bind(source.data(), 1));
+        }
+        trace.push_back(settings(source.data(), 2, keep, 1.0f, 1, 0, 2, 2, 2));
+        Snapshot(source);
+        trace.push_back(settings(source.data(), 2, keep, -1.0f, 2, 1, 3, 4, 5));
+        Snapshot(source);
+    }
+    trace.insert(trace.end(), cache + 0xc04 / 4, cache + 0x1c04 / 4 + 16);
+}
+
 void RunTexture(HMODULE module, unsigned dimension, int formatId, int target, int fault, float requested)
 {
-    using Ctor = void(__thiscall*)(void*, void*);
-    using Create = bool(__cdecl*)(void*, const int*, const void*, unsigned, unsigned, int, unsigned, float,
-                                   int, int, int, int, int, int, const void*);
-    using FormatCtor = void(__thiscall*)(void*, int);
-    using TargetCtor = void(__thiscall*)(void*, int, bool, bool, bool, const void*);
-    using CheckFormat = void*(__cdecl*)(void*, void*, void**, int*, int*, int*, int, int);
     using Upload = void(__cdecl*)(void*, IDirect3DSurface9*, void*, void*, int, int, int, int, int);
     using ReCreate = bool(__cdecl*)(void*, const void*);
     using Format = int(__cdecl*)(const void*);
@@ -255,7 +320,7 @@ void RunTexture(HMODULE module, unsigned dimension, int formatId, int target, in
             "texture vptr");
     Require(table[7] == Proc<void*>(original, "?Bind@DisplayTextureDirectX9@Jet@@UAA_NI_NMW4TextureWrap@2@1W4TextureFilter@2@22@Z") &&
             table[8] == Proc<void*>(original, "?Bind@DisplayTextureDirectX9@Jet@@UBA_NI@Z"), "Bind slot order");
-    const Create create = Slot<Create>(original, source, 1, "?Create@DisplayTextureDirectX9@Jet@@UAA_NABUSize@2@ABVDisplayFormat@2@W4TextureDimension@2@IW4TextureAutoMip@2@IMW4TextureHint@2@W4TextureFilter@2@55W4TextureWrap@2@6ABVRenderTextureConstruct@2@@Z");
+    const Create create = Slot<Create>(original, source, 1, createName);
     const Format getFormat = Slot<Format>(module, source, 13, "?GetJetFormat@DisplayTextureDirectX9@Jet@@UBA?AW4DFormatId@2@XZ");
     const Sampler copySampler = Slot<Sampler>(module, other, 14, "?CopySamplerAttributesFrom@DisplayTextureDirectX9@Jet@@UAAXPAVDisplayTexture@2@@Z");
     const Method refresh = Slot<Method>(module, source, 15, "?RefreshFromChangedSettings@DisplayTextureDirectX9@Jet@@UAAXXZ");
@@ -296,7 +361,7 @@ void RunTexture(HMODULE module, unsigned dimension, int formatId, int target, in
     for (unsigned index = 0; index < input.size(); ++index) input[index] = static_cast<unsigned char>(index + 1);
     void* data = input.data();
     int pitch = 6, offsetX = 0, offsetY = 0;
-    const CheckFormat checkFormat = Proc<CheckFormat>(original, "?CheckFormat@DisplayTextureDirectX9@Jet@@IAAPAVDirectXFormat@2@AAVDisplayFormat@2@AAPAXAAH22HH@Z");
+    const CheckFormat checkFormat = Proc<CheckFormat>(original, checkName);
     void* native = checkFormat(source.data(), format, &data, &pitch, &offsetX, &offsetY, 3, 2);
     Require(native && data == input.data(), "retail format");
     pixels.fill(0xdc);
@@ -327,10 +392,108 @@ void RunTexture(HMODULE module, unsigned dimension, int formatId, int target, in
     clear(source.data());
     Snapshot(source);
     Require(source[0x34 / 4] == renderTarget, "render target ownership");
+    BindTexture(module, source);
     dtor(other.data());
     dtor(source.data());
     Proc<Constructor>(renderSystem, "??1RenderTextureConstruct@Jet@@QAE@XZ")(construct);
     Require(!display[0x1be4 / 4], "texture unregistered");
+}
+
+void Formats(HMODULE module)
+{
+    Texture source{};
+    Proc<Ctor>(original, "??0DisplayTextureDirectX9@Jet@@QAE@PAVDisplay@1@@Z")(source.data(), display);
+    const CheckFormat check = Proc<CheckFormat>(module, checkName);
+    const FormatCtor init = Proc<FormatCtor>(renderSystem, "??0DisplayFormat@Jet@@QAE@W4DFormatId@1@@Z");
+    for (int id = 0; id <= 28; ++id) {
+        Word format[3]{};
+        init(format, id ? id : 1);
+        if (!id) format[0] &= ~0xffu;
+        std::array<unsigned char, 64> input;
+        for (unsigned index = 0; index < input.size(); ++index) input[index] = static_cast<unsigned char>(index * 17);
+        void* data = input.data();
+        int pitch = 6, left = 2, top = 1;
+        const auto* native = static_cast<const Word*>(check(source.data(), format, &data, &pitch, &left, &top, 4, 2));
+        trace.insert(trace.end(), {format[0], format[1], format[2], Word(pitch), Word(left), Word(top),
+                                   Word(data != input.data()), Word(native != nullptr)});
+        if (native) trace.insert(trace.end(), native, native + 8);
+        if (native && data != input.data()) {
+            const auto* converted = static_cast<const unsigned char*>(data);
+            trace.insert(trace.end(), converted, converted + 8 * native[3]);
+        }
+    }
+    Proc<void(__cdecl*)()>(renderSystem, "?FlushScratchBuffer@Jet@@YAXXZ")();
+    Proc<Constructor>(original, "??1DisplayTextureDirectX9@Jet@@UAE@XZ")(source.data());
+}
+
+void Registry(const std::vector<Texture>& textures)
+{
+    const auto* head = reinterpret_cast<const Word*>(display[0x1be4 / 4]);
+    const auto* chunk = head;
+    unsigned seen = 0;
+    if (chunk) {
+        do {
+            const auto* next = reinterpret_cast<const Word*>(chunk[0]);
+            Require(next[1] == Word(chunk) && chunk[2] && chunk[2] <= 10, "registry links and count");
+            trace.push_back(chunk[2]);
+            for (unsigned item = 0; item < chunk[2]; ++item) {
+                const Word* entry = chunk + 3 + item * 8;
+                const auto owner = std::find_if(textures.begin(), textures.end(), [entry](const Texture& object) {
+                    return entry[7] == Word(object.data());
+                });
+                ++seen;
+                Require(owner != textures.end() && seen <= textures.size(), "registry owner");
+                trace.insert(trace.end(), entry, entry + 7);
+                trace.push_back(Word(owner - textures.begin()));
+            }
+            chunk = next;
+        } while (chunk != head);
+    }
+    trace.push_back(seen);
+}
+
+void Resources(HMODULE module, unsigned dimension, int target, int fault, unsigned count)
+{
+    const Ctor ctor = Proc<Ctor>(original, "??0DisplayTextureDirectX9@Jet@@QAE@PAVDisplay@1@@Z");
+    const Constructor dtor = Proc<Constructor>(original, "??1DisplayTextureDirectX9@Jet@@UAE@XZ");
+    const FormatCtor init = Proc<FormatCtor>(renderSystem, "??0DisplayFormat@Jet@@QAE@W4DFormatId@1@@Z");
+    Word construct[4]{};
+    Proc<TargetCtor>(renderSystem, "??0RenderTextureConstruct@Jet@@QAE@W4TextureTarget@1@_N11PBVSharedContext@1@@Z")(
+        construct, target, false, false, false, nullptr);
+    std::vector<Texture> textures(count);
+    maximum = 5.0f;
+    failure = fault;
+    for (unsigned index = 0; index < count; ++index) {
+        Texture& source = textures[index];
+        source.fill(0xcdcdcdcd);
+        ctor(source.data(), display);
+        const Create create = Slot<Create>(module, source, 1, createName);
+        Word format[3]{};
+        const int id = index % 20;
+        init(format, id ? id : 1);
+        if (!id) format[0] &= ~0xffu;
+        const int size[] = {index == 25 ? 13 : 16, index == 24 ? 8 : 16};
+        const float levels[] = {0.0f, 0.5f, 1.0f, 7.0f, std::bit_cast<float>(0x7f800123u)};
+        const bool ok = create(source.data(), size, format, dimension, index % 5, index % 4, 7,
+                               levels[index % 5], index == 8, 2, 2, 2, index % 3, (index + 1) % 3, construct);
+        trace.insert(trace.end(), {Word(ok), format[0]});
+        Snapshot(source);
+        if (index == 0 || index == 3 || index == 7) BindTexture(module, source);
+    }
+    Registry(textures);
+    for (unsigned remaining = count; remaining; --remaining) {
+        const unsigned index = remaining % 2 ? remaining / 2 : count - remaining / 2;
+        Texture& source = textures[index];
+        const Method destroy = Slot<Method>(module, source, 2, "?Destroy@DisplayTextureDirectX9@Jet@@UAAXXZ");
+        destroy(source.data());
+        Snapshot(source);
+        Registry(textures);
+        destroy(source.data());
+        Snapshot(source);
+        dtor(source.data());
+    }
+    Proc<Constructor>(renderSystem, "??1RenderTextureConstruct@Jet@@QAE@XZ")(construct);
+    Require(!display[0x1be4 / 4], "empty registry");
 }
 
 template <class Run>
@@ -356,7 +519,7 @@ void Compare(const char* label, Run run)
 int main(int argc, char** argv)
 {
     if (argc < 2) {
-        std::printf("usage: diff_rdx9_texture <bin dir>\n");
+        std::printf("usage: diff_rdx9_texture <bin dir> [autogen]\n");
         return 2;
     }
     SetDllDirectoryA(argv[1]);
@@ -368,8 +531,9 @@ int main(int argc, char** argv)
         std::printf("cannot load the modules from %s (%lu)\n", argv[1], GetLastError());
         return 2;
     }
-    PrepareDevice();
+    PrepareDevice(argc > 2 && std::strcmp(argv[2], "autogen") == 0);
     Compare("descriptor", Descriptor);
+    Compare("format conversion", Formats);
     for (unsigned dimension : {0u, 1u, 2u, 3u}) {
         for (int target : {0, 3}) {
             for (int fault = 0; fault <= 4; ++fault) {
@@ -380,6 +544,11 @@ int main(int argc, char** argv)
                               dimension, target, formats[fault], fault);
                 Compare(label, [&](HMODULE module) {
                     RunTexture(module, dimension, formats[fault], target, fault, requests[fault]);
+                });
+                std::snprintf(label, sizeof(label), "resources: dimension %u, target %d, fault %d",
+                              dimension, target, fault);
+                Compare(label, [&](HMODULE module) {
+                    Resources(module, dimension, target, fault, fault ? 4 : 26);
                 });
             }
         }

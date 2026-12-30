@@ -85,11 +85,13 @@ protected:
     DisplayDirectX9* __cdecl GetDisplayDX9() const;
     IDirect3DDevice9* __cdecl GetDevice() const;
     void __cdecl InitInstance(DisplayTextureDirectX9& to) const;
+    DirectXFormat* __cdecl CheckFormat(DisplayFormat& format, void*& data, int& pitch, int& left, int& top,
+                                       int width, int height);
     void __cdecl Upload(IDirect3DSurface9* surface, DirectXFormat* format, void* data, int left, int top,
                         int width, int height, int pitch);
 
 private:
-    unsigned unit;
+    mutable unsigned unit;
     IDirect3DTexture9* texture;
     IDirect3DCubeTexture9* cube;
     IDirect3DVolumeTexture9* volume;

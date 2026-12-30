@@ -6,6 +6,11 @@
 ?Destroy@DisplayDescriptorDirectX9@Jet@@QAAXXZ
 ?Initialize@DisplayDescriptorDirectX9@Jet@@QAAXPAVDisplayDirectX9@2@@Z
 ??4DisplayTextureDirectX9@Jet@@QAEAAV01@ABV01@@Z
+?Bind@DisplayTextureDirectX9@Jet@@UAA_NI_NMW4TextureWrap@2@1W4TextureFilter@2@22@Z
+?Bind@DisplayTextureDirectX9@Jet@@UBA_NI@Z
+?CheckFormat@DisplayTextureDirectX9@Jet@@IAAPAVDirectXFormat@2@AAVDisplayFormat@2@AAPAXAAH22HH@Z
+?Destroy@DisplayTextureDirectX9@Jet@@UAAXXZ
+?Create@DisplayTextureDirectX9@Jet@@UAA_NABUSize@2@ABVDisplayFormat@2@W4TextureDimension@2@IW4TextureAutoMip@2@IMW4TextureHint@2@W4TextureFilter@2@55W4TextureWrap@2@6ABVRenderTextureConstruct@2@@Z
 ?CopySamplerAttributesFrom@DisplayTextureDirectX9@Jet@@UAAXPAVDisplayTexture@2@@Z
 ?DestroyD3DTextureBuffer@DisplayTextureDirectX9@Jet@@QAAXXZ
 ?GetAPITexture@DisplayTextureDirectX9@Jet@@UBAPAXXZ
