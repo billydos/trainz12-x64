@@ -2,8 +2,6 @@
 // follows the TS12 assembly; the concrete materials are U8a (WaterBumpMaterial.cpp / WaterOceanMaterial.cpp).
 #include <jet/WaterMaterial.h>
 
-#include "WaterMaterialInternal.h"
-
 #include <jet/Geometry.h>
 #include <jet/Plugin.h>
 #include <jet/WaterManagerConfig.h>
@@ -97,7 +95,6 @@ WaterMaterial::WaterMaterial(MaterialManager* manager)
     ambientColor = Color{0.1f, 0.1f, 0.1f, 1.0f};
     renderCache = GetOrCreateCache(manager, PString("ChunkCache"), 0xd2c, "??0MaterialChunkCache@Jet@@QAE@XZ");
     alphaBlendCache = GetOrCreateCache(manager, PString("AlphaBlendCache"), 0x80, "??0AlphaBlendCache@Jet@@QAE@XZ");
-    WsInstallMaterialVtables(this, 0);
 }
 
 // 0x1000cfc0: the caches are referenced; the base class releases them.

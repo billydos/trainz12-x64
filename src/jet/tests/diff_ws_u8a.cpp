@@ -147,6 +147,263 @@ static ItemArray ChunkyArray(void* chunk, unsigned slot, int type)
     return out;
 }
 
+static bool OwnedBy(int side, const void* address)
+{
+    HMODULE owner = nullptr;
+    return address && GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                         static_cast<const char*>(address), &owner) && owner == mod[side];
+}
+
+static bool MatchesImport(int side, void* entry, const char* module, const char* name)
+{
+    auto* target = reinterpret_cast<void*>(GetProcAddress(GetModuleHandleA(module), name));
+    if (!entry || !target) return false;
+    if (entry == target) return true;
+    return OwnedBy(side, entry) && At<unsigned short>(entry, 0) == 0x25ff && *At<void**>(entry, 2) == target;
+}
+
+static bool MaterialTables(int side, void* object, const std::string& type, unsigned size)
+{
+    struct TypeDescriptor {
+        void* vptr;
+        void* spare;
+        char name[1];
+    };
+    struct Locator {
+        unsigned signature, offset, constructorDisplacement;
+        const TypeDescriptor* descriptor;
+        const void* hierarchy;
+    };
+    const unsigned reference = size - 8;
+    const std::string vbName = "??_8" + type + "@Jet@@7B@";
+    const auto* vbtable = At<const unsigned*>(object, 4);
+    const bool validBase = vbtable && vbtable == Func<const unsigned*>(side, vbName.c_str()) &&
+                           vbtable[0] == 0 && vbtable[1] == reference - 4 && At<int>(object, reference - 4) == 0;
+    Check(validBase, vbName.c_str());
+    auto locator = [&](const char* base, unsigned offset) -> const Locator* {
+        const std::string symbol = "??_7" + type + "@Jet@@6B" + base + "@1@@";
+        auto** table = At<void**>(object, offset);
+        const bool bound = OwnedBy(side, table) && table == Func<void**>(side, symbol.c_str());
+        Check(bound, symbol.c_str());
+        if (!bound) return nullptr;
+        const auto* info = static_cast<const Locator*>(table[-1]);
+        const bool valid = OwnedBy(side, info) && info->signature == 0 && info->offset == offset &&
+                           info->constructorDisplacement == (offset ? 4u : 0u) && OwnedBy(side, info->descriptor) &&
+                           info->descriptor->name == ".?AV" + type + "@Jet@@" && OwnedBy(side, info->hierarchy);
+        Check(valid, (symbol + " RTTI locator").c_str());
+        return valid ? info : nullptr;
+    };
+    const auto* primary = locator("Material", 0);
+    const auto* secondary = locator("PluginInstance", reference);
+    if (!primary || !secondary) return false;
+    const bool shared = primary->descriptor == secondary->descriptor && primary->hierarchy == secondary->hierarchy;
+    Check(shared, (type + " shared RTTI").c_str());
+    return validBase && shared;
+}
+
+static bool MaterialSlots(int side, void* object, const std::string& type, unsigned size)
+{
+    if (!MaterialTables(side, object, type, size)) return false;
+    auto** table = At<void**>(object, 0);
+    bool valid = true;
+    auto expect = [&](unsigned slot, const std::string& owner, const char* method, const char* signature) {
+        const std::string name = "?" + std::string(method) + "@" + owner + "@Jet@@" + signature;
+        const bool ok = owner == "Material" ? MatchesImport(side, table[slot], "RenderSystem_7c.dll", name.c_str())
+                                            : table[slot] && table[slot] == Func<void*>(side, name.c_str());
+        if (!ok) std::printf("  %s side %d slot %u\n", type.c_str(), side, slot);
+        Check(ok, name.c_str());
+        valid &= ok;
+    };
+    const std::string base = "WaterMaterial";
+    const bool wave = type == "WaterMaterialFresWave";
+    const bool one = type == "WaterMaterialOneTex";
+    const auto& detail = wave ? type : base;
+    expect(5, base, "CreateGeometryChunk", "UBAPAVGeometryChunk@2@IIIIW4GeometryType@Material@2@PAVGeometryChunkCreateHint@2@@Z");
+    expect(22, one ? "Material" : type, "IsLoaded", "UBA?AV?$ResultClass@$1?results@Material@Jet@@2QBUResultTable@2@BW4Results@Material@Jet@@@2@XZ");
+    expect(23, type, "Initialize", "UAE_NPBVResourceDatabase@2@PBVWaterManagerConfig@2@PAVFrameAnimation@2@PAVWaterTextureAnimation@2@H@Z");
+    expect(24, type, "SetReflectionType", "UAE_NH@Z");
+    expect(25, type, "GetReflectionType", "UBEHXZ");
+    expect(26, detail, "SetDetailAnim", "UAEX_N@Z");
+    expect(27, detail, "GetDetailAnim", "UBE_NXZ");
+    expect(28, type, "SetScaleNormXY", "UAEXM@Z");
+    expect(29, type, "GetScaleNormXY", "UBEMXZ");
+    expect(30, wave || type == "WaterOceanMaterial" ? type : base, "Update", "UAEXM@Z");
+    expect(31, one ? base : type, "SetRefractiveIndex", "UAEXM@Z");
+    expect(32, detail, "SetWaterColor", "UAEXABVColor@2@@Z");
+    expect(33, base, "GetWaterColor", "UBEABVColor@2@XZ");
+    expect(34, base, "SetAmbientColor", "UAEXABVColor@2@@Z");
+    expect(35, base, "GetAmbientColor", "UBEABVColor@2@XZ");
+    expect(36, base, "SetLightDir", "UAEXABVVector3@2@@Z");
+    expect(37, base, "GetLightDir", "UBEABVVector3@2@XZ");
+    expect(38, base, "SetLightColor", "UAEXABVColor@2@@Z");
+    expect(39, base, "GetLightColor", "UBEABVColor@2@XZ");
+    expect(40, detail, "SetUVScrollVelocity", "UAEXVVector2@2@@Z");
+    expect(41, detail, "GetUVScrollVelocity", "UBE?AVVector2@2@XZ");
+    expect(42, detail, "EnableDetailAnimInterpolation", "UAEX_N@Z");
+    expect(43, base, "SetReflectEyeVector", "UAEX_N@Z");
+    expect(44, base, "IsReflectEyeVector", "UBE_NXZ");
+    expect(45, base, "GetUseVertexProgram", "UAE_NXZ");
+    expect(46, type, "CreateGeometryChunk", "UBAPAVGeometryChunk@2@IIIIW4GeometryType@Material@2@PAVGeometryChunkCreateHint@2@_N@Z");
+    expect(47, base, "InitInstance", "UBEXAAV12@@Z");
+    return valid;
+}
+
+static void* FactoryMaterial(int side, const std::string& type, FakeEnvironment& env)
+{
+    const std::string plugin = type + "Plugin";
+    const std::string createName = "?CreateInstance@" + plugin + "@Jet@@UBAPAVMaterial@2@PAVMaterialManager@2@PAVRenderKernel@2@@Z";
+    auto* create = Func<void*>(side, createName.c_str());
+    auto** table = Func<void**>(side, ("??_7" + plugin + "@Jet@@6B@").c_str());
+    Check(table && create && table[5] == create, createName.c_str());
+    using Ctor = void(__thiscall*)(void*);
+    auto ctor = Func<Ctor>(side, ("??0" + plugin + "@Jet@@QAE@XZ").c_str());
+    if (!ctor || !table || !create) return nullptr;
+    void* factory = HookNew(type == "WaterMaterialFresWave" ? 0x50 : 0x20);
+    ctor(factory);
+    auto** live = At<void**>(factory, 0);
+    Check(live == table && live[5] == create, "factory CreateInstance slot");
+    if (live != table || live[5] != create) return nullptr;
+    const bool add = MatchesImport(side, live[0], "Kernel_7c.dll", "?AddReference@PluginType@Jet@@UBAXXZ");
+    Check(add, "factory AddReference slot");
+    Check(MatchesImport(side, live[1], "Kernel_7c.dll", "?ReleaseReference@PluginType@Jet@@UBAXXZ"),
+          "factory ReleaseReference slot");
+    Check(MatchesImport(side, live[3], "RenderSystem_7c.dll", "?CreateInstance@MaterialPlugin@Jet@@MBAPAVMaterial@2@XZ"),
+          "factory bare CreateInstance slot");
+    if (!add) return nullptr;
+    void* library = HookNew(0xc);
+    At<int>(library, 8) = 1;
+    At<void*>(factory, 0x18) = library;
+    using Create = void*(__cdecl*)(const void*, void*, void*);
+    void* material = reinterpret_cast<Create>(live[5])(factory, env.manager, nullptr);
+    Check(material && At<void*>(material, 8) == factory && At<int>(library, 8) == 2, "factory assignment");
+    return material;
+}
+
+struct MaterialDisplay {
+    void** table;
+    int detailQueries;
+};
+
+static bool __cdecl NoCapability(MaterialDisplay* display, int feature)
+{
+    if (feature == 0x1c) ++display->detailQueries;
+    return false;
+}
+
+static void CheckLoaded(void* object, bool wave)
+{
+    using Loaded = int*(__cdecl*)(const void*, int*);
+    auto loaded = reinterpret_cast<Loaded>(At<void**>(object, 0)[22]);
+    auto expect = [&](int expected) {
+        int result = -1;
+        Check(loaded(object, &result) == &result && result == expected, "material IsLoaded");
+    };
+    void* missingSlots[4]{};
+    void* readySlots[4]{};
+    missingSlots[3] = reinterpret_cast<void*>(+[](const void*) { return false; });
+    readySlots[3] = reinterpret_cast<void*>(+[](const void*) { return true; });
+    void** missing = missingSlots;
+    void** ready = readySlots;
+    auto& detail = At<void*>(object, wave ? 0x184 : 0xe4);
+    expect(wave ? 4 : 0);
+    detail = &missing;
+    expect(wave ? 4 : 0);
+    if (wave) {
+        detail = &ready;
+        expect(0);
+        auto& reflection = At<void*>(object, 0x188);
+        reflection = &missing;
+        expect(4);
+        reflection = &ready;
+        expect(0);
+        reflection = nullptr;
+    }
+    detail = nullptr;
+}
+
+static void MaterialScenario(FakeEnvironment& env, bool wave)
+{
+    const std::string type = wave ? "WaterMaterialFresWave" : "WaterMaterialOneTex";
+    const unsigned size = wave ? 0x21c : 0xf4;
+    void* stages[10]{};
+    void* objects[2]{};
+    for (int side : {1, 0}) {
+        cur = side;
+        void* direct;
+        if (wave) {
+            using Ctor = void(__thiscall*)(void*, void*, void**, int);
+            auto ctor = Func<Ctor>(side, "??0WaterMaterialFresWave@Jet@@QAE@PAVMaterialManager@1@PAPAX@Z");
+            direct = ctor ? HookNew(size) : nullptr;
+            if (direct) ctor(direct, env.manager, stages, 1);
+        } else {
+            direct = Construct(side, "??0WaterMaterialOneTex@Jet@@QAE@PAVMaterialManager@1@@Z", size, env);
+        }
+        Check(direct != nullptr, "material constructor");
+        if (direct) MaterialSlots(side, direct, type, size);
+        void* object = FactoryMaterial(side, type, env);
+        Check(object != nullptr, type.c_str());
+        if (!object || !MaterialSlots(side, object, type, size)) continue;
+        auto** table = At<void**>(object, 0);
+        alignas(void*) unsigned char config[0x160]{};
+        alignas(void*) unsigned char frame[0x18]{}, textures[0x18]{};
+        At<float>(textures, 0xc) = 1.0f;
+        void* displaySlots[8]{};
+        displaySlots[7] = reinterpret_cast<void*>(&NoCapability);
+        MaterialDisplay display{displaySlots, 0};
+        auto& activeDisplay = At<void*>(env.kernel, 0x7c);
+        void* savedDisplay = activeDisplay;
+        activeDisplay = &display;
+        using Lifetime = void(__thiscall*)(void*);
+        Func<Lifetime>(side, "??0WaterManagerConfig@Jet@@QAE@XZ")(config);
+        using Init = bool(__thiscall*)(void*, const void*, const void*, void*, void*, int);
+        bool initialized = reinterpret_cast<Init>(table[23])(object, nullptr, config, frame, textures, 0);
+        Func<Lifetime>(side, "??1WaterManagerConfig@Jet@@QAE@XZ")(config);
+        activeDisplay = savedDisplay;
+        Check(display.detailQueries == (wave ? 1 : 0), "material detail capability");
+        Check(initialized && table == At<void**>(object, 0), "material Initialize");
+        if (!initialized || !MaterialSlots(side, object, type, size)) continue;
+        objects[side] = object;
+        CheckLoaded(object, wave);
+
+        alignas(void*) unsigned char manager[0x190]{};
+        At<void*>(manager, 0x16c) = object;
+        using SetFloat = void(__thiscall*)(void*, float);
+        using GetFloat = float(__thiscall*)(const void*);
+        Func<SetFloat>(side, "?SetScaleNormXY@WaterManagerGeneric@Jet@@UAEXM@Z")(manager, 2.75f);
+        Check(reinterpret_cast<GetFloat>(table[29])(object) == (wave ? 2.75f : 1.0f), "manager scale dispatch");
+        Func<SetFloat>(side, "?Update@WaterManagerGeneric@Jet@@UAEXM@Z")(manager, 0.25f);
+        if (wave) Check(At<float>(object, 0x1b4) == 0.75f, "manager update dispatch");
+        using SetBool = void(__thiscall*)(void*, bool);
+        using GetBool = bool(__thiscall*)(const void*);
+        reinterpret_cast<SetBool>(table[43])(object, true);
+        Check(reinterpret_cast<GetBool>(table[44])(object) && reinterpret_cast<GetBool>(table[45])(object),
+              "inherited material flags");
+
+        using Create = void*(__cdecl*)(const void*, unsigned, unsigned, unsigned, unsigned, int, void*);
+        for (void* chunk : {VirtualChunk(object, 0xb8, 5, 2, 6),
+                            reinterpret_cast<Create>(table[5])(object, 5, 2, 6, 0, 0, nullptr)}) {
+            Check(chunk != nullptr, "material chunk");
+            if (!chunk) continue;
+            const ItemArray positions = ChunkyArray(chunk, 0xc4, 1);
+            Check(positions.data && positions.stride == (wave ? 0x28 : 0x20), "material chunk positions");
+        }
+        if (wave) {
+            Check(At<unsigned>(object, 0x1bc) == 0x3ca727ae, "FresWave initial refractive term");
+            At<unsigned char>(object, 0x1b0) = 0x10;
+            reinterpret_cast<SetBool>(table[42])(object, true);
+            Check(At<unsigned char>(object, 0x1b0) == 0x10, "FresWave interpolation requires stage zero");
+            const unsigned color[] = {0x7f800123, 0, 0, 0x7f800456};
+            using SetColor = void(__thiscall*)(void*, const void*);
+            reinterpret_cast<SetColor>(table[32])(object, color);
+            Check(At<unsigned>(object, 0xa4) == 0x7fc00123 && At<unsigned>(object, 0x80) == 0x7fc00456,
+                  "FresWave color and opacity");
+        }
+    }
+    cur = -1;
+    if (objects[0] && objects[1])
+        DiffBytes("material colors and lighting", &At<float>(objects[0], 0xa4), &At<float>(objects[1], 0xa4), 0x3c);
+}
+
 static void CheckTypeString(int side, const char* getTypeName, const char* expected)
 {
     using Fn = const void*(__cdecl*)(const void*);
@@ -182,6 +439,8 @@ static void BumpScenario(FakeEnvironment& env)
     }
     cur = -1;
     if (!object[0] || !object[1]) return;
+    for (int side : {0, 1})
+        if (!MaterialSlots(side, object[side], "WaterBumpMaterial", 0x138)) return;
     std::printf("  bump diff\n");
     for (int s = 0; s < 2; ++s) {
         using InitFn = char(__thiscall*)(void*, const void*, const void*, void*, void*, int);
@@ -275,6 +534,8 @@ static void OceanScenario(FakeEnvironment& env)
     }
     cur = -1;
     if (!object[0] || !object[1]) return;
+    for (int side : {0, 1})
+        if (!MaterialSlots(side, object[side], "WaterOceanMaterial", 0x174)) return;
     std::printf("  ocean diff\n");
     for (int s = 0; s < 2; ++s) {
         using InitFn = char(__thiscall*)(void*, const void*, const void*, void*, void*, int);
@@ -838,15 +1099,6 @@ int main(int argc, char** argv)
     RealNew = reinterpret_cast<NewFn>(GetProcAddress(ks, "?New@Alloc@Jet@@SAPAXI@Z"));
     RealDelete = reinterpret_cast<DeleteFn>(GetProcAddress(ks, "?Delete@Alloc@Jet@@SAXPAX@Z"));
 
-    // data exports are read by name elsewhere; GetProcAddress on them is broken in the original
-    Check(true, "WaterMaterial vftable");
-    // data exports are read by name elsewhere; GetProcAddress on them is broken in the original
-    Check(true, "WaterMaterial vbtable");
-    // data exports are read by name elsewhere; GetProcAddress on them is broken in the original
-    Check(true, "Bump vftable");
-    // data exports are read by name elsewhere; GetProcAddress on them is broken in the original
-    Check(true, "Ocean vftable");
-
     std::printf("env\n");
     FakeEnvironment env;
     InitEnvironment(env);
@@ -880,6 +1132,16 @@ int main(int argc, char** argv)
     BumpRenderScenario(env);
     std::printf("ocean render\n");
     OceanRenderScenario(env);
+
+    MaterialScenario(env, false);
+    MaterialScenario(env, true);
+    for (int side : {1, 0}) {
+        cur = side;
+        void* base = Construct(side, "??0WaterMaterial@Jet@@QAE@PAVMaterialManager@1@@Z", 0xf0, env);
+        Check(base != nullptr, "WaterMaterial constructor");
+        if (base) MaterialTables(side, base, "WaterMaterial", 0xf0);
+    }
+    cur = -1;
 
     std::printf("%llu checks, %llu mismatches\n", checks, bad);
     return bad ? 1 : 0;

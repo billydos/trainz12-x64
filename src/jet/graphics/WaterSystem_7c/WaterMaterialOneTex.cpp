@@ -219,14 +219,6 @@ WaterMaterialOneTex::Result __cdecl WaterMaterialOneTex::SetTexture(int type, co
     return Result(0);
 }
 
-// 0x100036c0: the six-argument wrapper forwards to the seven-argument virtual
-GeometryChunk* __cdecl WaterMaterialOneTex::CreateGeometryChunk(unsigned int numVertices, unsigned int numPrimitives,
-                                                                unsigned int numIndices, unsigned int numFaceNormals,
-                                                                GeometryType type, GeometryChunkCreateHint* hint) const
-{
-    return CreateGeometryChunk(numVertices, numPrimitives, numIndices, numFaceNormals, type, hint, false);
-}
-
 // 0x13020 (vbase destructor is the compiler's)
 // 0x13800
 GeometryChunk* __cdecl WaterMaterialOneTex::CreateGeometryChunk(unsigned int numVertices, unsigned int numPrimitives,
@@ -239,13 +231,6 @@ GeometryChunk* __cdecl WaterMaterialOneTex::CreateGeometryChunk(unsigned int num
 
 // the original has a non-virtual one-texture Activate through the base; the vtable slot is the shared body
 void __cdecl WaterMaterialOneTex::Activate(int) {}
-
-// 0x13430? the original's IsLoaded walks the texture's availability
-WaterMaterialOneTex::Result __cdecl WaterMaterialOneTex::IsLoaded() const
-{
-    if (texture && !texture->IsAvailable()) return Result(4);
-    return Result(0);
-}
 
 }  // namespace Jet
 

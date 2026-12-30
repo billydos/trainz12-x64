@@ -12,6 +12,7 @@ class Display;
 class Material;
 class MaterialManager;
 class RenderKernel;
+void InstallFresWaveAndOneTexSlots();
 }
 
 // RenderSystem_7c's MaterialPlugin: vptr, then PluginType's 0x1c bytes. Imported by name; no local vtable.
@@ -73,9 +74,6 @@ inline void WsMultiplyMatrix(Jet::Matrix4& out, const Jet::Matrix4& a, const Jet
 
 // fills the mirrors on first use when the original DLL was loaded after this one
 void WsEnsureMirrors();
-
-// install the original-order vtable on a freshly constructed material (kind 0 base, 1 bump, 2 ocean)
-void WsInstallMaterialVtables(void* object, int kind);
 
 // set the factories' CreateInstance slot to the local implementations (Bump/Ocean)
 void WsInstallFactoryCreate();

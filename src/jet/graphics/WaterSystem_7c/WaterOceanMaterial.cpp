@@ -87,7 +87,6 @@ WaterOceanMaterial::WaterOceanMaterial(MaterialManager* manager)
     , waveAttribute2(1.0f)
     , scaleNormXY(1.0f)
 {
-    WsInstallMaterialVtables(this, 2);
 }
 
 // 0x10014330

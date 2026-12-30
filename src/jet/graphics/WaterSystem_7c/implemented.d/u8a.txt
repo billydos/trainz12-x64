@@ -3,7 +3,7 @@
 # WaterMaterial@Jet@@
 ??0WaterMaterial@Jet@@QAE@PAVMaterialManager@1@@Z
 ??1WaterMaterial@Jet@@UAE@XZ
-??_7WaterMaterial@Jet@@6BMaterial@1@@=?WsWaterMaterialVtFixed@@3PAPAXA
+??_7WaterMaterial@Jet@@6BMaterial@1@@
 ??_7WaterMaterial@Jet@@6BPluginInstance@1@@
 ??_8WaterMaterial@Jet@@7B@
 ??_DWaterMaterial@Jet@@QAEXXZ
@@ -45,7 +45,7 @@
 ??0WaterBumpMaterial@Jet@@QAE@PAVMaterialManager@1@@Z
 ??1WaterBumpMaterial@Jet@@UAE@XZ
 ??8WaterBumpMaterial@Jet@@UBA_NABVMaterial@1@@Z
-??_7WaterBumpMaterial@Jet@@6BMaterial@1@@=?WsBumpMaterialVtFixed@@3PAPAXA
+??_7WaterBumpMaterial@Jet@@6BMaterial@1@@
 ??_7WaterBumpMaterial@Jet@@6BPluginInstance@1@@
 ??_8WaterBumpMaterial@Jet@@7B@
 ??_DWaterBumpMaterial@Jet@@QAEXXZ
@@ -89,7 +89,7 @@
 ??0WaterOceanMaterial@Jet@@QAE@PAVMaterialManager@1@@Z
 ??1WaterOceanMaterial@Jet@@UAE@XZ
 ??8WaterOceanMaterial@Jet@@UBA_NABVMaterial@1@@Z
-??_7WaterOceanMaterial@Jet@@6BMaterial@1@@=?WsOceanMaterialVtFixed@@3PAPAXA
+??_7WaterOceanMaterial@Jet@@6BMaterial@1@@
 ??_7WaterOceanMaterial@Jet@@6BPluginInstance@1@@
 ??_8WaterOceanMaterial@Jet@@7B@
 ??_DWaterOceanMaterial@Jet@@QAEXXZ

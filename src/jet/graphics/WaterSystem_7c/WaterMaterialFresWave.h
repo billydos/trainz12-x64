@@ -38,9 +38,7 @@ public:
     void __cdecl SetResourcePriority(float priority) const override;
     const PString& __cdecl GetType() const override;
     void __cdecl Activate(int detail) override;
-    GeometryChunk* __cdecl CreateGeometryChunk(unsigned int numVertices, unsigned int numPrimitives,
-                                               unsigned int numIndices, unsigned int numFaceNormals,
-                                               GeometryType type, GeometryChunkCreateHint* hint) const override;
+    using WaterMaterial::CreateGeometryChunk;
     GeometryChunk* __cdecl CreateGeometryChunk(unsigned int numVertices, unsigned int numPrimitives,
                                                unsigned int numIndices, unsigned int numFaceNormals,
                                                GeometryType type, GeometryChunkCreateHint* hint,

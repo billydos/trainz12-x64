@@ -711,7 +711,7 @@ WaterMaterialFresWave::Result __cdecl WaterMaterialFresWave::SetTexture(int type
 // 0x1000d450
 WaterMaterialFresWave::Result __cdecl WaterMaterialFresWave::IsLoaded() const
 {
-    if (detailTexture && !detailTexture->IsAvailable()) return Result(4);
+    if (!detailTexture || !detailTexture->IsAvailable()) return Result(4);
     if (reflectionTexture && !reflectionTexture->IsAvailable()) return Result(4);
     return Result(0);
 }
@@ -719,13 +719,15 @@ WaterMaterialFresWave::Result __cdecl WaterMaterialFresWave::IsLoaded() const
 // 0x1000d4a0
 void WaterMaterialFresWave::SetRefractiveIndex(float value)
 {
-    refractiveTerm = static_cast<float>(((1.0 - value) * (1.0 - value)) / ((value + 1.0) * (value + 1.0)));
+    const float difference = 1.0f - value;
+    const float sum = value + 1.0f;
+    refractiveTerm = (difference * difference) / (sum * sum);
 }
 
 // 0x1000d4e0
 void WaterMaterialFresWave::SetWaterColor(const Color& color)
 {
-    waterColor = color;
+    WaterMaterial::SetWaterColor(color);
     waterColorDirty = true;
     opacity = waterColor.a;
 }
@@ -733,7 +735,7 @@ void WaterMaterialFresWave::SetWaterColor(const Color& color)
 // 0x1000d520
 void WaterMaterialFresWave::EnableDetailAnimInterpolation(bool value)
 {
-    if (value && textureStages && (flags & 0x10))
+    if (value && textureStages && textureStages[0] && (flags & 0x10))
         flags = static_cast<unsigned char>((flags ^ ((flags ^ 1) & 1)));
     else
         flags = static_cast<unsigned char>(flags & ~1);
@@ -974,17 +976,6 @@ void* CreateWaterStageNode(Display* display, int flag, int firstArg, int secondA
     return VCall<void*>(display, 0x11c, flag, first, second);
 }
 
-// 0x100036c0: the inherited six-argument wrapper forwards to the seven-argument virtual
-GeometryChunk* __cdecl WaterMaterialFresWave::CreateGeometryChunk(unsigned int numVertices,
-                                                                  unsigned int numPrimitives,
-                                                                  unsigned int numIndices,
-                                                                  unsigned int numFaceNormals,
-                                                                  GeometryType type,
-                                                                  GeometryChunkCreateHint* hint) const
-{
-    return CreateGeometryChunk(numVertices, numPrimitives, numIndices, numFaceNormals, type, hint, false);
-}
-
 // 0x1000eb90 inner: the wave (vertex-program) form
 GeometryChunk* __cdecl WaterMaterialFresWave::CreateGeometryChunk(unsigned int numVertices,
                                                                   unsigned int numPrimitives,
@@ -1104,7 +1095,7 @@ bool WaterMaterialFresWave::Initialize(const ResourceDatabase* database, const W
     const bool detailStage = hasCapability27 && textureStages && textureStages[9];
     flags = static_cast<unsigned char>((flags ^ ((detailStage ? 1 : 0) << 3 ^ flags) & 8));
 
-    bool animStages = animation && textures && *reinterpret_cast<float*>(reinterpret_cast<unsigned char*>(textures) + 8) > 0.0f
+    const bool animStages = animation && textures && textures->GetMaxHeight() > 0.0f
                       && VCall<bool>(display, 0x1c, 0x1c) && textureStages && textureStages[2]
                       && textureStages[6];
     flags = static_cast<unsigned char>((flags ^ ((animStages ? 1 : 0) << 4 ^ flags) & 0x10));

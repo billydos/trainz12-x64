@@ -53,10 +53,6 @@ void FillMirrors()
 {
     if (mirrorsReady) return;
 
-    void* const addRef = *reinterpret_cast<void**>(WsPluginTypeAddImport);
-    void* const releaseRef = *reinterpret_cast<void**>(WsPluginTypeReleaseImport);
-    void* const bareCreate = *reinterpret_cast<void**>(WsMaterialPluginBareCreateImport);
-
     // The hand-written factory tables have no generated RTTI. Point the locator word at RenderSystem's
     // MaterialPlugin locator so a dynamic_cast to the plugin base still finds a valid hierarchy; the concrete
     // factory type has no local RTTI by design.
@@ -72,9 +68,9 @@ void FillMirrors()
     for (void* const table : tables) {
         auto* const slots = static_cast<void**>(table);
         slots[-1] = locator;
-        slots[0] = addRef;
-        slots[1] = releaseRef;
-        slots[3] = bareCreate;
+        slots[0] = WsPluginTypeAddImport;
+        slots[1] = WsPluginTypeReleaseImport;
+        slots[3] = WsMaterialPluginBareCreateImport;
     }
 
     WsBumpVftable[2] = SlotAddress(&WsVfThunks::BumpVectorDtor);
@@ -87,6 +83,7 @@ void FillMirrors()
     WsFresWaveVftable[4] = SlotAddress(&WsVfThunks::SupportedAlways);
 
     WsInstallFactoryCreate();
+    Jet::InstallFresWaveAndOneTexSlots();
     mirrorsReady = true;
 }
 

@@ -83,7 +83,6 @@ WaterBumpMaterial::WaterBumpMaterial(MaterialManager* manager)
     , enableRefraction(true)
     , scaleNormXY(1.0f)
 {
-    WsInstallMaterialVtables(this, 1);
 }
 
 // 0x10005a10: the reference-counted programs, the render target, the reflection texture, then WaterMaterial.

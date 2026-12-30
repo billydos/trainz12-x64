@@ -18,6 +18,11 @@ extern "C" void* WsPluginAssignImport;
 #pragma comment(linker, "/alternatename:_WsPluginReleaseReferenceImport=__imp_?ReleaseReference@PluginType@Jet@@UBAXXZ")
 #pragma comment(linker, "/alternatename:_WsPluginAssignImport=__imp_?Assign@PluginInstance@Jet@@AAAXPBVPluginFactory@2@@Z")
 
+extern "C" Jet::Material* __cdecl WsCreateFresWave(const Jet::WaterMaterialFresWavePlugin*, Jet::MaterialManager*, Jet::RenderKernel*);
+extern "C" Jet::Material* __cdecl WsCreateOneTex(const Jet::WaterMaterialOneTexPlugin*, Jet::MaterialManager*, Jet::RenderKernel*);
+#pragma comment(linker, "/alternatename:_WsCreateFresWave=?CreateInstance@WaterMaterialFresWavePlugin@Jet@@UBAPAVMaterial@2@PAVMaterialManager@2@PAVRenderKernel@2@@Z")
+#pragma comment(linker, "/alternatename:_WsCreateOneTex=?CreateInstance@WaterMaterialOneTexPlugin@Jet@@UBAPAVMaterial@2@PAVMaterialManager@2@PAVRenderKernel@2@@Z")
+
 namespace Jet {
 
 namespace {
@@ -112,27 +117,13 @@ void* MemberAddress(Fn fn)
     return u.code;
 }
 
-bool tablesReady;
-
 }  // namespace
 
-// the local slots of U7a's mirrored factory tables (RTTI locator and the untouched slots stay the original's)
-void EnsureWaterPluginTables()
+void InstallFresWaveAndOneTexSlots()
 {
-    if (tablesReady) return;
-    WsEnsureMirrors();
-    void* const addRef = reinterpret_cast<void*>(static_cast<void(__cdecl*)(void*)>(&PluginAddReference));
-    void* const releaseRef = reinterpret_cast<void*>(static_cast<void(__cdecl*)(void*)>(&PluginReleaseReference));
-    WsFresWaveVftable[0] = addRef;
-    WsFresWaveVftable[1] = releaseRef;
     WsFresWaveVftable[2] = MemberAddress(&FresWaveThunks::VectorDtor);
-    WsFresWaveVftable[3] = MemberAddress(static_cast<Material* (__cdecl WaterMaterialPluginBase::*)() const>(&WaterMaterialPluginBase::CreateInstance));
-    WsFresWaveVftable[5] = MemberAddress(&WaterMaterialFresWavePlugin::CreateInstance);
-    WsOneTexVftable[0] = addRef;
-    WsOneTexVftable[1] = releaseRef;
-    WsOneTexVftable[3] = MemberAddress(static_cast<Material* (__cdecl WaterMaterialPluginBase::*)() const>(&WaterMaterialPluginBase::CreateInstance));
-    WsOneTexVftable[5] = MemberAddress(&WaterMaterialOneTexPlugin::CreateInstance);
-    tablesReady = true;
+    WsFresWaveVftable[5] = reinterpret_cast<void*>(&WsCreateFresWave);
+    WsOneTexVftable[5] = reinterpret_cast<void*>(&WsCreateOneTex);
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -157,7 +148,6 @@ void __cdecl WaterMaterialPluginBase::ReleaseReference() const { PluginReleaseRe
 // 0x10012a00
 WaterMaterialFresWavePlugin::WaterMaterialFresWavePlugin()
 {
-    EnsureWaterPluginTables();
     BaseConstruct(reinterpret_cast<WsMaterialPluginAbi*>(this), WaterMaterialFresWave::UNDECORATED_TYPE,
                   WaterMaterialFresWave::uid);
     SetVtable(this, WsFresWaveVftable);
@@ -169,7 +159,6 @@ WaterMaterialFresWavePlugin::WaterMaterialFresWavePlugin()
 // 0x12a50 (protected: the factory the plugin system makes by name and id)
 WaterMaterialFresWavePlugin::WaterMaterialFresWavePlugin(const PString& name, const UId& id)
 {
-    EnsureWaterPluginTables();
     BaseConstruct(reinterpret_cast<WsMaterialPluginAbi*>(this), name, id);
     SetVtable(this, WsFresWaveVftable);
     display = nullptr;
@@ -180,7 +169,6 @@ WaterMaterialFresWavePlugin::WaterMaterialFresWavePlugin(const PString& name, co
 // 0x12900
 WaterMaterialFresWavePlugin::WaterMaterialFresWavePlugin(const WaterMaterialFresWavePlugin& other)
 {
-    EnsureWaterPluginTables();
     BaseCopyConstruct(reinterpret_cast<WsMaterialPluginAbi*>(this), *reinterpret_cast<const WsMaterialPluginAbi*>(&other));
     SetVtable(this, WsFresWaveVftable);
     display = other.display;

@@ -75,9 +75,6 @@ public:
 };
 JET_LAYOUT32(sizeof(WaterMaterialOneTexPlugin) == 0x20);
 
-// fills the local slots (0/1/2/3/5 for FresWave; 0/1/3/5 for OneTex) of U7a's mirrored tables
-void EnsureWaterPluginTables();
-
 }  // namespace Jet
 
 

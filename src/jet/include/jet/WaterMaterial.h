@@ -85,10 +85,6 @@ public:
     virtual bool __cdecl operator==(const Material& other) const override;
     virtual const PString& __cdecl GetType() const override;
     virtual void __cdecl Activate(int detail) override;
-    virtual GeometryChunk* __cdecl CreateGeometryChunk(unsigned int numVertices, unsigned int numPrimitives,
-                                                       unsigned int numIndices, unsigned int numFaceNormals,
-                                                       GeometryType type,
-                                                       GeometryChunkCreateHint* hint) const override;
     virtual Result __cdecl DuplicateTexture(int type) override;
     virtual Texture* __cdecl GetTexture(int type) override;
     virtual const Texture* __cdecl GetTexture(int type) const override;
@@ -138,6 +134,10 @@ public:
                                                unsigned int numIndices, unsigned int numFaceNormals,
                                                GeometryType type, GeometryChunkCreateHint* hint,
                                                bool waveVertexProgram) const;
+    virtual GeometryChunk* __cdecl CreateGeometryChunk(unsigned int numVertices, unsigned int numPrimitives,
+                                                       unsigned int numIndices, unsigned int numFaceNormals,
+                                                       GeometryType type,
+                                                       GeometryChunkCreateHint* hint) const override;
     virtual void InitInstance(WaterMaterial& instance) const;
 
     // public for the unit tests' layout checks
