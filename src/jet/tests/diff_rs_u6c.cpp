@@ -4,10 +4,7 @@
 // As in diff_rs_u6: both modules' imports of Jet::Alloc::New / Delete are hooked (blocks filled with 0xcd and
 // numbered, frees logged by name), each scenario runs the same random script on both sides with that side's
 // exports and the logs must be equal. A stand-in Display logs its slots (caps query 0x1c, maximum anisotropy 0x28,
-// CreateTexture 0x98 making a null texture of the same side, SetTexture 0xa0). The null display's format table
-// (the original's 0x100b8228, used by both sides until U9) is filled per scenario: formats supported as they are,
-// compressed ones, and formats converted (through the original's Convert) to the one they link to. The textures'
-// bytes, the 1000 texture units (the original's statics) and every getter are logged after each step.
+// CreateTexture 0x98 making a null texture of the same side, SetTexture 0xa0).
 //
 // usage: diff_rs_u6c.exe <bin dir> [rounds]
 //   env RS_U6C_ECHO (echo the log), RS_U6C_DUMP=<prefix> (both logs of the first mismatch)
@@ -24,6 +21,7 @@
 #include <map>
 #include <random>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 static HMODULE mod[2];  // 0 ours, 1 the original
@@ -40,8 +38,8 @@ static void* Proc(HMODULE m, const char* name)
     }
     return p;
 }
-template <class T>
-static T As(void* p) { return reinterpret_cast<T>(p); }
+template <class Pointer>
+static auto As(void* address) { return reinterpret_cast<std::remove_reference_t<Pointer>>(address); }
 
 using NewFn = void*(__cdecl*)(unsigned);
 using DeleteFn = void(__cdecl*)(void*);
@@ -179,6 +177,8 @@ static R SC(const void* c, int slot, T... args)
 #define DN "DisplayTextureNull@Jet@@"
 
 struct Api {
+    void** textureTable;
+    unsigned char* nullTable;
     void*(__fastcall* ctor)(void*, void*, void* display);
     void*(__fastcall* copy)(void*, void*, const void*);
     void*(__fastcall* assign)(void*, void*, const void*);
@@ -244,13 +244,43 @@ static void LoadApi(int s)
     A(textureBitmap, "?GetTextureBitmap@" DN "IBAPAVBitmap@2@HIAAVDisplayFormat@2@W4DFormatId@2@@Z");
     A(renderContext, "?GetRenderContext@" DN "QBAPAUPBufferContext@2@XZ");
     A(winInterface, "?GetWinInterface@" DN "IBAPAVOPENGL_INTERFACE_CLASS@2@XZ");
+    A(textureTable, "??_7" DN "6B@");
 #undef A
 }
 
-// the original's statics and helpers both sides use
+static void CheckTextureSlots(int side, const void* texture)
+{
+    const auto* slots = At<void**>(texture, 0);
+    const char* const methods[] = {
+        "?Create@" DN "UAA_NABUSize@2@ABVDisplayFormat@2@W4TextureDimension@2@IW4TextureAutoMip@2@IMW4TextureHint@2@W4TextureFilter@2@55W4TextureWrap@2@6ABVRenderTextureConstruct@2@@Z",
+        "?Destroy@" DN "UAAXXZ",
+        "?Load@" DN "UAA_NIAAVDisplayFormat@2@ABVBitmap@2@I@Z",
+        "?SubLoad@" DN "UAA_NIABURect@2@AAVDisplayFormat@2@ABVBitmap@2@I@Z",
+        "?SubloadFromFrame@" DN "UAA_NIABUPoint@2@ABURect@2@I@Z",
+        "?CreateRenderContext@" DN "UAA_NXZ",
+        "?Bind@" DN "UAA_NI_NMW4TextureWrap@2@1W4TextureFilter@2@22@Z",
+        "?Bind@" DN "UBA_NI@Z",
+        "?CopyMipToMip@" DN "UAAXPAVDisplayTexture@2@H0H@Z",
+        "?CreateInstance@" DN "UBAPAVDisplayTexture@2@XZ",
+        "?GetBitmap@" DN "UBEPAVBitmap@2@IIAAVDisplayFormat@2@W4DFormatId@2@@Z",
+        "?GetDataLost@" DN "UBA_NXZ",
+        "?GetJetFormat@" DN "UBA?AW4DFormatId@2@XZ",
+        "?CopySamplerAttributesFrom@" DN "UAAXPAVDisplayTexture@2@@Z",
+        "?RefreshFromChangedSettings@" DT "UAAXXZ",
+        "?GetAPITexture@" DT "UBAPAXXZ",
+    };
+    unsigned slot = 1;
+    for (const char* method : methods) {
+        if (slots[slot] != Proc(mod[side], method)) {
+            std::printf("side %d: unexpected DisplayTextureNull slot %u, expected %s\n", side, slot, method);
+            std::exit(1);
+        }
+        ++slot;
+    }
+}
+
 static const void*** bound;
 static unsigned* numObjects;
-static unsigned char* nullTable;  // 29 x 36 bytes
 static void*(__fastcall* formatCtor)(void*, void*, int id);
 static void*(__fastcall* rtcCtor)(void*, void*, int target, bool, bool, bool, const void* shared);
 static void(__fastcall* rtcDtor)(void*, void*);
@@ -304,9 +334,47 @@ static void __cdecl DisplaySetTexture(void*, unsigned unit) { Log("  display set
 // ---- the null display's format table
 
 static const int kIds[] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28};
-static int bitsOf[29];
+static void* CheckWithoutPixels(const Api& functions, void* texture, int id)
+{
+    unsigned char format[12];
+    formatCtor(format, nullptr, id);
+    void* data = nullptr;
+    int pitch = 1, horizontal = 0, vertical = 0;
+    return functions.checkFormat(texture, format, &data, &pitch, &horizontal, &vertical, 1, 1);
+}
 
-static void FillTable(std::mt19937& r)
+static unsigned char* ResolveTable(int side, void* texture)
+{
+    unsigned char* table = nullptr;
+    if (side == 1) {
+        table = reinterpret_cast<unsigned char*>(mod[side]) + 0xb8228;
+    } else {
+        auto* entry = static_cast<unsigned char*>(CheckWithoutPixels(api[side], texture, 2));
+        if (entry) table = entry - 2 * 36;
+    }
+    MEMORY_BASIC_INFORMATION region{};
+    if (!table || !VirtualQuery(table, &region, sizeof region) || region.AllocationBase != mod[side] ||
+        region.State != MEM_COMMIT || region.Type != MEM_IMAGE ||
+        !(region.Protect & (PAGE_READWRITE | PAGE_WRITECOPY)) ||
+        table + 29 * 36 > static_cast<unsigned char*>(region.BaseAddress) + region.RegionSize ||
+        (side == 0 && (At<void*>(table, 36 + 0x14) != table + 2 * 36 ||
+                       CheckWithoutPixels(api[side], texture, 14) != table + 14 * 36))) {
+        std::printf("side %d: invalid DisplayTextureNull format table\n", side);
+        std::exit(1);
+    }
+    return table;
+}
+
+static int EntryIndex(const unsigned char* table, const void* entry)
+{
+    if (!entry) return -1;
+    for (int id = 0; id < 29; ++id)
+        if (entry == table + id * 36) return id;
+    std::printf("side %d: CheckFormat returned a foreign or misaligned row %p\n", cur, entry);
+    std::exit(1);
+}
+
+static void FillTable(std::mt19937& r, unsigned char* nullTable)
 {
     std::memset(nullTable, 0, 29 * 36);
     for (int id = 0; id < 29; ++id) {
@@ -336,6 +404,10 @@ static void FillTable(std::mt19937& r)
 
 static void DumpTex(const char* tag, const void* t)
 {
+    if (At<void**>(t, 0) != api[cur].textureTable) {
+        std::printf("side %d: unexpected DisplayTextureNull vptr after %s\n", cur, tag);
+        std::exit(1);
+    }
     const unsigned char* b = static_cast<const unsigned char*>(t);
     Log("  %s %s: state %d mem %u display %s size %dx%d dim %d depth %u mips %u aniso %08x %08x flags %d "
         "automip %d construct %s [%s] null %s dirty %d %d binds %d f68 %d image %s\n",
@@ -416,10 +488,9 @@ static void RunNull(int s, unsigned seed)
     numObjects = static_cast<unsigned*>(Proc(mod[s], "?numObjects@" DN "1IA"));
     std::mt19937 r(seed);
     standRng.seed(seed ^ 0x6c6c);
-    const Api& a = api[s];
+    Api& a = api[s];
     made = 0;
     maxAniso = static_cast<float>(1 << (r() % 5));
-    FillTable(r);
     Log("statics: max aniso %08x\n", FloatBits(maxAniso));
     std::vector<void*> tex;
     std::vector<void*> bitmaps;
@@ -432,7 +503,19 @@ static void RunNull(int s, unsigned seed)
         tex.push_back(t);
         return t;
     };
-    newTex();
+    void* first = newTex();
+    if (!a.nullTable) {
+        CheckTextureSlots(s, first);
+        a.nullTable = ResolveTable(s, first);
+    }
+    FillTable(r, a.nullTable);
+    for (int id : kIds) {
+        const auto* row = a.nullTable + id * 36;
+        if (CheckWithoutPixels(a, first, id) != ((row[0] & 1) ? row : nullptr)) {
+            std::printf("side %d: CheckFormat identity mismatch for format %d\n", s, id);
+            std::exit(1);
+        }
+    }
     for (int step = 0, steps = 8 + static_cast<int>(r() % 20); step < steps; ++step) {
         void* t = tex[r() % tex.size()];
         const int dim = At<int>(t, 0x18);
@@ -632,7 +715,7 @@ static void RunNull(int s, unsigned seed)
             int p = static_cast<int*>(b)[0], x = 5, y = 6;
             void* e = a.checkFormat(t, f, &data, &p, &x, &y, static_cast<int*>(b)[0], static_cast<int*>(b)[1]);
             Log("op check format %s: entry %d data %s p %d x %d y %d\n", Hex(f, 12).c_str(),
-                e ? static_cast<int>((static_cast<unsigned char*>(e) - nullTable) / 36) : -1,
+                EntryIndex(a.nullTable, e),
                 data == reinterpret_cast<void*>(static_cast<uintptr_t>(static_cast<int*>(b)[3])) ? "same" : data ? "new" : "null",
                 p, x, y);
             break;
@@ -741,7 +824,6 @@ int main(int argc, char** argv)
     RealDelete = static_cast<DeleteFn>(Proc(ks, "?Delete@Alloc@Jet@@SAXPAX@Z"));
     bitmapCtor = As<decltype(bitmapCtor)>(Proc(ks, "??0Bitmap@Jet@@QAE@ABUSize@1@W4Format@01@PAE@Z"));
     bitmapDtor = As<decltype(bitmapDtor)>(Proc(ks, "??1Bitmap@Jet@@QAE@XZ"));
-    nullTable = reinterpret_cast<unsigned char*>(mod[1]) + 0xb8228;
     formatCtor = As<decltype(formatCtor)>(Proc(mod[1], "??0DisplayFormat@Jet@@QAE@W4DFormatId@1@@Z"));
     rtcCtor = As<decltype(rtcCtor)>(Proc(mod[1], "??0RenderTextureConstruct@Jet@@QAE@W4TextureTarget@1@_N11PBVSharedContext@1@@Z"));
     rtcDtor = As<decltype(rtcDtor)>(Proc(mod[1], "??1RenderTextureConstruct@Jet@@QAE@XZ"));

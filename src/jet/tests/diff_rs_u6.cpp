@@ -22,6 +22,7 @@
 #include <filesystem>
 #include <map>
 #include <random>
+#include <type_traits>
 #include <string>
 #include <vector>
 
@@ -40,7 +41,7 @@ static void* Proc(HMODULE m, const char* name)
     return p;
 }
 template <class T>
-static T As(void* p) { return reinterpret_cast<T>(p); }
+static std::remove_reference_t<T> As(void* p) { return reinterpret_cast<std::remove_reference_t<T>>(p); }
 
 // ---- the heap hooks and the logs
 

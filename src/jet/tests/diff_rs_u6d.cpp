@@ -7,8 +7,7 @@
 // RemoveTexture's dynamic_cast sees their RTTI; the slots log), a stand-in RenderKernel (a Display answering slots
 // 0x1c and 0x28, an OS whose options come from a random command line), a stand-in ResourceDatabase and resource.
 // Update and SharedTextureCollection::GenerateSubstituteLoadTexture get jumps to stand-ins, so both
-// sides reach the same stubs; Resource::SetScrambleKey / ReleaseReference are hooked in both import tables. The
-// statics both sides share (the original's) are set alike before each side and logged after.
+// sides reach the same stubs; Resource::SetScrambleKey / ReleaseReference are hooked in both import tables.
 //
 // usage: diff_rs_u6d.exe <bin dir> [rounds]
 //   env RS_U6D_ECHO (echo the log), RS_U6D_DUMP=<prefix> (both logs of the first mismatch)
@@ -179,6 +178,10 @@ static unsigned Bits(float f)
 #define TM "TextureManager@Jet@@"
 
 struct Api {
+    void** sharedTextures;
+    void* const* sharedNames;
+    void* const* managerTable;
+    void* find;
     void*(__fastcall* ctor)(void*, void*);
     void(__cdecl* setUpdate)(void*, void*, bool);
     void*(__cdecl* substitute)(void*);
@@ -215,6 +218,10 @@ static void LoadApi(int s)
     Api& a = api[s];
     HMODULE m = mod[s];
 #define A(field, n) a.field = As<decltype(a.field)>(Proc(m, n))
+    A(sharedTextures, "?textureArray@SharedTextureCollection@Jet@@1PAV?$AutoReference@VTexture@Jet@@@2@A");
+    A(sharedNames, "?textureNameArray@SharedTextureCollection@Jet@@1PAVPString@2@A");
+    A(managerTable, "??_7" TM "6B@");
+    A(find, "?Find@" TM "UAAPAVTexture@2@ABVPString@2@@Z");
     A(ctor, "??0" TM "QAE@XZ");
     A(setUpdate, "?SetTextureUpdate@" TM "IAAXPAVTexture@2@_N@Z");
     A(substitute, "?GetSubstituteTexture@" TM "IAAPAVTexture@2@XZ");
@@ -251,7 +258,6 @@ static bool(__fastcall* releaseRef)(const void*, void*);
 static void*(__fastcall* optionsCtor)(void*, void*);
 static void(__cdecl* optionsRaw)(void*, const char*);
 
-// the original's statics (shared by both sides)
 static unsigned* skipLevels[2];
 static unsigned* skipThreshold[2];
 static int* formatDefault[2];
@@ -266,8 +272,6 @@ static int* minSize[2];
 static int* maxSize[2];
 static bool* streaming[2];
 static int* bitmapMaxSize;  // KernelResources' BitmapResource streaming size (set by SetMaxSizeTextureStreaming)
-static void** substituteCache;  // SharedTextureCollection::textureArray[2]
-static void** substituteName;   // textureNameArray[2] (a PString)
 static std::vector<std::string> formatNames;  // the 16 names of the original's table (0x100b8780)
 
 // ---- the stand-ins
@@ -760,7 +764,12 @@ static void ExerciseSignedColor()
 }
 
 static void* sharedFindResult;
-static void* __cdecl SharedFind(void*, const void*) { Log("  find shared\n"); return sharedFindResult; }
+static void* __cdecl SharedFind(void*, const void* name)
+{
+    const auto* entries = api[cur].sharedNames;
+    Log("  find shared %s default %d spot %d\n", Text(At<void*>(name, 0)), name == entries, name == entries + 4);
+    return sharedFindResult;
+}
 
 static void ExerciseSharedTextures()
 {
@@ -770,7 +779,7 @@ static void ExerciseSharedTextures()
     auto set = As<bool(__cdecl*)(int, void*, void*)>(Proc(mod[cur], setName));
     auto clear = As<void(__cdecl*)()>(Proc(mod[cur], "?ClearTextureArray@SharedTextureCollection@Jet@@SAXXZ"));
     auto assign = As<void*(__fastcall*)(void*, void*, const void*)>(Proc(mod[cur], "??4SharedTextureCollection@Jet@@QAEAAV01@ABV01@@Z"));
-    auto** cacheArray = static_cast<void**>(Proc(mod[1], "?textureArray@SharedTextureCollection@Jet@@1PAV?$AutoReference@VTexture@Jet@@@2@A"));
+    void** const cacheArray = api[cur].sharedTextures;
     void* saved[11];
     std::memcpy(saved, cacheArray, sizeof saved);
     std::memset(cacheArray, 0, sizeof saved);
@@ -1386,7 +1395,7 @@ static void ExerciseMaterialConfigExtract()
     auto helperCopyCtor = As<Helper1>(Proc(mod[cur], "??0MaterialConfig@Jet@@QAE@ABV01@@Z"));
     auto helperAssign = As<Helper1>(Proc(mod[cur], "??4MaterialConfig@Jet@@QAEAAV01@ABV01@@Z"));
     auto helperDtor = As<Destructor>(Proc(mod[cur], "??1MaterialConfig@Jet@@UAE@XZ"));
-    auto* table = Proc(mod[1], "??_7MaterialConfig@Jet@@6B@");
+    auto* table = Proc(mod[cur], "??_7MaterialConfig@Jet@@6B@");
     Log("op material config lifetime %d", helperCtor(helper, nullptr) == helper);
     Log(" %d %d", At<void*>(helper, 0) == table, helperCopyCtor(helperCopy, nullptr, helper) == helperCopy);
     Log(" %d %d", At<void*>(helperCopy, 0) == table, helperAssign(helper, nullptr, helperCopy) == helper);
@@ -1625,8 +1634,7 @@ static void ExerciseMaterialInstance()
     using InitInst = void(__cdecl*)(void*, void*);
     using RenameFn = bool(__cdecl*)(void*, const void*, const void*);
     using Verify = void(__cdecl*)(void*, unsigned, const void*);
-    // the shared counter of the original's side starts alike for both
-    static unsigned long* const idCounter = static_cast<unsigned long*>(Proc(mod[1], "?uniqueMatId@Material@Jet@@0KA"));
+    auto* const idCounter = static_cast<unsigned long*>(Proc(mod[cur], "?uniqueMatId@Material@Jet@@0KA"));
     *idCounter = 7;
     matFindTurn = 0;
     matManagerVt[4] = reinterpret_cast<void*>(&MatManagerAdd);
@@ -1758,6 +1766,7 @@ static void ExerciseMaterialInstance()
         }
         Log("op material init %d\n", scenario);
         initInstance(object, other);
+        Log("  next material id %lu\n", *idCounter);
         LogMatState(other);
     }
 
@@ -2445,9 +2454,14 @@ static void ExerciseUpdate(const Api& api)
 
 static void DumpManager(const char* tag, void* m)
 {
-    Log("  %s %s: vt %s refs %d kernel %s frame %u active KB %lu substitute %d +0x38 %d +0xa4 %d +0xa8 %d index %d "
+    const auto* table = At<void**>(m, 0);
+    if (table != api[cur].managerTable || table[7] != api[cur].find) {
+        std::fprintf(stderr, "TextureManager vptr or Find slot mismatch on side %d (%s)\n", cur, tag);
+        std::exit(1);
+    }
+    Log("  %s %s: refs %d kernel %s frame %u active KB %lu substitute %d +0x38 %d +0xa4 %d +0xa8 %d index %d "
         "+0xd4 %d\n",
-        tag, Name(m).c_str(), *static_cast<void**>(m) == *static_cast<void**>(m) ? "-" : "?", At<int>(m, 4),
+        tag, Name(m).c_str(), At<int>(m, 4),
         Name(At<void*>(m, 0x14)).c_str(), At<unsigned>(m, 0x28), At<unsigned long>(m, 0x2c), At<bool>(m, 0x30),
         At<int>(m, 0x38), At<int>(m, 0xa4), At<int>(m, 0xa8), At<int>(m, 0xd0), At<int>(m, 0xd4));
     // the table: count, size, then the entries sorted by name (bucket order depends on node addresses)
@@ -2565,7 +2579,7 @@ static std::string Options(std::mt19937& r)
 
 static void* optionsObj[2];  // the options made for the round (shared by both sides)
 
-static void Run(int s, unsigned seed, const Statics& start, void* seeded)
+static void Run(int s, unsigned seed, const Statics& start, bool seedCache)
 {
     std::mt19937 r(seed);
     standRng.seed(seed ^ 0x6d6d);
@@ -2573,8 +2587,15 @@ static void Run(int s, unsigned seed, const Statics& start, void* seeded)
     made = 0;
     Restore(start);
     // the substitute cache: empty, or a texture of the round (one reference for the cache)
-    *substituteCache = seeded;
-    if (seeded) At<int>(seeded, 4) = 2;
+    void*& substituteCache = a.sharedTextures[2];
+    void* const savedSubstitute = substituteCache;
+    void* const seeded = seedCache ? TestNew(0x60, "SEEDED", 0) : nullptr;
+    if (seeded) {
+        At<void*>(seeded, 0) = &texVt[0][1];
+        At<int>(seeded, 4) = 2;
+        At<void*>(seeded, 0x10) = CreateNode(*cache, reinterpret_cast<const unsigned char*>("seeded"));
+    }
+    substituteCache = seeded;
     std::vector<void*> tex;
     curTextures = &tex;
     displayAutoMip = r() % 2 != 0;
@@ -2634,7 +2655,7 @@ static void Run(int s, unsigned seed, const Statics& start, void* seeded)
             Log("  -> %s\n", Name(c).c_str());
             if (c) {
                 DumpTex(c);
-                if (std::find(tex.begin(), tex.end(), c) == tex.end() && c != *substituteCache && c != seeded)
+                if (std::find(tex.begin(), tex.end(), c) == tex.end() && c != substituteCache && c != seeded)
                     tex.push_back(c);
             }
             if (node) DestroyNode(*cache, node);
@@ -2643,7 +2664,8 @@ static void Run(int s, unsigned seed, const Statics& start, void* seeded)
         case 7: {  // the substitute
             genAnswer = static_cast<int>(r() % 3);
             void* c = a.substitute(m);
-            Log("op substitute -> %s cache %s\n", Name(c).c_str(), Name(*substituteCache).c_str());
+            Log("op substitute -> %s cache %s same %d\n", Name(c).c_str(), Name(substituteCache).c_str(),
+                c == substituteCache);
             if (c) DumpTex(c);
             break;
         }
@@ -2741,10 +2763,14 @@ static void Run(int s, unsigned seed, const Statics& start, void* seeded)
     ExerciseBulkResizing(a);
     ExerciseUpdate(a);
     for (void* t : tex) DumpTex(t);  // the request nodes the lists' destructors took off
-    Log("  substitute cache %s refs %d\n", Name(*substituteCache).c_str(),
-        *substituteCache ? At<int>(*substituteCache, 4) : 0);
+    Log("  substitute cache %s refs %d\n", Name(substituteCache).c_str(),
+        substituteCache ? At<int>(substituteCache, 4) : 0);
     DumpStatics();
-    *substituteCache = nullptr;
+    substituteCache = savedSubstitute;
+    if (seeded) {
+        DestroyNode(*cache, At<void*>(seeded, 0x10));
+        RealDelete(seeded);
+    }
     curTextures = nullptr;
 }
 
@@ -2836,13 +2862,23 @@ int main(int argc, char** argv)
     for (int s = 0; s < 2; ++s)
         maxSize[s] = static_cast<int*>(Proc(mod[s], "?MAX_STREAMING_TEXTURE_SIZE@" TM "2HA"));
     bitmapMaxSize = static_cast<int*>(Proc(krs, "?MAX_STREAMING_TEXTURE_SIZE@BitmapResource@Jet@@1HA"));
-    substituteCache = static_cast<void**>(Proc(o, "?textureArray@SharedTextureCollection@Jet@@1PAV?$AutoReference@VTexture@Jet@@@2@A")) + 2;
-    substituteName = static_cast<void**>(Proc(o, "?textureNameArray@SharedTextureCollection@Jet@@1PAVPString@2@A")) + 2;
+    for (int side = 0; side < 2; ++side)
+        LoadApi(side);
+    if (api[0].sharedTextures == api[1].sharedTextures || api[0].sharedNames == api[1].sharedNames) {
+        std::fprintf(stderr, "SharedTextureCollection exports alias the original module\n");
+        return 1;
+    }
+    for (int index = 0; index < 11; ++index) {
+        if (!api[1].sharedNames[index] || api[0].sharedNames[index] != api[1].sharedNames[index]) {
+            std::fprintf(stderr, "Shared texture name mismatch at index %d\n", index);
+            return 1;
+        }
+    }
     for (int i = 0; i < 16; ++i) {
         void* const* name = *reinterpret_cast<void* const* const*>(reinterpret_cast<unsigned char*>(o) + 0xb8780 + 8 * i);
         formatNames.push_back(name && *name ? Text(*name) : "");
     }
-    std::printf("substitute name %s; formats:", Text(*substituteName));
+    std::printf("substitute name %s; formats:", Text(api[1].sharedNames[2]));
     for (auto& f : formatNames) std::printf(" %s", f.c_str());
     std::printf("\n");
     // the streaming half and the generator: jumps into logging stand-ins (both sides reach the original's)
@@ -2883,7 +2919,6 @@ int main(int argc, char** argv)
     fixedNames[resObj] = "RES";
     fixedNames[keyObj] = "KEY";
     for (int s = 0; s < 2; ++s) {
-        LoadApi(s);
         PatchImport(mod[s], "?New@Alloc@Jet@@SAPAXI@Z", reinterpret_cast<void*>(&HookNew));
         PatchImport(mod[s], "?Delete@Alloc@Jet@@SAXPAX@Z", reinterpret_cast<void*>(&HookDelete));
         PatchImport(mod[s], "?SetScrambleKey@Resource@Jet@@QBAXABVString@2@@Z", reinterpret_cast<void*>(&SetScrambleKey));
@@ -2903,17 +2938,7 @@ int main(int argc, char** argv)
         start.minM = 1 + static_cast<int>(orng() % 4);
         start.maxM = start.minM + static_cast<int>(orng() % 10);
         start.aniso = orng() % 2 ? 1.0f : 2.0f;
-        // a substitute texture already cached (made once per round on side 0's heap names)
-        void* seeded = nullptr;
-        if (orng() % 4 == 0) {
-            cur = 0;
-            seeded = RealNew(0x60);
-            std::memset(seeded, 0, 0x60);
-            *static_cast<void**>(seeded) = &texVt[0][1];
-            At<void*>(seeded, 0x10) = CreateNode(*cache, reinterpret_cast<const unsigned char*>("seeded"));
-            fixedNames[seeded] = "SEEDED";
-            cur = -1;
-        }
+        const bool seedCache = orng() % 4 == 0;
         for (int s = 0; s < 2; ++s) {
             cur = s;
             logText[s].clear();
@@ -2921,7 +2946,7 @@ int main(int argc, char** argv)
             blockSize[s].clear();
             allocCount[s] = 0;
             Log("options:%s\n", line.c_str());
-            Run(s, seed, start, seeded);
+            Run(s, seed, start, seedCache);
             cur = -1;
         }
         Compare(round);
