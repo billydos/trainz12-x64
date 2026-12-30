@@ -1000,6 +1000,23 @@ static void DumpFields(const void* obj, unsigned from, unsigned to, int s, const
     for (unsigned i = from; i <= to; i += 4) Log(" %x:%s", i, Label(*reinterpret_cast<void* const*>(b + i), s).c_str());
     Log("\n");
 }
+
+static void DumpPlugin(const void* plugin, const void* original, int side, const char* tag)
+{
+    // With plugins.ini each registry lifetime allocates its own Materials group. Copies must share it.
+    auto parent = [](const void* p) { return static_cast<const void* const*>(p)[7]; };
+    const void* group = parent(plugin);
+    ++checks;
+    if (group != parent(original) || (group &&
+        std::memcmp(static_cast<const unsigned char*>(group) + 4, api[side].pluginGroupUid, 16))) {
+        std::printf("MISMATCH %s Materials group (side %d)\n", tag, side);
+        ++bad;
+    }
+    if (group) fixedNames[group] = "Materials";
+    DumpFields(plugin, 0, 0x7c, side, tag);
+    if (group) fixedNames.erase(group);
+}
+
 static void DumpVtable(const void* vt, int s, const char* tag, unsigned slots)
 {
     if (!vt) {
@@ -1081,7 +1098,7 @@ static void CheckPropertyLookup(int side)
 // scenarios (each fills the log on the current side)
 
 static void* configRoot;
-static char tempDir[256];
+static char materialPath[MAX_PATH];
 
 // the per-round script parameters both sides see
 static bool pick2Full;
@@ -1359,8 +1376,7 @@ static void RunScenarioCase(int s, std::mt19937& r, unsigned kind)
         break;
     }
     case 6: {  // MaterialResource: ctor, LoadTxt, CreateInstance and the dtor
-        char path[512];
-        std::snprintf(path, sizeof path, "%srs_u7_material.txt", tempDir);
+        const char* path = materialPath;
         const bool withOwner = r() % 2 != 0;
         const bool goodVersion = r() % 5 != 0;
         const bool haveMaterial = r() % 6 != 0;
@@ -1406,8 +1422,7 @@ static void RunScenarioCase(int s, std::mt19937& r, unsigned kind)
         break;
     }
     case 7: {  // MaterialResource copy and assignment: the spec pointer is shared without a reference
-        char path[512];
-        std::snprintf(path, sizeof path, "%srs_u7_material.txt", tempDir);
+        const char* path = materialPath;
         WriteMaterialFile(r, path, 2.0f, true);
         void* res = RealNew(0x64);
         std::memset(res, 0, 0x64);
@@ -1583,14 +1598,14 @@ static void RunScenarioCase(int s, std::mt19937& r, unsigned kind)
         api[s].mpCtor3(src, nullptr, name, uid);
         Log("  mp ctor3 vptr=%s own=%d\n", Label(*static_cast<void* const*>(src), s).c_str(),
             *reinterpret_cast<void**>(src) == api[s].mpVftable ? 1 : 0);
-        DumpFields(src, 0, 0x7c, s, "mp src");
+        DumpPlugin(src, src, s, "mp src");
         api[s].mpCopy(dst, nullptr, src);
         Log("  mp copy vptr=%s own=%d\n", Label(*static_cast<void* const*>(dst), s).c_str(),
             *reinterpret_cast<void**>(dst) == api[s].mpVftable ? 1 : 0);
-        DumpFields(dst, 0, 0x7c, s, "mp copy");
+        DumpPlugin(dst, src, s, "mp copy");
         api[s].mpCtor3(asg, nullptr, name, uid);
         api[s].pfbAssign(asg, nullptr, src);  // the base assignment is the alias
-        DumpFields(asg, 0, 0x7c, s, "mp assign");
+        DumpPlugin(asg, src, s, "mp assign");
         // src/dst/asg share one name node; two destructors plus one independent instance keep the cache balanced
         api[s].pfbDtor(asg, nullptr);
         api[s].pfbDtor(dst, nullptr);
@@ -1727,7 +1742,16 @@ static void RunScenarioCase(int s, std::mt19937& r, unsigned kind)
         api[s].nullCtor(b, nullptr, name, reinterpret_cast<void*>(1));
         Log("  null vt a=%d b=%d\n", *reinterpret_cast<void**>(a) == api[s].nullVftable ? 1 : 0,
             *reinterpret_cast<void**>(b) == api[s].nullVftable ? 1 : 0);
-        void* created = api[s].nullCreate(a);
+        auto* slots = *static_cast<void***>(a);
+        const auto clone = As<decltype(api[s].nullCreate)>(slots[0]);
+        const auto equal = As<decltype(api[s].nullEqual)>(slots[1]);
+        ++checks;
+        if (clone != api[s].nullCreate || equal != api[s].nullEqual) {
+            std::printf("MISMATCH NullMaterial overrides (side %d)\n", s);
+            ++bad;
+            break;
+        }
+        void* created = clone(a);
         Log("  created %s\n", Label(created, s).c_str());
         // +0x14..+0x1c and the high bits of +0x84 are left uninitialised by Alloc::New; +0x24 holds a name
         // node created inside KernelStandard (outside the patched imports). Compare only the deterministic state.
@@ -1737,13 +1761,13 @@ static void RunScenarioCase(int s, std::mt19937& r, unsigned kind)
         DumpFields(created, 0x88, 0x98, s, "created");
         Log("  created 84=%02x\n",
             *reinterpret_cast<const unsigned char*>(static_cast<const unsigned char*>(created) + 0x84) & 0x0f);
-        const bool same = api[s].nullEqual(a, b);
+        const bool same = equal(a, b);
         // the original's operator== runs __RTDynamicCast, so the "other" object must carry a real RTTI-bearing
         // vftable: a test stand-in would make the runtime walk a bogus type_info pointer
         void* generic = Scratch(0xc0);
         *reinterpret_cast<int*>(static_cast<unsigned char*>(managerObj) + 4) = 5;
         api[s].matCtor(generic, nullptr, managerObj, reinterpret_cast<void*>(1));
-        const bool diff = api[s].nullEqual(a, generic);
+        const bool diff = equal(a, generic);
         Log("  eq same=%d generic=%d\n", same ? 1 : 0, diff ? 1 : 0);
         api[s].matDtor(static_cast<unsigned char*>(generic) + 0xa0, nullptr);
         RealDelete(generic);
@@ -1790,7 +1814,7 @@ static void RunScenarioCase(int s, std::mt19937& r, unsigned kind)
         void* null = Scratch(0xc0);
         api[s].nullCtor(null, nullptr, name, reinterpret_cast<void*>(1));
         DumpFields(fac, 0, 0x5c, s, "chain fac");
-        DumpFields(plug, 0, 0x7c, s, "chain plug");
+        DumpPlugin(plug, plug, s, "chain plug");
         DumpFields(mat, 0, 0x98, s, "chain mat");
         DumpFields(null, 0, 0x5c, s, "chain null");
         Log("  chain own fac=%d plug=%d mat=%d null=%d\n",
@@ -1881,7 +1905,9 @@ int main(int argc, char** argv)
     }
     CheckPropertyLookup(0);
     CheckPropertyLookup(1);
-    GetTempPathA(sizeof tempDir, tempDir);
+    char tempDir[MAX_PATH];
+    const auto length = GetTempPathA(sizeof tempDir, tempDir);
+    if (!length || length >= sizeof tempDir || !GetTempFileNameA(tempDir, "rs7", 0, materialPath)) return 2;
     // KernelResource's Resource reads the resource system's time: a zeroed stand-in (as in diff_rs_u3)
     static unsigned char fakeSystem[0x400];
     As<void(__cdecl*)(void*)>(Proc(GetModuleHandleA("KernelResource_7c.dll"),
@@ -2024,6 +2050,7 @@ int main(int argc, char** argv)
             Compare(round);
         }
     }
+    DeleteFileA(materialPath);
     std::printf("%llu checks, %llu mismatches\n", checks, bad);
     return bad ? 1 : 0;
 }

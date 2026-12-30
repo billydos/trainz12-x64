@@ -11,9 +11,6 @@
 //   * an MSVC vftable has the RTTI complete-object locator one pointer BEFORE its first virtual slot;
 //     __RTDynamicCast (and C++ exception handling) reads vptr[-1]. Every mirror therefore owns a private
 //     word in front of its exported array, filled with the original's locator.
-//   * the two replaced NullMaterial virtuals are exported as __cdecl free functions (that is the ABI the
-//     differential test calls), but a vftable entry is __thiscall. The slots point to tiny member-function
-//     thunks which forward 'this' from ECX to those exports.
 #include <windows.h>
 
 #include <cstddef>
@@ -116,25 +113,6 @@ void CopyVftable(void* table, void* meta, const char* name, std::size_t slots)
     std::memcpy(dst - sizeof(void*), &locator, sizeof locator);
 }
 
-// A vftable entry has the __thiscall signature of the original virtual (this in ECX), while the exported
-// functions above are __cdecl (this on the stack). MSVC emits these members as plain thiscall code addresses,
-// so no inline assembler is needed and the x64 harness keeps working too.
-struct NullVfThunks {
-    void* CreateInstance();
-    bool Equals(const void* other);
-};
-
-void* NullVfThunks::CreateInstance() { return RsU7NullCreateInstance(this); }
-bool NullVfThunks::Equals(const void* other) { return RsU7NullEquals(this, other); }
-
-template <class Fn>
-void* SlotAddress(Fn fn)
-{
-    union { Fn member; void* code; } u;
-    u.member = fn;
-    return u.code;
-}
-
 // A PString is one interned node pointer; the exported static keeps the node reference for the module's
 // lifetime, as the retail static does until its destructor runs at unload. The cache interns by text, so the
 // node is the same one the original's initialiser made when both modules are loaded together.
@@ -198,10 +176,9 @@ struct MirrorStatics {
             RsMatVbtableNullMaterial[1] = 0xa0;
         }
 
-        // the two NullMaterial virtuals of this unit now resolve into our code; compare_vtables still sees local
-        // slots on both sides, and the rest of both tables is byte-for-byte the original's
-        RsMatVftableNullMaterial[0] = SlotAddress(&NullVfThunks::CreateInstance);
-        RsMatVftableNullMaterial[1] = SlotAddress(&NullVfThunks::Equals);
+        // 0x37840 and 0x378c0 read this from the stack, just like their __cdecl exports.
+        RsMatVftableNullMaterial[0] = reinterpret_cast<void*>(&RsU7NullCreateInstance);
+        RsMatVftableNullMaterial[1] = reinterpret_cast<void*>(&RsU7NullEquals);
     }
 } mirrorStatics;
 

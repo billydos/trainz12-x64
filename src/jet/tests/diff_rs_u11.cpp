@@ -1,4 +1,4 @@
-// Usage: diff_rs_u11.exe <bin dir>. Compare data exports, allowing the local Task update slot.
+// Usage: diff_rs_u11.exe <bin dir> [live]. Load rebuilt first for the non-mirrored dispatch check.
 #include <windows.h>
 
 #include <cstdio>
@@ -6,6 +6,7 @@
 #include <initializer_list>
 
 #include "../graphics/RenderSystem_7c/DataMirrorList.h"
+#include "LocalVtable.h"
 
 static HMODULE original, rebuilt;
 static int checked;
@@ -200,18 +201,84 @@ static bool CheckVisitCounter()
     return true;
 }
 
+static bool CheckLiveTables()
+{
+    static const struct { const char* name; unsigned count; } tables[] = {
+#define X(var, name, slots) {name, slots},
+        RS_VFTABLE_DATA(X)
+#undef X
+        {"??_7Layer@Jet@@6B@", 11}, {"??_7ClearLayer@Jet@@6B@", 11}, {"??_7LayerGroup@Jet@@6B@", 11},
+        {"??_7Overlay@Jet@@6B@", 11}, {"??_7LayerManager@Jet@@6B@", 2},
+        {"??_7SystemResourceManager@Jet@@6B@", 5}, {"??_7SystemResourceViewer@Jet@@6B@", 3},
+        {"??_7Material@Jet@@6B01@@", 23}, {"??_7Material@Jet@@6BPluginInstance@1@@", 2},
+        {"??_7MaterialConfig@Jet@@6B@", 1}, {"??_7MaterialPlugin@Jet@@6B@", 6},
+        {"??_7?$PluginFactoryBase@VMaterial@Jet@@@Jet@@6B@", 4},
+        {"??_7NullMaterial@Jet@@6BMaterial@1@@", 23}, {"??_7NullMaterial@Jet@@6BPluginInstance@1@@", 2}
+    };
+    struct Type { void* vptr; void* spare; char name[1]; };
+    struct Locator { unsigned signature, offset, displacement; const Type* type; };
+    unsigned failures = 0;
+    auto* context = reinterpret_cast<void* const*>(GetProcAddress(rebuilt, "??_7NonRenderContext@Jet@@6B@"));
+    using Setup = bool(__cdecl*)(void*, void*);
+    using Switch = bool(__cdecl*)(void*);
+    if (!context || !reinterpret_cast<Setup>(context[2])(nullptr, nullptr) ||
+        !reinterpret_cast<Switch>(context[3])(nullptr) || !reinterpret_cast<Switch>(context[4])(nullptr)) {
+        std::puts("NonRenderContext defaults must succeed");
+        return false;
+    }
+    for (const auto& t : tables) {
+        auto* a = reinterpret_cast<void* const*>(GetProcAddress(original, t.name));
+        auto* b = reinterpret_cast<void* const*>(GetProcAddress(rebuilt, t.name));
+        if (!a || !b || LocalVtableLength(original, a) != t.count) {
+            std::printf("missing table or wrong retail length: %s\n", t.name);
+            return false;
+        }
+        auto* ref = static_cast<const Locator*>(a[-1]);
+        auto* got = static_cast<const Locator*>(b[-1]);
+        if (!VtableOwner(got, rebuilt) || !VtableOwner(got->type, rebuilt) || got->signature != ref->signature ||
+            got->offset != ref->offset || got->displacement != ref->displacement ||
+            std::strcmp(got->type->name, ref->type->name)) {
+            std::printf("wrong local locator: %s\n", t.name);
+            ++failures;
+        }
+        for (unsigned i = 0; i < t.count; ++i) {
+            const auto* code = static_cast<const unsigned char*>(a[i]);
+            bool ok;
+            if (code[0] == 0xff && code[1] == 0x25) {
+                ok = b[i] && b[i] == **reinterpret_cast<void* const* const*>(code + 2);
+            } else {
+                const auto kind = MatchSlotExport(rebuilt, b[i], original, a[i]);
+                ok = VtableOwner(b[i], rebuilt) && (kind != SlotExport::Different ||
+                    // Private pure virtual entries fold with exported zero returns in 61388.
+                    (!std::memcmp(code, "\x33\xc0\xc3", 3) && !std::memcmp(code, b[i], 3)));
+            }
+            if (!ok) {
+                std::printf("%s [%u]: retail %p, local %p\n", t.name, i, a[i], b[i]);
+                ++failures;
+            }
+            ++checked;
+        }
+    }
+    std::printf("live RenderSystem: %u tables, %d slots, %u mismatches\n", unsigned(sizeof tables / sizeof *tables),
+                checked, failures);
+    return failures == 0;
+}
+
 int main(int argc, char** argv)
 {
-    if (argc != 2 || !SetDllDirectoryA(argv[1])) {
-        std::puts("usage: diff_rs_u11.exe <bin dir>");
+    const bool live = argc == 3 && !std::strcmp(argv[2], "live");
+    if ((!live && argc != 2) || !SetDllDirectoryA(argv[1])) {
+        std::puts("usage: diff_rs_u11.exe <bin dir> [live]");
         return 2;
     }
+    if (live) rebuilt = LoadLibraryA("RenderSystem_7c.dll");
     original = LoadLibraryA("RenderSystem_7c_orig.dll");
-    rebuilt = LoadLibraryA("RenderSystem_7c.dll");
+    if (!live) rebuilt = LoadLibraryA("RenderSystem_7c.dll");
     if (!original || !rebuilt) {
         std::printf("cannot load RenderSystem DLLs: %lu\n", GetLastError());
         return 2;
     }
+    if (live) return CheckLiveTables() ? 0 : 1;
 #define X(var, name, size) if (!Check(name, size, false)) return 1;
 RS_PLAIN_DATA(X)
 #undef X

@@ -1162,3 +1162,26 @@ remained red at that point; see the follow-up below.
 - U6c and U6d each passed 500 scenarios. The real NullRender shadow test also passes without
   `RenderSystem_7c_orig.dll`. Local OpenGL and retail DX9 both reached a textured menu and
   clean shutdown with the rebuilt RenderSystem. This is not a full U16 rerun.
+
+### Win32 local table audit
+
+`diff_rs_u11 . live` loads rebuilt first and checks 24 tables, 298 entries and
+their local RTTI against 61388. The original-first invocation remains a separate
+data mirror test. Grouping functions by their short instruction sequences lost
+the three successful NonRenderContext returns along with the identities of
+Display and NullMaterial overrides. Preserve the declared methods even when
+their addresses are folded. NullMaterial cloning and equality (`0x37840` and
+`0x378c0`) take `this` on the stack, not in ECX. U7 calls the live slots and
+validates the parent group with and without `plugins.ini`.
+
+### Six-face texture saves
+
+Build 61388 `0x4868d..0x48866` reserves one face for LZSS and can write six.
+Size the source and worst-case encoded storage for the whole mip, reject
+overflow, and save the actual encoded count. This deliberately does not
+reproduce the retail overwrite. U6a checks truncation and the complete 384-byte
+decoded image of a 2x8 cube independently of the capacity-corrected control.
+Run `diff_rs_u6 . 50 <texture-root>` with no plugin registry, with retail
+Kernel and `plugins.ini`, then with the rebuilt Kernel and registry. All three
+passed. U6b also passed 300 mixed and 100 generated-only scenarios, including
+the level-zero callback when an ASCII resource cannot obtain its dimensions.
