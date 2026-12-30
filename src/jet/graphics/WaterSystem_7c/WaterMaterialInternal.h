@@ -4,6 +4,7 @@
 #include <jet/Math.h>
 #include <jet/PString.h>
 #include <jet/UId.h>
+#include <jet/VertexFormats.h>
 
 #include <cstring>
 
@@ -13,6 +14,24 @@ class Material;
 class MaterialManager;
 class RenderKernel;
 void InstallFresWaveAndOneTexSlots();
+}
+
+// The original keeps the four trailing draw arguments on the stack across the type lookup.
+template <typename Vertex>
+inline void WsDrawSquare(Jet::Display* display, const Vertex (&vertices)[4])
+{
+    using Lookup = void*(__cdecl*)(Jet::Display*, Jet::VertexTypeID);
+    using Draw = void(__cdecl*)(Jet::Display*, void*, int, int, const void*, int);
+    auto* const table = *reinterpret_cast<void* const* const*>(display);
+    auto* type = reinterpret_cast<Lookup>(table[0x10c / sizeof(void*)])(display, Vertex::GetVertexTypeID());
+    reinterpret_cast<Draw>(table[0xe4 / sizeof(void*)])(display, type, 5, 2, vertices, 4);
+}
+
+inline void WsDrawLerpSquare(Jet::Display* display)
+{
+    static constexpr Jet::PackedVertexPT vertices[]{
+        {{}, {-1, -1, 0, 0, 1}}, {{}, {1, -1, 0, 1, 1}}, {{}, {1, 1, 0, 1, 0}}, {{}, {-1, 1, 0, 0, 0}}};
+    WsDrawSquare(display, vertices);
 }
 
 // RenderSystem_7c's MaterialPlugin: vptr, then PluginType's 0x1c bytes. Imported by name; no local vtable.

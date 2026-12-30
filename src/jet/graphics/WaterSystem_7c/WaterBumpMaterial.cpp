@@ -368,23 +368,7 @@ void WaterBumpMaterial::CalculateLerpTexture(Display* display) const
 // 0x10006b20
 void WaterBumpMaterial::RenderSquare(Display* display) const
 {
-    static float vertices[4][5];
-    static bool built;
-    if (!built) {
-        for (int i = 0; i < 4; ++i) {
-            vertices[i][0] = (i == 0 || i == 3) ? -1.0f : 1.0f;
-            vertices[i][1] = i < 2 ? -1.0f : 1.0f;
-            vertices[i][2] = 0.0f;
-            vertices[i][3] = (i == 0 || i == 3) ? 0.0f : 1.0f;
-            vertices[i][4] = i < 2 ? 1.0f : 0.0f;
-        }
-        built = true;
-    }
-    using DeclFn = int(__cdecl*)(Display*, int, int, int, const void*, int);
-    using DrawFn = void(__cdecl*)(Display*, int);
-    auto* const table = *reinterpret_cast<void* const* const*>(display);
-    const int declaration = reinterpret_cast<DeclFn>(table[0x10c / 4])(display, 4, 5, 2, vertices, 4);
-    reinterpret_cast<DrawFn>(table[0xe4 / 4])(display, declaration);
+    WsDrawLerpSquare(display);
 }
 
 // 0x100061d0: the camera basis, the view matrix, the projection constants, then the refraction pair.

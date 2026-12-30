@@ -711,7 +711,12 @@ static void VtNoArg(void* self) { Log("call %s", Role(self).c_str()); }
 static void VtStage(void* self, int stage) { Log("stage %s %d", Role(self).c_str(), stage); }
 static void VtActivate(void* self, int on) { Log("activate %s %d", Role(self).c_str(), on); }
 static void VtCull(void* self, int mode) { Log("cull %s %d", Role(self).c_str(), mode); }
-static void VtDrawPrim(void* self, int decl) { Log("draw %s %d", Role(self).c_str(), decl); }
+static void VtDrawPrim(void* self, int decl, int primitive, int primitives, const void* vertices, int count)
+{
+    const bool valid = decl == 77 && primitive == 5 && primitives == 2 && count == 4 && vertices;
+    Check(valid, "PT triangle fan draw arguments");
+    if (valid) Log("draw %s %d %s", Role(self).c_str(), decl, HexVec(vertices, 20).c_str());
+}
 static void VtDisplayAC(void* self, int on) { Log("ac %s %d", Role(self).c_str(), on); }
 static int VtDefines(void* self, const void* name)
 {
@@ -743,10 +748,10 @@ static void VtDisplayDraw(void* self, void* view, void* buffer, const void* matr
     Log("draw %s %s %s %s", Role(self).c_str(), Role(view).c_str(), Role(buffer).c_str(),
         HexVec(matrix, 4).c_str());
 }
-static int VtDisplayDecl(void* self, int a, int b, int c, const void* v, int d)
+static int VtDisplayDecl(void* self, int format)
 {
-    Log("decl %s %d %d %d %d", Role(self).c_str(), a, b, c, d);
-    (void)v;
+    Log("decl %s %d", Role(self).c_str(), format);
+    Check(format == 4, "PT vertex type lookup");
     return 77;
 }
 static void* VtChunkProgram(void* self, int index)
@@ -1126,6 +1131,7 @@ static void OceanRenderScenario(FakeEnvironment& env)
     Check(LogHas(0, "setconst comb 0"), "Ocean combiner colour");
     Check(LogHas(0, "setconst comb 1"), "Ocean combiner depth");
     Check(LogHas(0, "viewmat disp"), "Ocean display view matrix");
+    Check(LogHas(0, "draw disp 77"), "Ocean lerp square");
     Check(LogCount(0, "defines interp DirectX") == 4, "Ocean DirectX define count");
     Check(LogCount(0, "localnumber interp texSize") == 3, "Ocean texSize count");
     CompareLog("Ocean rendering calls", 0, 1);

@@ -215,3 +215,19 @@ U1 and U5 exercise the two Load and Initialize overloads and the WaterGeometry f
 U9 distinguishes the const/mutable Particle pairs via Water and WaterTiled. The 13 standalone
 U5 checks run without the renamed original. See the [audit](../MODLOG.md#graphics-dispatch-and-runtime-checks)
 for the tested configurations.
+
+### 2026-12-30: water draw ABI
+
+The original calls display `+0x10c(display, format)` and pops only eight bytes.
+The four remaining arguments belong to `+0xe4(display, type, 5, 2, vertices, 4)`:
+a triangle fan with two primitives. Passing them to the lookup instead left the
+renderer reading address `5` as vertex data. Both the local and retail OpenGL
+crash stacks led back to the same local water caller, not two independent driver bugs.
+
+Bump and Ocean use PT (4); FresWave interpolation uses PCTT (35), with both UVs.
+The water colour and light passes use PCT (19) with the converted colour at +12.
+The detail pass wraps to frame zero, blends through stages 0/1 and restores the
+previous blend, light and depth flags. The light pass uses additive blending and
+restores both factors. `diff_ws_u8a` now checks the draw arguments **and** compares
+all four PT records with retail. It passed 1,222 checks with each RenderSystem;
+this is not differential coverage of every FresWave pass.

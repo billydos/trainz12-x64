@@ -2,6 +2,7 @@
 // heavy rendering paths call the Display's raw vtable slots and the RenderSystem programs exactly where the original
 // does; the matrix helpers reproduce the original's inlined row-major 4x4 multiply and transpose.
 #include "WaterMaterialFresWave.h"
+#include "WaterMaterialInternal.h"
 
 #include <jet/Bitmap.h>
 #include <jet/FrameAnimation.h>
@@ -9,10 +10,10 @@
 #include <jet/Render3DCoreCaches.h>
 #include <jet/RenderSystem.h>
 #include <jet/VCall.h>
-#include <jet/VertexFormats.h>
 #include <jet/WaterManagerConfig.h>
 #include <jet/WaterTextureAnimation.h>
 
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <new>
@@ -1311,45 +1312,61 @@ void __cdecl WaterMaterialFresWave::SetupVertexProgramConstants(VertexProgram* p
 // 0x10011150
 void WaterMaterialFresWave::RenderSquare(Display* display) const
 {
-    static bool ready;
-    static Vector4 vertices[4];
-    if (!ready) {
-        vertices[0] = Vector4{-1.0f, -1.0f, 0.0f, 1.0f};
-        vertices[1] = Vector4{1.0f, -1.0f, 0.0f, 1.0f};
-        vertices[2] = Vector4{1.0f, 1.0f, 0.0f, 1.0f};
-        vertices[3] = Vector4{-1.0f, 1.0f, 0.0f, 1.0f};
-        ready = true;
+    constexpr float white = std::bit_cast<float>(0xffffffffu);
+    static constexpr PackedVertexPCTT vertices[]{
+        {{}, {-1, -1, 0, white, 0, 0, 0, 0}}, {{}, {1, -1, 0, white, 1, 0, 1, 0}},
+        {{}, {1, 1, 0, white, 1, 1, 1, 1}}, {{}, {-1, 1, 0, white, 0, 1, 0, 1}}};
+    WsDrawSquare(display, vertices);
+}
+
+static void SetSquareColor(PackedVertexPCT (&vertices)[4], const Color& color)
+{
+    const unsigned long packed = Display::ConvertColor(color);
+    for (int i = 0; i < 4; ++i) {
+        float* v = vertices[i].v;
+        v[0] = i == 0 || i == 3 ? -1.0f : 1.0f;
+        v[1] = i < 2 ? -1.0f : 1.0f;
+        v[2] = 0;
+        std::memcpy(&v[3], &packed, sizeof packed);
+        v[4] = v[0] > 0 ? 1.0f : 0.0f;
+        v[5] = v[1] > 0 ? 1.0f : 0.0f;
     }
-    const int declaration = VCall<int>(display, 0x10c, 0x23, 5, 2, vertices, 4);
-    VCall<void>(display, 0xe4, declaration);
 }
 
 // 0x10010f10
 void WaterMaterialFresWave::CalculateDetailTexture(Display* display) const
 {
+    if (!textureAnimation || !frameAnimation) return;
     WsViewModeParams params;
     GetViewModeParams(display, params);
     display->SetRenderTarget(detailTarget, 0);
     display->Set2DView(-1.0f, 1.0f, -1.0f, 1.0f, -1000.0f, 1000.0f);
+    const bool blend = display->GetAlphaBlendMode();
+    const bool lighting = display->GetLightingMode();
+    const bool depth = display->GetDepthTestMode();
     WaterTextureAnimation* const animation = textureAnimation;
-    if (!animation) return;
-    const int frame = frameAnimation ? frameAnimation->GetCurrentFrame() : 0;
-    if (Texture* const first = animation->GetTexture(frame)) first->Bind(0);
+    const int frame = frameAnimation->GetCurrentFrame();
+    Texture* first = animation->GetTexture(frame);
+    Texture* second = animation->GetTexture((frame + 1) % frameAnimation->GetNumFrames());
+    const float delta = frameAnimation->GetDeltaFrame();
+    if (first) first->Bind(0);
+    if (second) second->Bind(1);
     display->SetCullMode(static_cast<DCull>(0));
     VCall<void>(display, 0xac, 1);
     display->SetDepthTestMode(false);
     display->SetLightingMode(false);
     display->SetAlphaBlendMode(false);
     VCall<void>(display, 0x50);
-    if (Texture* const second = animation->GetTexture(frame + 1)) second->Bind(1);
-    VCall<void>(display, 0x12c, 0);
-    VCall<void>(display, 0x12c, 1);
+    VCall<void>(display, 0x128, textureStages[0]);
+    const Color weight{delta, delta, delta, delta};
+    VCall<void>(display, 0x130, 1, &weight);
+    VCall<void>(display, 0x128, textureStages[1]);
     RenderSquare(display);
     VCall<void>(display, 0x12c, 0);
     VCall<void>(display, 0x12c, 1);
-    display->SetAlphaBlendMode(false);
-    display->SetLightingMode(false);
-    display->SetDepthTestMode(false);
+    display->SetAlphaBlendMode(blend);
+    display->SetLightingMode(lighting);
+    display->SetDepthTestMode(depth);
     display->SetRenderTarget(nullptr, 0);
     SetViewModeParams(display, params);
 }
@@ -1358,12 +1375,15 @@ void WaterMaterialFresWave::CalculateDetailTexture(Display* display) const
 void WaterMaterialFresWave::CalculateWaterColorTexture(Display* display) const
 {
     Color const color{waterColor.r, waterColor.g, waterColor.b, 1.0f};
-    const unsigned long converted = Display::ConvertColor(color);
-    (void)converted;
+    static PackedVertexPCT vertices[4];
+    SetSquareColor(vertices, color);
     WsViewModeParams params;
     GetViewModeParams(display, params);
     display->SetRenderTarget(waterColorTarget, 0);
     display->Set2DView(-1.0f, 1.0f, -1.0f, 1.0f, -1000.0f, 1000.0f);
+    const bool blend = display->GetAlphaBlendMode();
+    const bool lighting = display->GetLightingMode();
+    const bool depth = display->GetDepthTestMode();
     if (reflectionTexture) {
         reflectionTexture->Bind(0);
         reflectionTexture->Bind(1);
@@ -1378,11 +1398,11 @@ void WaterMaterialFresWave::CalculateWaterColorTexture(Display* display) const
     VCall<void>(display, 0x130, 0, &clearColor);
     VCall<void>(display, 0x128, textureStages[4]);
     VCall<void>(display, 0x128, textureStages[5]);
-    const int declaration = VCall<int>(display, 0x10c, 0x13, 5, 2, nullptr, 4);
-    VCall<void>(display, 0xe4, declaration);
-    display->SetAlphaBlendMode(false);
-    display->SetLightingMode(false);
-    display->SetDepthTestMode(false);
+    WsDrawSquare(display, vertices);
+    display->SetAlphaBlendMode(blend);
+    display->SetLightingMode(lighting);
+    display->SetDepthTestMode(depth);
+    VCall<void>(display, 0x12c, 0);
     VCall<void>(display, 0x12c, 1);
     display->SetRenderTarget(nullptr, 0);
     SetViewModeParams(display, params);
@@ -1392,44 +1412,49 @@ void WaterMaterialFresWave::CalculateWaterColorTexture(Display* display) const
 // 0x10011590
 void WaterMaterialFresWave::CalculateLightAnimTexture(Display* display) const
 {
-    const unsigned long converted = Display::ConvertColor(lightAnimColor);
-    (void)converted;
+    static PackedVertexPCT vertices[4];
+    SetSquareColor(vertices, lightAnimColor);
     WsViewModeParams params;
     GetViewModeParams(display, params);
     display->SetRenderTarget(lightAnimTarget, 0);
     display->Set2DView(-1.0f, 1.0f, -1.0f, 1.0f, -1000.0f, 1000.0f);
-    const Src::Factor savedSrc = static_cast<Src::Factor>(DisplayState(display)[0x68]);
+    const bool blend = display->GetAlphaBlendMode();
+    const bool lighting = display->GetLightingMode();
+    const bool depth = display->GetDepthTestMode();
+    Src::Factor savedSrc;
+    Dst::Factor savedDst;
+    display->GetAlphaBlendFunction(savedSrc, savedDst);
     VCall<void>(display, 0x78, 0);
-    VCall<void>(display, 0x12c, 0);
+    display->SetTextureCoordGen(0, static_cast<DTexGenMode>(0), 2);
     VCall<void>(display, 0x78, 1);
-    VCall<void>(display, 0x12c, 1);
+    display->SetTextureCoordGen(1, static_cast<DTexGenMode>(0), 2);
     display->SetCullMode(static_cast<DCull>(0));
     VCall<void>(display, 0xac, 1);
     display->SetDepthTestMode(false);
     display->SetLightingMode(false);
     display->SetClearColor(lightAnimColor2);
-    VCall<void>(display, 0x130, 1, lightAnimColor2);
-    display->SetAlphaBlendMode(false);
-    display->SetAlphaBlendFunction(savedSrc, static_cast<Dst::Factor>(1));
+    VCall<void>(display, 0xd0, 1);
+    display->SetAlphaBlendMode(true);
+    display->SetAlphaBlendFunction(Src::SRC_ONE, Dst::DST_ONE);
     if ((flags & 1) && detailTarget) {
-        VCall<void>(detailTarget, 0x20, 0);
-    } else if (textureStages && textureStages[2]) {
-        VCall<void>(display, 0x128, textureStages[2]);
+        detailTarget->Bind(0);
+    } else {
+        Texture* frame = textureAnimation->GetTexture(frameAnimation->GetCurrentFrame());
+        frame->GetDisplayTexture()->Bind(0);
     }
-    VCall<void>(display, 0x128, textureStages[4]);
+    detailTarget->Bind(1);
     VCall<void>(display, 0x50);
-    const Vector3 offset(-lightAnimDirection.x, -lightAnimDirection.y, -lightAnimDirection.z);
+    const Color offset{-0.0f - lightAnimDirection.x, -0.0f - lightAnimDirection.y, -0.0f - lightAnimDirection.z, 0};
     VCall<void>(display, 0x134, 0, &offset);
+    VCall<void>(display, 0x128, textureStages[2]);
     VCall<void>(display, 0x128, textureStages[3]);
-    VCall<void>(display, 0x128, textureStages[4]);
-    const int declaration = VCall<int>(display, 0x10c, 0x13, 5, 2, nullptr, 4);
-    VCall<void>(display, 0xe4, declaration);
+    WsDrawSquare(display, vertices);
     VCall<void>(display, 0x12c, 0);
     VCall<void>(display, 0x12c, 1);
-    display->SetAlphaBlendMode(false);
-    display->SetAlphaBlendFunction(savedSrc, static_cast<Dst::Factor>(1));
-    display->SetLightingMode(false);
-    display->SetDepthTestMode(false);
+    display->SetAlphaBlendMode(blend);
+    display->SetAlphaBlendFunction(savedSrc, savedDst);
+    display->SetLightingMode(lighting);
+    display->SetDepthTestMode(depth);
     display->SetRenderTarget(nullptr, 0);
     SetViewModeParams(display, params);
 }
