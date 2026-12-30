@@ -136,9 +136,19 @@ void* PatchImport(HMODULE module, const char* name, void* replacement)
     return nullptr;
 }
 
+using SetRefFn = int*(__cdecl*)(void*, int*, int, const void*, float);
+using SetDbFn = int*(__cdecl*)(void*, int*, int, const void*, const void*, float, const void*);
+
+void CheckSetTexture(int* returned, int* result)
+{
+    Check(returned == result, "SetTexture returned result address");
+    Check(*result != -1, "SetTexture wrote result");
+}
+
 struct DefinitionCall {
     void* self;
     int type;
+    int alphaHint;
     const void* name;
     unsigned amountBits;
     int count;
@@ -164,6 +174,7 @@ void __cdecl HookSetTextureDefinition(void* self, int type, const void* name, fl
     ++definition.count;
     definition.self = self;
     definition.type = type;
+    if (type == 1) std::memcpy(&definition.alphaHint, static_cast<unsigned char*>(self) + 0xa0, 4);
     definition.name = name;
     std::memcpy(&definition.amountBits, &amount, 4);
 }
@@ -392,6 +403,42 @@ struct UltRect {  // enough for a ring block with three items
 
 UltRect ringA, ringB;
 
+void TestVirtualSetTexture(Kind kind, unsigned char* local, unsigned char* retail)
+{
+    void* texture = &fakeTextures[1];
+    unsigned char name[0x20] = {}, request[0x20] = {};
+    tmResult = &fakeTextures[2];
+    for (int type : {8, 1, 6, 9}) {
+        for (int slot : {9, 10}) {
+            int result[2] = {-1, -1};
+            for (int side : {0, 1}) {
+                auto* object = side ? retail : local;
+                auto** table = *reinterpret_cast<void***>(object);
+                // Each overload must overwrite a previously cached hint independently.
+                if (type == 1 && kind != NoTex && kind != GenericShader)
+                    *reinterpret_cast<int*>(object + 0xa0) = 3;
+                UltRect ring{};
+                if (kind == GenericShader) {
+                    ring.next = ring.prev = &ring;
+                    ring.count = 1;
+                    ring.items[0] = {type, &fakeTextures[0]};
+                    *reinterpret_cast<UltRect**>(object + 0xa4) = &ring;
+                }
+                int* out = &result[side];
+                int* returned = slot == 9
+                    ? reinterpret_cast<SetRefFn>(table[9])(object, out, type, &texture, 1.0f)
+                    : reinterpret_cast<SetDbFn>(table[10])(object, out, type, nullptr, name, 1.0f, request);
+                CheckSetTexture(returned, out);
+                if (kind == GenericShader) *reinterpret_cast<UltRect**>(object + 0xa4) = nullptr;
+            }
+            Check(result[0] == result[1], "virtual SetTexture result");
+            if (type == 8) Check(result[0] == (kind == GenericShader ? 0 : 2), "virtual SetTexture bump");
+            if (type == 1 && kind != NoTex && kind != GenericShader)
+                CheckBytes(local + 0xa0, retail + 0xa0, 4, "virtual SetTexture alpha hint");
+        }
+    }
+}
+
 void MakeRing(UltRect& ring, int shift)
 {
     ring.next = &ring;
@@ -505,8 +552,6 @@ int main(int argc, char** argv)
     typedef bool(__cdecl * SupportFn)(const void*, void*, void*);
     typedef void(__thiscall * CtorFn)(void*, void*, void*, void*, void*, bool);
     typedef void(__cdecl * DuplicateFn)(void*, int*, int);
-    typedef void(__cdecl * SetRefFn)(void*, int*, int, const void*, float);
-    typedef void(__cdecl * SetDbFn)(void*, int*, int, const void*, const void*, float, const void*);
     typedef void*(__cdecl * GsGetTextureFn)(void*, int);
     typedef void(__cdecl * GsPriorityFn)(void*, float);
     typedef void(__cdecl * GsIsLoadedFn)(const void*, int*);
@@ -588,7 +633,7 @@ int main(int argc, char** argv)
 
     DuplicateFn duplicateOne[2], duplicateRefl[2];
     SetRefFn setOneRef[2], setOneNoAlphaRef[2], setReflRef[2], setGlossRef[2];
-    SetDbFn setOneDb[2], setNoAlphaDb[2], setReflDb[2];
+    SetDbFn setOneDb[2], setNoAlphaDb[2], setReflDb[2], setGlossDb[2];
     for (int s = 0; s < 2; ++s) {
         HMODULE m = s ? orig : ours;
         const char* const dupOne =
@@ -601,6 +646,8 @@ int main(int argc, char** argv)
             "?SetTexture@OneTextureNoAlphaMaterial@Jet@@UAA?AV?$ResultClass@$1?results@Material@Jet@@2QBUResultTable@2@BW4Results@Material@Jet@@@2@HPBVResourceDatabase@2@ABVPString@2@MABVString@2@@Z";
         const char* const setReflDbName =
             "?SetTexture@ReflectiveMaterial@Jet@@UAA?AV?$ResultClass@$1?results@Material@Jet@@2QBUResultTable@2@BW4Results@Material@Jet@@@2@HPBVResourceDatabase@2@ABVPString@2@MABVString@2@@Z";
+        const char* const setGlossDbName =
+            "?SetTexture@GlossMaterial@Jet@@UAA?AV?$ResultClass@$1?results@Material@Jet@@2QBUResultTable@2@BW4Results@Material@Jet@@@2@HPBVResourceDatabase@2@ABVPString@2@MABVString@2@@Z";
         const char* const setOneRefName =
             "?SetTexture@OneTextureMaterial@Jet@@UAA?AV?$ResultClass@$1?results@Material@Jet@@2QBUResultTable@2@BW4Results@Material@Jet@@@2@HABV?$AutoReference@VTexture@Jet@@@2@M@Z";
         const char* const setOneNoAlphaRefName =
@@ -614,6 +661,7 @@ int main(int argc, char** argv)
         setOneDb[s] = Proc<SetDbFn>(m, setDb, s ? "orig" : "ours");
         setNoAlphaDb[s] = Proc<SetDbFn>(m, setNoAlphaDbName, s ? "orig" : "ours");
         setReflDb[s] = Proc<SetDbFn>(m, setReflDbName, s ? "orig" : "ours");
+        setGlossDb[s] = Proc<SetDbFn>(m, setGlossDbName, s ? "orig" : "ours");
         setOneRef[s] = Proc<SetRefFn>(m, setOneRefName, s ? "orig" : "ours");
         setOneNoAlphaRef[s] = Proc<SetRefFn>(m, setOneNoAlphaRefName, s ? "orig" : "ours");
         setReflRef[s] = Proc<SetRefFn>(m, setReflRefName, s ? "orig" : "ours");
@@ -639,7 +687,7 @@ int main(int argc, char** argv)
         CheckBytes(object[0].b, object[1].b, kindSize[k], what);
         Check(Same(counts[0], counts[1], sizeof counts[0]), what);
         Check(def[0].count == def[1].count && def[0].type == def[1].type && def[0].name == def[1].name &&
-                  def[0].amountBits == def[1].amountBits, what);
+                  def[0].amountBits == def[1].amountBits && def[0].alphaHint == def[1].alphaHint, what);
     };
 
     compareTextures(OneTex, "CreateInstance shared texture", [&](int s, void* obj, int*) {
@@ -658,10 +706,15 @@ int main(int argc, char** argv)
             node = nullptr;
         }
     });
+    compareTextures(OneTex, "SetTexture unsupported bump", [&](int side, void* object, int* result) {
+        void* texture = &fakeTextures[1];
+        CheckSetTexture(setOneRef[side](object, result, 8, &texture, 1.0f), result);
+        Check(*result == 2, "OneTexture rejected bump");
+    });
     for (int type : {1, 9}) {
         compareTextures(Reflective, "SetTexture self reference", [&](int s, void* obj, int* result) {
             const auto* slot = static_cast<unsigned char*>(obj) + (type == 1 ? 0x9c : 0xa8);
-            setReflRef[s](obj, result, type, slot, 1.0f);
+            CheckSetTexture(setReflRef[s](obj, result, type, slot, 1.0f), result);
         });
     }
     InitTextures();
@@ -798,6 +851,7 @@ int main(int argc, char** argv)
                     }
                     Check(same, "material ctor");
                 }
+                if (round == 0) TestVirtualSetTexture(kinds[k], a, b);
             }
         }
 
@@ -895,19 +949,22 @@ int main(int argc, char** argv)
             for (Kind k : {OneTex, OneTexNoAlpha, Reflective, Gloss}) {
                 const auto set = k == OneTex ? setOneRef : k == OneTexNoAlpha ? setOneNoAlphaRef :
                                  k == Reflective ? setReflRef : setGlossRef;
-                compareTextures(k, "SetTexture ref", [&](int s, void* obj, int* result) {
-                    void* const texture = &fakeTextures[1];
-                    set[s](obj, result, type, &texture, amount);
-                });
+                for (bool missing : {false, true}) {
+                    compareTextures(k, "SetTexture ref", [&](int s, void* obj, int* result) {
+                        void* const texture = missing ? nullptr : &fakeTextures[1];
+                        CheckSetTexture(set[s](obj, result, type, &texture, amount), result);
+                    });
+                }
             }
             static unsigned char nameNode[0x20] = {};
-            for (Kind k : {OneTex, OneTexNoAlpha, Reflective}) {
-                const auto set = k == OneTex ? setOneDb : k == OneTexNoAlpha ? setNoAlphaDb : setReflDb;
+            for (Kind k : {OneTex, OneTexNoAlpha, Reflective, Gloss}) {
+                const auto set = k == OneTex ? setOneDb : k == OneTexNoAlpha ? setNoAlphaDb :
+                                 k == Reflective ? setReflDb : setGlossDb;
                 for (bool missing : {false, true}) {
                     tmResult = missing ? nullptr : &fakeTextures[2];
                     compareTextures(k, "SetTexture db", [&](int s, void* obj, int* result) {
-                        set[s](obj, result, type, reinterpret_cast<void*>(0x30), nameNode, amount,
-                               reinterpret_cast<void*>(0x40));
+                        CheckSetTexture(set[s](obj, result, type, reinterpret_cast<void*>(0x30), nameNode, amount,
+                                               reinterpret_cast<void*>(0x40)), result);
                     });
                 }
             }

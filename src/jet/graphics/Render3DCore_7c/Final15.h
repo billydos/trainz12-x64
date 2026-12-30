@@ -14,23 +14,23 @@ namespace Jet {
 namespace Final15 {
 
 void NoTextureDuplicateTexture(void* self, Material::Result* out, int type);
-void NoTextureSetTextureDb(void* self, Material::Result* out, int type, const ResourceDatabase* db,
-                           const PString& name, float amount, const String& request);
-void NoTextureSetTextureRef(void* self, Material::Result* out, int type, const AutoReference<Texture>& texture,
-                            float amount);
+Material::Result* NoTextureSetTextureDb(void* self, Material::Result* out, int type, const ResourceDatabase* db,
+                                        const PString& name, float amount, const String& request);
+Material::Result* NoTextureSetTextureRef(void* self, Material::Result* out, int type, const AutoReference<Texture>& texture,
+                                         float amount);
 
 void OneTextureDuplicateTexture(void* self, Material::Result* out, int type);
-void OneTextureSetTextureDb(void* self, Material::Result* out, int type, const ResourceDatabase* db,
-                            const PString& name, float amount, const String& request);
-void OneTextureSetTextureRef(void* self, Material::Result* out, int type, const AutoReference<Texture>& texture,
-                             float amount);
+Material::Result* OneTextureSetTextureDb(void* self, Material::Result* out, int type, const ResourceDatabase* db,
+                                         const PString& name, float amount, const String& request);
+Material::Result* OneTextureSetTextureRef(void* self, Material::Result* out, int type, const AutoReference<Texture>& texture,
+                                          float amount);
 void OneTextureIsLoaded(const void* self, Material::Result* out);
 
 void BumpDuplicateTexture(void* self, Material::Result* out, int type);
-void BumpSetTextureDb(void* self, Material::Result* out, int type, const ResourceDatabase* db, const PString& name,
-                      float amount, const String& request);
-void BumpSetTextureRef(void* self, Material::Result* out, int type, const AutoReference<Texture>& texture,
-                       float amount);
+Material::Result* BumpSetTextureDb(void* self, Material::Result* out, int type, const ResourceDatabase* db, const PString& name,
+                                   float amount, const String& request);
+Material::Result* BumpSetTextureRef(void* self, Material::Result* out, int type, const AutoReference<Texture>& texture,
+                                    float amount);
 void BumpIsLoaded(const void* self, Material::Result* out);
 
 // ---- OrientedBox best-fit helpers (Final15OrientedBox.cpp)

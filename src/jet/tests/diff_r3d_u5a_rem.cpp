@@ -922,8 +922,8 @@ int main(int argc, char** argv)
     // -----------------------------------------------------------------------------------------------------------
     // GenericShaderMaterial::SetTexture (both overloads)
     {
-        using SetDbFn = void(__cdecl*)(void*, int*, int, const void*, const void*, float, const void*);
-        using SetRefFn = void(__cdecl*)(void*, int*, int, const void*, float);
+        using SetDbFn = int*(__cdecl*)(void*, int*, int, const void*, const void*, float, const void*);
+        using SetRefFn = int*(__cdecl*)(void*, int*, int, const void*, float);
         SetDbFn db[2] = {
             Proc<SetDbFn>(ours, "?SetTexture@GenericShaderMaterial@Jet@@UAA?AV?$ResultClass@$1?results@Material@Jet@@2QBUResultTable@2@BW4Results@Material@Jet@@@2@HPBVResourceDatabase@2@ABVPString@2@MABVString@2@@Z", "ours"),
             Proc<SetDbFn>(orig, "?SetTexture@GenericShaderMaterial@Jet@@UAA?AV?$ResultClass@$1?results@Material@Jet@@2QBUResultTable@2@BW4Results@Material@Jet@@@2@HPBVResourceDatabase@2@ABVPString@2@MABVString@2@@Z", "orig")};
@@ -938,7 +938,7 @@ int main(int argc, char** argv)
         for (int round = 0; round < rounds; ++round) {
             for (int mode = 0; mode < 2; ++mode) {
                 const float amount = Awkward();
-                int result[2];
+                int result[2] = {-1, -1};
                 DefArgs dsnap[2][4];
                 int dsCount[2];
                 int ringType[2][4], ringTex[2][4], ringCount[2];
@@ -957,16 +957,19 @@ int main(int argc, char** argv)
                     *reinterpret_cast<void**>(materialBytes[s] + 0x98) = manager;
                     *reinterpret_cast<void**>(materialBytes[s] + 0xa4) = nullptr;
                     int* out = &result[s];
+                    int* returned;
                     const int type = (round & 8) ? 16 : (round % 3 == 0 ? 6 : 1);
                     if (mode == 0) {
                         void* nameBox = &fakeTextures[3];
                         void* requestBox = &fakeTextures[3];
-                        db[s](materialBytes[s], out, type, nullptr, &nameBox, amount, &requestBox);
+                        returned = db[s](materialBytes[s], out, type, nullptr, &nameBox, amount, &requestBox);
                     } else {
                         *reinterpret_cast<void**>(materialBytes[s] + 0x9c) = nullptr;
                         void* ref = (round & 1) ? &fakeTextures[1] : nullptr;
-                        rf[s](materialBytes[s], out, type, &ref, amount);
+                        returned = rf[s](materialBytes[s], out, type, &ref, amount);
                     }
+                    Check(returned == out, "SetTexture returned result address");
+                    Check(*out != -1, "SetTexture wrote result");
                     for (int i = 0; i < defCount[s] && i < 4; ++i) dsnap[s][i] = defs[s][i];
                     dsCount[s] = defCount[s];
                     // walk the ring semantically (block addresses differ)

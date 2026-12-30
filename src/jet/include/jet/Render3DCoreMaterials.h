@@ -273,6 +273,9 @@ public:
     void __cdecl Unbind(Display* display, ViewPort* view, unsigned int pass) override;
     Texture* __cdecl GetTexture(int type) override;
     const Texture* __cdecl GetTexture(int type) const override;
+    Result __cdecl SetTexture(int type, const ResourceDatabase* db, const PString& name, float amount,
+                              const String& request) override;
+    Result __cdecl SetTexture(int type, const AutoReference<Texture>& texture, float amount) override;
     void __cdecl Activate(int detail) override;
     Result __cdecl IsLoaded() const override;
     void CacheAlphaHint() const override;

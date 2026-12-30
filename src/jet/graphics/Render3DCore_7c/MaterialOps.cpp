@@ -207,7 +207,8 @@ void SetDefinition(void* self, int type, const PString& name, float amount)
 }
 
 // one-texture SetTexture result: 0 set, 2 wrong type, 3 no texture, 6 accepted but no texture type
-void SetOneTexture(void* self, Material::Result* out, int type, const AutoReference<Texture>* ref, float amount)
+void SetOneTexture(void* self, Material::Result* out, int type, const AutoReference<Texture>* ref, float amount,
+                   TextureAlpha alphaHint = static_cast<TextureAlpha>(-1))
 {
     OneTextureMaterial& material = *static_cast<OneTextureMaterial*>(self);
     if (type != 1) {
@@ -221,7 +222,7 @@ void SetOneTexture(void* self, Material::Result* out, int type, const AutoRefere
     }
     material.texture = *ref;
     texture->SetResourcePriority(Field<float>(self, 0x94));
-    Field<TextureAlpha>(self, 0xa0) = static_cast<TextureAlpha>(-1);
+    material.alphaHint = alphaHint;
     SetDefinition(self, 1, Field<PString>(texture, 0x10), X87(amount));
     *out = Material::Result(0);
 }
@@ -495,13 +496,13 @@ void GenericShader_duplicate_texture(void* self, Material::Result* out, int type
 // ---------------------------------------------------------------------------------------------------------------
 // The one-texture family: SetTexture (both overloads) and DuplicateTexture on the texture slot at +0x9c.
 
-void OneTexture_set_texture_db(void* self, Material::Result* out, int type, const ResourceDatabase* db,
-                               const PString* name, float amount, const void* request)
+static Material::Result* SetOneTextureDb(void* self, Material::Result* out, int type, const ResourceDatabase* db,
+                                         const PString* name, float amount, const void* request, TextureAlpha alphaHint)
 {
     OneTextureMaterial& material = *static_cast<OneTextureMaterial*>(self);
     if (type != 1) {
         *out = Material::Result(type == 6 ? 0 : 2);
-        return;
+        return out;
     }
     TextureManager* const textures = Field<TextureManager*>(Field<void*>(self, 0x98), 0xc);
     void** const vtable = *reinterpret_cast<void***>(textures);
@@ -511,49 +512,39 @@ void OneTexture_set_texture_db(void* self, Material::Result* out, int type, cons
     material.texture = texture;
     if (!texture) {
         *out = Material::Result(3);
-        return;
+        return out;
     }
     texture->SetResourcePriority(Field<float>(self, 0x94));
-    Field<TextureAlpha>(self, 0xa0) = static_cast<TextureAlpha>(-1);
+    material.alphaHint = alphaHint;
     SetDefinition(self, 1, *name, X87(amount));
     *out = Material::Result(0);
+    return out;
 }
 
-void OneTexture_set_texture_ref(void* self, Material::Result* out, int type, const AutoReference<Texture>* ref,
-                                float amount)
+Material::Result* OneTexture_set_texture_db(void* self, Material::Result* out, int type, const ResourceDatabase* db,
+                                            const PString* name, float amount, const void* request)
+{
+    return SetOneTextureDb(self, out, type, db, name, amount, request, static_cast<TextureAlpha>(-1));
+}
+
+Material::Result* OneTexture_set_texture_ref(void* self, Material::Result* out, int type, const AutoReference<Texture>* ref,
+                                             float amount)
 {
     SetOneTexture(self, out, type, ref, amount);
+    return out;
 }
 
-void OneTextureNoAlpha_set_texture_db(void* self, Material::Result* out, int type, const ResourceDatabase* db,
-                                      const PString* name, float amount, const void* request)
+Material::Result* OneTextureNoAlpha_set_texture_db(void* self, Material::Result* out, int type, const ResourceDatabase* db,
+                                                   const PString* name, float amount, const void* request)
 {
-    OneTextureMaterial& material = *static_cast<OneTextureMaterial*>(self);
-    if (type != 1) {
-        *out = Material::Result(type == 6 ? 0 : 2);
-        return;
-    }
-    TextureManager* const textures = Field<TextureManager*>(Field<void*>(self, 0x98), 0xc);
-    void** const vtable = *reinterpret_cast<void***>(textures);
-    Texture* const texture = reinterpret_cast<Texture* (__cdecl*)(TextureManager*, const ResourceDatabase*,
-                                                                  const PString*, const void*)>(vtable[3])(textures, db, name,
-                                                                                                            request);
-    material.texture = texture;
-    if (!texture) {
-        *out = Material::Result(3);
-        return;
-    }
-    texture->SetResourcePriority(Field<float>(self, 0x94));
-    Field<TextureAlpha>(self, 0xa0) = static_cast<TextureAlpha>(0);
-    SetDefinition(self, 1, *name, X87(amount));
-    *out = Material::Result(0);
+    return SetOneTextureDb(self, out, type, db, name, amount, request, static_cast<TextureAlpha>(0));
 }
 
-void OneTextureNoAlpha_set_texture_ref(void* self, Material::Result* out, int type, const AutoReference<Texture>* ref,
-                                       float amount)
+Material::Result* OneTextureNoAlpha_set_texture_ref(void* self, Material::Result* out, int type, const AutoReference<Texture>* ref,
+                                                    float amount)
 {
-    SetOneTexture(self, out, type, ref, amount);
-    if (type == 1 && out->code == 0) Field<TextureAlpha>(self, 0xa0) = static_cast<TextureAlpha>(0);
+    SetOneTexture(self, out, type, ref, amount, static_cast<TextureAlpha>(0));
+    return out;
 }
 
 void OneTexture_duplicate_texture(void* self, Material::Result* out, int type)
@@ -574,12 +565,11 @@ void OneTexture_duplicate_texture(void* self, Material::Result* out, int type)
 
 // Reflective/Gloss add the cube texture (type 9); other types go to the one-texture body.
 
-void Reflective_set_texture_db(void* self, Material::Result* out, int type, const ResourceDatabase* db,
-                               const PString* name, float amount, const void* request)
+Material::Result* Reflective_set_texture_db(void* self, Material::Result* out, int type, const ResourceDatabase* db,
+                                            const PString* name, float amount, const void* request)
 {
     if (type != 9) {
-        OneTexture_set_texture_db(self, out, type, db, name, amount, request);
-        return;
+        return OneTexture_set_texture_db(self, out, type, db, name, amount, request);
     }
     ReflectiveMaterial& material = *static_cast<ReflectiveMaterial*>(self);
     TextureManager* const textures = Field<TextureManager*>(Field<void*>(self, 0x98), 0xc);
@@ -589,7 +579,7 @@ void Reflective_set_texture_db(void* self, Material::Result* out, int type, cons
                                                                                                             request);
     if (!texture) {
         *out = Material::Result(3);
-        return;
+        return out;
     }
     // Keep the manager's reference alive across the definition callback.
     AutoReference<Texture> acquired;
@@ -600,26 +590,28 @@ void Reflective_set_texture_db(void* self, Material::Result* out, int type, cons
     material.reflectivity = amount;
     SetDefinition(self, 9, *name, X87(amount));
     *out = Material::Result(0);
+    return out;
 }
 
-void Reflective_set_texture_ref(void* self, Material::Result* out, int type, const AutoReference<Texture>* ref,
-                                float amount)
+Material::Result* Reflective_set_texture_ref(void* self, Material::Result* out, int type, const AutoReference<Texture>* ref,
+                                             float amount)
 {
     if (type != 9) {
         SetOneTexture(self, out, type, ref, amount);
-        return;
+        return out;
     }
     ReflectiveMaterial& material = *static_cast<ReflectiveMaterial*>(self);
     Texture* const texture = TextureOf(*ref);
     if (!texture) {
         *out = Material::Result(3);
-        return;
+        return out;
     }
     material.cubeTexture = *ref;
     texture->SetResourcePriority(Field<float>(self, 0x94));
     material.reflectivity = amount;
     SetDefinition(self, 9, Field<PString>(texture, 0x10), X87(amount));
     *out = Material::Result(0);
+    return out;
 }
 
 void Reflective_duplicate_texture(void* self, Material::Result* out, int type)
@@ -640,14 +632,14 @@ void Reflective_duplicate_texture(void* self, Material::Result* out, int type)
 
 // Gloss's four entries are tail calls into Reflective's bodies.
 
-void Gloss_set_texture_db(void* self, Material::Result* out, int type, const ResourceDatabase* db,
-                          const PString* name, float amount, const void* request)
+Material::Result* Gloss_set_texture_db(void* self, Material::Result* out, int type, const ResourceDatabase* db,
+                                       const PString* name, float amount, const void* request)
 {
-    Reflective_set_texture_db(self, out, type, db, name, amount, request);
+    return Reflective_set_texture_db(self, out, type, db, name, amount, request);
 }
-void Gloss_set_texture_ref(void* self, Material::Result* out, int type, const AutoReference<Texture>* ref, float amount)
+Material::Result* Gloss_set_texture_ref(void* self, Material::Result* out, int type, const AutoReference<Texture>* ref, float amount)
 {
-    Reflective_set_texture_ref(self, out, type, ref, amount);
+    return Reflective_set_texture_ref(self, out, type, ref, amount);
 }
 void Gloss_duplicate_texture(void* self, Material::Result* out, int type)
 {

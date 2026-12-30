@@ -154,16 +154,16 @@ bool eq_MVHSelect(const void*, const Material*);
 bool eq_Reflective(const void*, const Material*);
 bool eq_Gloss(const void*, const Material*);
 bool eq_GenericShader(const void*, const Material*);
-void OneTexture_set_texture_db(void*, Material::Result*, int, const ResourceDatabase*, const PString*, float,
-                               const void*);
-void OneTexture_set_texture_ref(void*, Material::Result*, int, const AutoReference<Texture>*, float);
-void OneTextureNoAlpha_set_texture_db(void*, Material::Result*, int, const ResourceDatabase*, const PString*, float,
-                                      const void*);
-void OneTextureNoAlpha_set_texture_ref(void*, Material::Result*, int, const AutoReference<Texture>*, float);
+Material::Result* OneTexture_set_texture_db(void*, Material::Result*, int, const ResourceDatabase*, const PString*, float,
+                                            const void*);
+Material::Result* OneTexture_set_texture_ref(void*, Material::Result*, int, const AutoReference<Texture>*, float);
+Material::Result* OneTextureNoAlpha_set_texture_db(void*, Material::Result*, int, const ResourceDatabase*, const PString*, float,
+                                                   const void*);
+Material::Result* OneTextureNoAlpha_set_texture_ref(void*, Material::Result*, int, const AutoReference<Texture>*, float);
 void OneTexture_duplicate_texture(void*, Material::Result*, int);
-void Reflective_set_texture_db(void*, Material::Result*, int, const ResourceDatabase*, const PString*, float,
-                               const void*);
-void Reflective_set_texture_ref(void*, Material::Result*, int, const AutoReference<Texture>*, float);
+Material::Result* Reflective_set_texture_db(void*, Material::Result*, int, const ResourceDatabase*, const PString*, float,
+                                            const void*);
+Material::Result* Reflective_set_texture_ref(void*, Material::Result*, int, const AutoReference<Texture>*, float);
 void Reflective_duplicate_texture(void*, Material::Result*, int);
 void GenericShader_duplicate_texture(void*, Material::Result*, int);
 Texture* GenericShader_get_texture(void*, int);
@@ -289,6 +289,19 @@ Material::Result __cdecl OneTextureMaterial::SetTexture(int type, const AutoRefe
 {
     Material::Result result(0);
     U5a2::OneTexture_set_texture_ref(this, &result, type, &texture, amount);
+    return result;
+}
+Material::Result __cdecl OneTextureNoAlphaMaterial::SetTexture(int type, const ResourceDatabase* db, const PString& name,
+                                                              float amount, const String& request)
+{
+    Material::Result result(0);
+    U5a2::OneTextureNoAlpha_set_texture_db(this, &result, type, db, &name, amount, &request);
+    return result;
+}
+Material::Result __cdecl OneTextureNoAlphaMaterial::SetTexture(int type, const AutoReference<Texture>& texture, float amount)
+{
+    Material::Result result(0);
+    U5a2::OneTextureNoAlpha_set_texture_ref(this, &result, type, &texture, amount);
     return result;
 }
 Material::Result __cdecl ReflectiveMaterial::DuplicateTexture(int type)

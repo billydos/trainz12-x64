@@ -88,8 +88,8 @@ void PatchRestore(Patch& patch)
 }
 
 // ---- export signatures (the original cdecl ABI: this, hidden ResultClass pointer, then the arguments) -----------
-using SetTextureDbFn = void(__cdecl*)(void*, void*, int, const void*, const void*, float, const void*);
-using SetTextureRefFn = void(__cdecl*)(void*, void*, int, const void*, float);
+using SetTextureDbFn = int*(__cdecl*)(void*, int*, int, const void*, const void*, float, const void*);
+using SetTextureRefFn = int*(__cdecl*)(void*, int*, int, const void*, float);
 using DuplicateTextureFn = void(__cdecl*)(void*, void*, int);
 using IsLoadedFn = void(__cdecl*)(const void*, void*);
 using MakeBestFitArrayFn = void(__cdecl*)(void*, unsigned int, const float*);
@@ -274,7 +274,7 @@ void CompareFixture(Fixture& a, Fixture& b, const char* what)
         Check(CountOf(a, slot) == CountOf(b, slot), what);
     }
     Check(std::memcmp(a.material + 0xc8, b.material + 0xc8, 4) == 0, what);
-    for (int i = 0; i < 4; ++i) Check(a.textures[i].count == b.textures[i].count, what);
+    for (int i = 0; i < 5; ++i) Check(a.textures[i].count == b.textures[i].count, what);
 }
 
 // ---- OrientedBox ----------------------------------------------------------------------------------------------
@@ -342,6 +342,55 @@ void TestOrientedBox(int rounds)
     }
 }
 
+template <class Function, class... Args>
+int CallSetTexture(int side, Function set, void* material, Args... args)
+{
+    g_side = side;
+    int result = -1;
+    int* returned = set(material, &result, args...);
+    Check(returned == &result, "SetTexture returned result address");
+    Check(result != -1, "SetTexture wrote result");
+    return result;
+}
+
+void TestVirtualSetTexture()
+{
+    unsigned char name[0x20] = {}, request[0x20] = {};
+    for (const char* kind : {"NoTexture", "OneTexture", "Bump", "Bump2", "BumpSpec", "BumpSpec2"}) {
+        const std::string symbol = std::string("??_7MultiPass") + kind + "Material@Jet@@6BMaterial@1@@";
+        void** tables[] = {Proc<void**>(ours, symbol.c_str(), "ours"), Proc<void**>(orig, symbol.c_str(), "orig")};
+        for (int type : {8, 1, 0xc, 0xd, 0x10}) {
+            for (int slot : {9, 10}) {
+                Fixture fixtures[2];
+                void* arrays[2][10] = {};
+                int result[2];
+                for (int side : {0, 1}) {
+                    Fixture& fixture = fixtures[side];
+                    ResetSide(side, fixture);
+                    fixture.textures[0].id = 5;  // Distinguish the replacement from null and all four old slots.
+                    auto* material = fixture.material;
+                    *reinterpret_cast<void***>(material) = tables[side];
+                    *reinterpret_cast<unsigned*>(material + 0xbc) = 10;
+                    *reinterpret_cast<void***>(material + 0xc0) = arrays[side];
+                    auto** table = *reinterpret_cast<void***>(material);
+                    Fake* texture = &fixture.textures[0];
+                    result[side] = slot == 9
+                        ? CallSetTexture(side, reinterpret_cast<SetTextureRefFn>(table[9]), material, type, &texture, 1.0f)
+                        : CallSetTexture(side, reinterpret_cast<SetTextureDbFn>(table[10]), material, type, nullptr,
+                                         name, 1.0f, request);
+                }
+                Check(result[0] == result[1], "virtual SetTexture result");
+                CompareLogs("virtual SetTexture log");
+                CompareFixture(fixtures[0], fixtures[1], "virtual SetTexture state");
+                Check(std::memcmp(fixtures[0].material + 0xb8, fixtures[1].material + 0xb8, 8) == 0,
+                      "virtual SetTexture array size");
+                for (int index = 0; index < 4; ++index)
+                    Check(IdOf(arrays[0][index]) == IdOf(arrays[1][index]), "virtual SetTexture array item");
+            }
+        }
+    }
+}
+
 void TestMaterials()
 {
     static Fixture a, b;
@@ -404,11 +453,8 @@ void TestMaterials()
                 Fake* refObjB = useNull ? nullptr : &b.textures[1];
                 const void* refA = &refObjA;
                 const void* refB = &refObjB;
-                int codeA = -1, codeB = -1;
-                g_side = 0;
-                entry[0][cls].setRef(a.material, &codeA, 1, refA, amount);
-                g_side = 1;
-                entry[1][cls].setRef(b.material, &codeB, 1, refB, amount);
+                int codeA = CallSetTexture(0, entry[0][cls].setRef, a.material, 1, refA, amount);
+                int codeB = CallSetTexture(1, entry[1][cls].setRef, b.material, 1, refB, amount);
                 Check(codeA == codeB, "SetTexture(ref) result");
                 CompareLogs("SetTexture(ref) log");
                 CompareFixture(a, b, "SetTexture(ref) state");
@@ -416,13 +462,10 @@ void TestMaterials()
                 for (int type : specialTypes) {
                     ResetSide(0, a);
                     ResetSide(1, b);
-                    codeA = codeB = -1;
                     Fake* ref2A = useNull ? nullptr : &a.textures[2];
                     Fake* ref2B = useNull ? nullptr : &b.textures[2];
-                    g_side = 0;
-                    entry[0][cls].setRef(a.material, &codeA, type, &ref2A, amount);
-                    g_side = 1;
-                    entry[1][cls].setRef(b.material, &codeB, type, &ref2B, amount);
+                    codeA = CallSetTexture(0, entry[0][cls].setRef, a.material, type, &ref2A, amount);
+                    codeB = CallSetTexture(1, entry[1][cls].setRef, b.material, type, &ref2B, amount);
                     Check(codeA == codeB, "SetTexture(ref,type) result");
                     CompareLogs("SetTexture(ref,type) log");
                     CompareFixture(a, b, "SetTexture(ref,type) state");
@@ -438,11 +481,10 @@ void TestMaterials()
                     ResetSide(1, b);
                     g_duplicateResult[0] = useNull ? nullptr : &a.textures[4];
                     g_duplicateResult[1] = useNull ? nullptr : &b.textures[4];
-                    int codeA = -1, codeB = -1;
-                    g_side = 0;
-                    entry[0][cls].setDb(a.material, &codeA, type, nullptr, dummyName, amount, dummyRequest);
-                    g_side = 1;
-                    entry[1][cls].setDb(b.material, &codeB, type, nullptr, dummyName, amount, dummyRequest);
+                    int codeA = CallSetTexture(0, entry[0][cls].setDb, a.material, type, nullptr, dummyName, amount,
+                                               dummyRequest);
+                    int codeB = CallSetTexture(1, entry[1][cls].setDb, b.material, type, nullptr, dummyName, amount,
+                                               dummyRequest);
                     Check(codeA == codeB, "SetTexture(db) result");
                     CompareLogs("SetTexture(db) log");
                     CompareFixture(a, b, "SetTexture(db) state");
@@ -523,6 +565,7 @@ int main(int argc, char** argv)
 
     const int rounds = argc > 2 ? std::atoi(argv[2]) : 200;
     TestMaterials();
+    TestVirtualSetTexture();
     TestOrientedBox(rounds);
 
     PatchRestore(definitionPatch);

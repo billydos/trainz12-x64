@@ -147,8 +147,8 @@ void NoTextureDuplicateTexture(void* self, Material::Result* out, int type)
     }
 }
 
-void NoTextureSetTextureDb(void* self, Material::Result* out, int type, const ResourceDatabase* db,
-                           const PString& name, float amount, const String& request)
+Material::Result* NoTextureSetTextureDb(void* self, Material::Result* out, int type, const ResourceDatabase* db,
+                                        const PString& name, float amount, const String& request)
 {
     if (type == 0xc) {
         SetTextureDbCommon(self, out, 0xc, 0xa4, db, name, amount, request);
@@ -157,10 +157,11 @@ void NoTextureSetTextureDb(void* self, Material::Result* out, int type, const Re
     } else {
         *out = Material::Result(2);
     }
+    return out;
 }
 
-void NoTextureSetTextureRef(void* self, Material::Result* out, int type, const AutoReference<Texture>& texture,
-                            float amount)
+Material::Result* NoTextureSetTextureRef(void* self, Material::Result* out, int type, const AutoReference<Texture>& texture,
+                                         float amount)
 {
     if (type == 0xc) {
         SetTextureRefCommon(self, out, 0xc, 0xa4, texture, amount);
@@ -169,6 +170,7 @@ void NoTextureSetTextureRef(void* self, Material::Result* out, int type, const A
     } else {
         *out = Material::Result(2);
     }
+    return out;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -183,26 +185,26 @@ void OneTextureDuplicateTexture(void* self, Material::Result* out, int type)
     }
 }
 
-void OneTextureSetTextureDb(void* self, Material::Result* out, int type, const ResourceDatabase* db,
-                            const PString& name, float amount, const String& request)
+Material::Result* OneTextureSetTextureDb(void* self, Material::Result* out, int type, const ResourceDatabase* db,
+                                         const PString& name, float amount, const String& request)
 {
     if (type != 1) {
-        NoTextureSetTextureDb(self, out, type, db, name, amount, request);
-        return;
+        return NoTextureSetTextureDb(self, out, type, db, name, amount, request);
     }
     SetTextureDbCommon(self, out, 1, 0xc4, db, name, amount, request);
     if (out->code == 0) Field<unsigned int>(self, 0xc8) = 0xffffffffu;
+    return out;
 }
 
-void OneTextureSetTextureRef(void* self, Material::Result* out, int type, const AutoReference<Texture>& texture,
-                             float amount)
+Material::Result* OneTextureSetTextureRef(void* self, Material::Result* out, int type, const AutoReference<Texture>& texture,
+                                          float amount)
 {
     if (type != 1) {
-        NoTextureSetTextureRef(self, out, type, texture, amount);
-        return;
+        return NoTextureSetTextureRef(self, out, type, texture, amount);
     }
     SetTextureRefCommon(self, out, 1, 0xc4, texture, amount);
     if (out->code == 0) Field<unsigned int>(self, 0xc8) = 0xffffffffu;
+    return out;
 }
 
 void OneTextureIsLoaded(const void* self, Material::Result* out)
@@ -227,25 +229,25 @@ void BumpDuplicateTexture(void* self, Material::Result* out, int type)
     }
 }
 
-void BumpSetTextureDb(void* self, Material::Result* out, int type, const ResourceDatabase* db, const PString& name,
-                      float amount, const String& request)
+Material::Result* BumpSetTextureDb(void* self, Material::Result* out, int type, const ResourceDatabase* db, const PString& name,
+                                   float amount, const String& request)
 {
     if (type != 8) {
-        OneTextureSetTextureDb(self, out, type, db, name, amount, request);
-        return;
+        return OneTextureSetTextureDb(self, out, type, db, name, amount, request);
     }
     SetTextureDbCommon(self, out, 8, 0xd0, db, name, amount, request);
     if (out->code == 0) Field<unsigned int>(self, 0xc8) = 0xffffffffu;
+    return out;
 }
 
-void BumpSetTextureRef(void* self, Material::Result* out, int type, const AutoReference<Texture>& texture,
-                       float amount)
+Material::Result* BumpSetTextureRef(void* self, Material::Result* out, int type, const AutoReference<Texture>& texture,
+                                    float amount)
 {
     if (type != 8) {
-        OneTextureSetTextureRef(self, out, type, texture, amount);
-        return;
+        return OneTextureSetTextureRef(self, out, type, texture, amount);
     }
     SetTextureRefCommon(self, out, 8, 0xd0, texture, amount);
+    return out;
 }
 
 void BumpIsLoaded(const void* self, Material::Result* out)
