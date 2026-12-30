@@ -1,6 +1,8 @@
 // RenderOpenGL_7c: the OpenGL display texture (unit 3 of the port).
 #include "DisplayTextureOpenGL.h"
 
+#include "DisplayObject.h"
+#include "DisplayInterfaceWGL.h"
 #include "OpenGLExtensions.h"
 
 #include <jet/RenderSystem.h>
@@ -42,6 +44,33 @@ constexpr GLenum kRgb5A1 = 0x8057;
 }  // namespace
 
 namespace Jet {
+
+// 0x3660: each dedicated WGL drawable has its own Jet state but shares texture names.
+struct PBufferContext {
+    bool direct;
+    void* state;
+    HDC dc;
+    HANDLE buffer;
+    HDC windowDC;
+    HGLRC windowRC;
+    HGLRC rc;
+    Size size;
+    unsigned refs;
+
+    JET_HEAP_OBJECT
+
+    ~PBufferContext()
+    {
+        if (state) {
+            GL::ReleaseArrays(state);
+            GL::DestroyState(state);
+        }
+        if (rc && rc != windowRC) wglDeleteContext(rc);
+        if (dc) GL::ext.ReleasePbufferDC(buffer, dc);
+        if (buffer) GL::ext.DestroyPbuffer(buffer);
+    }
+};
+
 namespace {
 
 struct GlFormat {
@@ -123,8 +152,6 @@ void SetUnpack(const Bitmap& bitmap, const DisplayFormat& format)
     glPixelStorei(GL_UNPACK_ALIGNMENT, pitch % 4 ? 1 : 4);
 }
 
-using PBufferImage = BOOL(WINAPI*)(HANDLE, int);
-
 float LimitAnisotropy(Display* display, float requested)
 {
     if (display && requested > VCall<float>(display, 0x28)) return VCall<float>(display, 0x28);
@@ -148,9 +175,8 @@ DisplayTextureOpenGL::DisplayTextureOpenGL(Display* display)
     if (numObjects++ == 0) {
         GL::LoadExtensions();
         canAutoMip = GL::IsSupported("GL_SGIS_generate_mipmap") || GL::IsSupported("GL_EXT_framebuffer_object");
-        GLint units = 1;
-        glGetIntegerv(kMaxTextureUnits, &units);
-        if (units < 1) units = 1;
+        GLint units = display ? display->GetMaxTextureImageUnits() : 1;
+        if (!display) glGetIntegerv(kMaxTextureUnits, &units);
         maxTextureUnits = static_cast<unsigned>(units);
         bound = new const DisplayTextureOpenGL*[maxTextureUnits]();
         anisotropySupport = GL::IsSupported("GL_EXT_texture_filter_anisotropic");
@@ -212,14 +238,8 @@ void __cdecl DisplayTextureOpenGL::BindTexture(unsigned int unit) const
 {
     glBindTexture(textureTarget, apiTexture);
     if (unit >= maxTextureUnits || !bound) return;
-    if (renderContext && bound[unit] != this && !bound61 && GL::ext.BindTexImage) {
-        const auto* context = reinterpret_cast<const char*>(GetRenderContext());
-        if (context[4]) {
-            const auto bind = reinterpret_cast<PBufferImage>(GL::ext.BindTexImage);
-            bind(*reinterpret_cast<HANDLE const*>(context + 0x10), flag68 ? 0x2083 : 0x20A7);
-            bound61 = true;
-        }
-    }
+    if (renderContext && renderContext->direct && !bound61)
+        bound61 = GL::ext.BindTexImage(renderContext->buffer, flag68 ? 0x2083 : 0x20a7) != FALSE;
     if (bound[unit]) --bound[unit]->bindCount;
     bound[unit] = this;
     ++bindCount;
@@ -229,13 +249,14 @@ void __cdecl DisplayTextureOpenGL::UnbindRenderTexture(unsigned int unit) const
 {
     if (unit >= maxTextureUnits || !bound) return;
     const auto* previous = bound[unit];
-    if (!previous || previous == this || !previous->renderContext || !previous->bound61) return;
-    if (GL::ext.ReleaseTexImage) {
-        const auto* context = reinterpret_cast<const char*>(previous->GetRenderContext());
-        const auto release = reinterpret_cast<PBufferImage>(GL::ext.ReleaseTexImage);
-        release(*reinterpret_cast<HANDLE const*>(context + 0x10), previous->flag68 ? 0x2083 : 0x20A7);
-        previous->bound61 = false;
-    }
+    if (previous && previous != this) previous->ReleaseImage();
+}
+
+void DisplayTextureOpenGL::ReleaseImage() const
+{
+    if (!bound61) return;
+    GL::ext.ReleaseTexImage(renderContext->buffer, flag68 ? 0x2083 : 0x20a7);
+    bound61 = false;
 }
 
 void __cdecl DisplayTextureOpenGL::SetBasicState() const
@@ -256,6 +277,16 @@ void __cdecl DisplayTextureOpenGL::SetBasicState() const
 
 void __cdecl DisplayTextureOpenGL::Destroy()
 {
+    if (renderContext) {
+        if (GL::Field<void*>(display, 0xf38) == this) display->SetRenderTarget(nullptr, 0);
+        ReleaseImage();
+        if (!--renderContext->refs) {
+            auto* iface = GetWinInterface();
+            if (iface && iface->pbuffer == renderContext) iface->pbuffer = nullptr;
+            delete renderContext;
+        }
+        renderContext = nullptr;
+    }
     for (unsigned unit = 0; bound && unit < maxTextureUnits && bindCount; ++unit) {
         if (bound[unit] == this) {
             bound[unit] = nullptr;
@@ -270,7 +301,6 @@ void __cdecl DisplayTextureOpenGL::Destroy()
         }
         mipLevels = 0;
         firstLevel = 0xffffffff;
-        renderContext = 0;
     }
 }
 
@@ -328,6 +358,8 @@ bool __cdecl DisplayTextureOpenGL::Create(const Size& size, const DisplayFormat&
             if (!memory) return false;
             this->construct = ::new (memory) RenderTextureConstruct(construct);
         }
+        flag68 = construct.GetRenderType() != 2;
+        if ((construct.GetUseMainContext() || construct.GetCreateContext()) && !CreateRenderContext()) return false;
         glBindTexture(textureTarget, id);
         const unsigned faces = textureTarget == kTextureCubeMap ? depth : 1;
         for (unsigned face = 0; face < faces && face < 6; ++face)
@@ -422,7 +454,110 @@ bool __cdecl DisplayTextureOpenGL::SubloadFromFrame(unsigned int level, const Po
     return true;
 }
 
-bool __cdecl DisplayTextureOpenGL::CreateRenderContext() { return true; }
+bool __cdecl DisplayTextureOpenGL::CreateRenderContext()
+{
+    if (renderContext) return true;
+    const auto& api = GL::ext;
+    if (!display || !construct || !api.ChoosePixelFormatARB || !api.CreatePbuffer || !api.GetPbufferDC ||
+        !api.ReleasePbufferDC || !api.DestroyPbuffer || !api.QueryPbuffer) return false;
+    const bool main = construct->GetUseMainContext();
+    const bool shared = !main && construct->GetSharedPBuffer();
+    auto* iface = GetWinInterface();
+    if (shared && iface && iface->pbuffer) {
+        auto* current = static_cast<PBufferContext*>(iface->pbuffer);
+        if (size.w <= current->size.w && size.h <= current->size.h) {
+            ++current->refs;
+            renderContext = current;
+            return true;
+        }
+    }
+    const HDC windowDC = iface ? iface->DeviceContext() : wglGetCurrentDC();
+    const HGLRC windowRC = iface ? iface->RenderContext() : wglGetCurrentContext();
+    const bool cube = textureTarget == kTextureCubeMap;
+    const bool depth = construct->GetRenderType() != 1;
+    const bool direct = !construct->GetSharedPBuffer() && api.BindTexImage && api.ReleaseTexImage &&
+                        (!cube || api.SetPbufferAttrib) && flag68 && api.GetExtensionsStringARB &&
+                        GL::HasExtension(api.GetExtensionsStringARB(windowDC), "WGL_ARB_render_texture");
+    int attributes[12]{0x202d, 1, 0x2010, 1}; // DRAW_TO_PBUFFER, SUPPORT_OPENGL
+    int n = 4;
+    if (flag68) {
+        attributes[n++] = 0x2013;
+        attributes[n++] = 0x202b;
+        if (direct) {
+            attributes[n++] = 0x2071; // BIND_TO_TEXTURE_RGBA
+            attributes[n++] = 1;
+        }
+    }
+    if (depth) {
+        attributes[n++] = 0x2022;
+        attributes[n++] = 24;
+    }
+    int formats[256];
+    UINT count = 0;
+    if (!api.ChoosePixelFormatARB(windowDC, attributes, nullptr, 256, formats, &count) || !count) return false;
+    int format = formats[0];
+    if (main) {
+        format = GetPixelFormat(windowDC);
+        unsigned i = 0;
+        while (i < count && formats[i] != format) ++i;
+        if (i == count) return false;
+    }
+    const int props[]{0x2072, 0x2076, 0x2073, cube ? 0x2078 : 0x207a, 0x2074, autoMip != 0, 0};
+    auto* ctx = new PBufferContext{};
+    ctx->refs = 1;
+    ctx->direct = direct;
+    ctx->windowDC = windowDC;
+    ctx->windowRC = windowRC;
+    ctx->buffer = api.CreatePbuffer(windowDC, format, size.w, size.h, direct ? props : props + 6);
+    if (ctx->buffer) ctx->dc = api.GetPbufferDC(ctx->buffer);
+    if (ctx->dc) ctx->rc = main ? windowRC : wglCreateContext(ctx->dc);
+    if (!ctx->rc || (!main && !wglShareLists(windowRC, ctx->rc)) ||
+        !api.QueryPbuffer(ctx->buffer, 0x2034, &ctx->size.w) || !api.QueryPbuffer(ctx->buffer, 0x2035, &ctx->size.h)) {
+        delete ctx;
+        return false;
+    }
+    if (!main) ctx->state = GL::CreateState();
+    if (shared && iface) iface->pbuffer = ctx;
+    renderContext = ctx;
+    return true;
+}
+
+void __cdecl DisplayTextureOpenGL::SetRenderTarget(Display* display, DisplayTextureOpenGL* texture, unsigned face)
+{
+    auto& previous = GL::Field<DisplayTextureOpenGL*>(display, 0xf38);
+    auto& active = GL::Field<void*>(display, 0x54);
+    void* const primary = GL::Field<void*>(display, 0xf68);
+    if (previous) {
+        const auto* old = previous->renderContext;
+        if (!old->direct) {
+            const auto& size = previous->size;
+            previous->SubloadFromFrame(0, {0, 0}, {0, 0, size.w, size.h}, previous->construct->GetActiveDepthLevel());
+        }
+        if (!texture) {
+            if (wglMakeCurrent(old->windowDC, old->windowRC)) {
+                previous = nullptr;
+                active = primary;
+            }
+            return;
+        }
+    }
+    if (!texture || !texture->renderContext) return;
+    auto* ctx = texture->renderContext;
+    texture->ReleaseImage();
+    if (!wglMakeCurrent(ctx->dc, ctx->rc)) return;
+    texture->construct->SetActiveDepthLevel(face);
+    if (ctx->direct && texture->textureTarget == kTextureCubeMap) {
+        const int props[]{0x207c, 0x207d + static_cast<int>(face), 0};
+        GL::ext.SetPbufferAttrib(ctx->buffer, props);
+    }
+    active = ctx->state ? ctx->state : primary;
+    if (ctx->state && !GL::Field<void*>(active, 0x2ac)) {
+        GL::InitializeArrays(display, active);
+        VCall<bool>(display, 0x174, active, false, true, nullptr);
+    }
+    previous = texture;
+    texture->SetDataLost(false);
+}
 
 bool __cdecl DisplayTextureOpenGL::Bind(unsigned int unit, bool keep, float anisotropy, TextureWrap wrapS_,
                                         TextureWrap wrapT_, TextureFilter minFilter_, TextureFilter magFilter_,
@@ -463,12 +598,14 @@ bool __cdecl DisplayTextureOpenGL::Bind(unsigned int unit, bool keep, float anis
 bool __cdecl DisplayTextureOpenGL::Bind(unsigned int unit) const
 {
     if (apiTexture == 0xffffffff) return false;
-    if (GL::ext.ActiveTexture) GL::ext.ActiveTexture(0x84C0 + unit);
+    if (unit >= maxTextureUnits) return false;
+    if (!display && GL::ext.ActiveTexture) GL::ext.ActiveTexture(0x84C0 + unit);
     if (firstLevel == 0xffffffff) {
         if (display) VCall<void>(display, 0xa0, unit);
         return true;
     }
     UnbindRenderTexture(unit);
+    if (display) GL::SetTextureTarget(display, unit, textureTarget);
     BindTexture(unit);
     if (dirty) SetBasicState();
     return true;
@@ -622,7 +759,7 @@ void* __cdecl DisplayTextureOpenGL::GetAPITexture() const
 
 PBufferContext* __cdecl DisplayTextureOpenGL::GetRenderContext() const
 {
-    return reinterpret_cast<PBufferContext*>(static_cast<std::uintptr_t>(renderContext));
+    return renderContext;
 }
 
 OpenGLFormat* __cdecl DisplayTextureOpenGL::CheckFormat(DisplayFormat&, void*&, int&, int&, int&, int, int)

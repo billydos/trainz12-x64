@@ -32,6 +32,26 @@
 #include <new>
 
 namespace GL = Jet::GL;
+using GL::Field;
+
+// 0x76d0 copies each float through x87, including when a texture matrix aliases its cache.
+void Jet::GL::CopyMatrix(Matrix4& dest, const Matrix4& source)
+{
+#if defined(_M_IX86)
+    for (unsigned i = 0; i < 16; ++i) {
+        const float* src = source.m + i;
+        float* dst = dest.m + i;
+        __asm {
+            mov eax, src
+            mov edx, dst
+            fld dword ptr [eax]
+            fstp dword ptr [edx]
+        }
+    }
+#else
+    dest = source;
+#endif
+}
 
 BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID)
 {
@@ -56,9 +76,7 @@ constexpr GLenum kFuncSubtract = 0x800A;
 constexpr GLenum kFuncReverseSubtract = 0x800B;
 constexpr GLenum kMin = 0x8007;
 constexpr GLenum kMax = 0x8008;
-constexpr GLenum kMaxTextureUnits = 0x84E2;
 constexpr GLenum kMaxTextureMaxAnisotropy = 0x84FF;
-constexpr GLenum kTextureMaxAnisotropy = 0x84FE;
 constexpr GLenum kDepthClampNv = 0x864F;
 constexpr GLenum kLightModelColorControl = 0x81F8;
 constexpr GLenum kSeparateSpecularColor = 0x81FA;
@@ -66,26 +84,10 @@ constexpr GLenum kSingleColor = 0x81F9;
 constexpr GLenum kPolygonOffsetPoint = 0x2A01;
 constexpr GLenum kPolygonOffsetLine = 0x2A02;
 constexpr GLenum kPolygonOffsetFill = 0x8037;
-constexpr GLenum kTextureCubeMap = 0x8513;
 constexpr GLenum kTexture0 = 0x84C0;
-constexpr GLenum kClampToEdge = 0x812F;
-constexpr GLenum kFogCoordArray = 0x8457;
-constexpr GLenum kGenerateMipmap = 0x8191;
 
 int g_vbtableXTerm[2] = {0, 0xfa0};
 int g_vbtableBase[2] = {0, 0xf9c};
-
-template <class T>
-T& Field(void* object, unsigned offset)
-{
-    return *reinterpret_cast<T*>(static_cast<unsigned char*>(object) + offset);
-}
-
-template <class T>
-const T& Field(const void* object, unsigned offset)
-{
-    return *reinterpret_cast<const T*>(static_cast<const unsigned char*>(object) + offset);
-}
 
 unsigned char* Bytes(void* object) { return static_cast<unsigned char*>(object); }
 
@@ -138,14 +140,10 @@ struct RendererState {
     DisplayInterfaceWGL* iface;
     void* bufferManager;
     const void* options;
-    int maxTextureUnits;
-    int currentUnit;
-    int maxAnisotropy;
     bool initialized;
     bool shutdown;
     bool destroyed;
     bool inFrame;
-    GLenum matrixMode[4];
     unsigned frame;
 };
 
@@ -265,21 +263,6 @@ void SetMatrixMode(GLenum mode)
     glMatrixMode(mode);
 }
 
-void SetActiveUnit(int unit)
-{
-    if (unit < 0) unit = 0;
-    if (GL::ext.ActiveTexture) GL::ext.ActiveTexture(kTexture0 + unit);
-    if (GL::ext.ClientActiveTexture) GL::ext.ClientActiveTexture(kTexture0 + unit);
-}
-
-int MaxTextureUnits()
-{
-    GLint units = 1;
-    glGetIntegerv(kMaxTextureUnits, &units);
-    if (units < 1) units = 1;
-    if (units > 8) units = 8;
-    return units;
-}
 
 // ---- static buffers and their manager --------------------------------------------------------
 
@@ -391,135 +374,129 @@ const void* StreamData(const StreamEntry& entry)
     return AsBuffer(entry.buffer)->data;
 }
 
-void EnableItem(const Jet::VertexType::Item& item, const unsigned char* base, unsigned stride)
+using VertexType = Jet::VertexType;
+
+unsigned ItemMask(int type, bool builtin)
 {
-    const int type = item.type;
-    const unsigned char* const at = base + item.offset;
-    if (!base) return;
-    if (type == 1) {  // Position
-        glEnableClientState(GL_VERTEX_ARRAY);
-        glVertexPointer(3, GL_FLOAT, static_cast<GLsizei>(stride), at);
-    } else if (type == 4) {  // Normal
-        glEnableClientState(GL_NORMAL_ARRAY);
-        glNormalPointer(GL_FLOAT, static_cast<GLsizei>(stride), at);
-    } else if (type == 2 || type == 3) {  // Color0/Color1, packed ARGB
-        glEnableClientState(GL_COLOR_ARRAY);
-        glColorPointer(4, GL_UNSIGNED_BYTE, static_cast<GLsizei>(stride), at);
-    } else if (type == 14) {  // Fog
-        if (GL::IsSupported("GL_EXT_fog_coord")) {
-            glEnableClientState(kFogCoordArray);
-            auto fogCoord = reinterpret_cast<void(APIENTRY*)(GLenum, GLsizei, const void*)>(
-                wglGetProcAddress("glFogCoordPointerEXT"));
-            if (fogCoord) fogCoord(GL_FLOAT, static_cast<GLsizei>(stride), at);
-        }
-    } else if (type >= 15 && type <= 22) {  // Texture0..Texture7
-        const int unit = type - 15;
-        if (unit >= g_state.maxTextureUnits) return;
-        SetActiveUnit(unit);
-        glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-        glTexCoordPointer(2, GL_FLOAT, static_cast<GLsizei>(stride), at);
-    }
+    if (type >= 15) return 1u << (type - 7); // UV0..7, then Attrib0..15
+    if (builtin && type >= 5 && type <= 10) return type == 10 ? 0x400000 : 0x20000;
+    static constexpr unsigned masks[]{0, 1, 4, 8, 2, 0x20000, 16, 16, 16, 16, 16, 16, 16, 16, 32};
+    return masks[type];
 }
 
-void DisableItems(const Jet::VertexType::Item& item)
+unsigned ArrayMask(const VertexType* type)
 {
-    switch (item.type) {
-    case 1: glDisableClientState(GL_VERTEX_ARRAY); break;
-    case 4: glDisableClientState(GL_NORMAL_ARRAY); break;
-    case 2:
-    case 3: glDisableClientState(GL_COLOR_ARRAY); break;
-    case 14:
-        if (GL::IsSupported("GL_EXT_fog_coord")) glDisableClientState(kFogCoordArray);
-        break;
-    default:
-        if (item.type >= 15 && item.type <= 22) glDisableClientState(GL_TEXTURE_COORD_ARRAY);
-        break;
-    }
-}
-
-unsigned StreamCount(const void* type)
-{
-    return type ? Field<unsigned>(type, 0xc) : 0;
-}
-
-const Jet::VertexType::Stream* StreamList(const void* type)
-{
-    return type ? *reinterpret_cast<const Jet::VertexType::Stream* const*>(static_cast<const unsigned char*>(type) + 0x10)
-                : nullptr;
-}
-
-template <class Bind>
-void ForEachItem(const void* type, Bind bind)
-{
-    const unsigned count = StreamCount(type);
-    const auto* streams = StreamList(type);
-    if (!streams) return;
+    const int id = type->GetVertexTypeID();
+    // Three built-in layouts differ from RenderSystem's recipe (0x28ca4).
+    if (id == 6) return 0x20005;
+    if (id == 58) return 0x705;
+    if (id == 59) return 0xf0d;
+    unsigned mask = 0;
+    const auto* streams = type->GetStreamList();
+    const unsigned count = type->GetNumStreams();
     for (unsigned s = 0; s < count; ++s)
-        for (unsigned i = 0; i < streams[s].count; ++i) bind(streams[s].items[i]);
+        for (unsigned i = 0; i < streams[s].count; ++i)
+            mask |= ItemMask(streams[s].items[i].type, id < 99);
+    return mask;
 }
 
-void BindSingleStream(const void* type, const void* vertices, const Jet::StaticBuffer* buffer)
+void __cdecl SlotVertexFormat(Jet::Display* self, VertexType* type, const void* program)
 {
-    const auto* streams = StreamList(type);
-    if (!streams || !StreamCount(type)) return;
-    const void* const data = vertices ? vertices : (buffer ? AsBuffer(buffer)->data : nullptr);
-    for (unsigned i = 0; i < streams[0].count; ++i)
-        EnableItem(streams[0].items[i], static_cast<const unsigned char*>(data), streams[0].stride);
+    if (program) type->SetApiFlags(type->GetApiFlags() | 0x80000000u);
+    type->SetApiData(self, ArrayMask(type));
 }
 
-void UnbindSingleStream(const void* type)
+void ClientUnit(void* context, unsigned unit)
 {
-    ForEachItem(type, [](const Jet::VertexType::Item& item) { DisableItems(item); });
-    SetActiveUnit(0);
+    auto& active = Field<unsigned>(context, 0x2b4);
+    if (unit == active) return;
+    GL::ext.ClientActiveTexture(kTexture0 + unit);
+    active = unit;
 }
 
-void DrawElementBatch(const void* type, const void* vertices, const Jet::StaticBuffer* vertexBuffer,
+void SetArrays(void* context, unsigned mask)
+{
+    auto& enabled = Field<unsigned>(context, 0x2a8);
+    const unsigned changed = enabled ^ mask;
+    if (!changed) return;
+    enabled = mask;
+    const auto toggle = [=](unsigned bit, GLenum array) {
+        if (changed & bit) (mask & bit ? glEnableClientState : glDisableClientState)(array);
+    };
+    toggle(1, GL_VERTEX_ARRAY);
+    toggle(2, GL_NORMAL_ARRAY);
+    toggle(4, GL_COLOR_ARRAY);
+    toggle(8, 0x845e); // SECONDARY_COLOR_ARRAY_EXT
+    for (unsigned i = 0; i < 8 && (changed & 0xff00); ++i) {
+        if (!(changed & (0x100u << i))) continue;
+        ClientUnit(context, i);
+        toggle(0x100u << i, GL_TEXTURE_COORD_ARRAY);
+    }
+    for (unsigned bits = changed >> 16, i = 0; bits; ++i, bits >>= 1)
+        if (bits & 1) (mask & (0x10000u << i) ? GL::ext.EnableVertexAttribArray : GL::ext.DisableVertexAttribArray)(i);
+}
+
+void BindStream(void* context, const VertexType::Stream& stream, const unsigned char* data, int id, bool generic)
+{
+    if (id == 62) return; // VT_TBt4 only changes the enabled arrays (0x1da2d).
+    const unsigned stride = id == 6 ? 20 : stream.stride;
+    for (unsigned i = 0; i < stream.count; ++i) {
+        const auto& item = stream.items[i];
+        const int type = id == 6 && item.type == 4 ? 2 : item.type;
+        const auto* at = data + item.offset;
+        const int count = item.dataType == 8 ? item.count * 4 : item.count;
+        switch (type) {
+        case 1: glVertexPointer(count, GL_FLOAT, stride, at); break;
+        case 2: glColorPointer(count, GL_UNSIGNED_BYTE, stride, at); break;
+        case 3:
+            if (id < 99) GL::ext.SecondaryColorPointer(4, GL_UNSIGNED_BYTE, id == 59 ? 32 : stride, at);
+            break;
+        case 4: glNormalPointer(GL_FLOAT, stride, at); break;
+        default:
+            if (type >= 15 && type <= 22) {
+                // TB3t2 and TB4t2 share the second UV pair across the remaining layers.
+                const int last = type != 16 ? type - 15 : id == 58 ? 2 : id == 59 ? 3 : 1;
+                for (int unit = type - 15; unit <= last; ++unit) {
+                    ClientUnit(context, unit);
+                    glTexCoordPointer(count, GL_FLOAT, stride, at);
+                }
+            } else if (generic && ((type >= 5 && type <= 13) || type >= 23)) {
+                const GLuint index = type >= 23 ? type - 23 : type == 10 ? 6 : 1;
+                const GLenum format = item.dataType == 8 ? GL_UNSIGNED_BYTE : GL_BYTE + item.dataType - 1;
+                GL::ext.VertexAttribPointer(index, count, format, item.flag, stride, at);
+            }
+        }
+    }
+}
+
+bool BindStreams(void* self, const VertexType* type, const StreamEntry* entries, unsigned count)
+{
+    if (!type || !entries || !count || count > type->GetNumStreams()) return false;
+    auto* context = Field<void*>(self, 0x54);
+    const auto* streams = type->GetStreamList();
+    const int id = type->GetVertexTypeID();
+    const bool generic = id < 99 || (type->GetApiFlags() & 0x80000000u);
+    unsigned mask = type->GetApiData();
+    if (!mask) mask = ArrayMask(type);
+    if ((mask >> 16) && (!GL::ext.VertexAttribPointer || !GL::ext.EnableVertexAttribArray ||
+                         !GL::ext.DisableVertexAttribArray)) return false;
+    if ((mask & 8) && !GL::ext.SecondaryColorPointer) return false;
+    if ((mask & 0xff00) && !GL::ext.ClientActiveTexture) return false;
+    for (unsigned s = 0; s < count; ++s) {
+        const auto* data = static_cast<const unsigned char*>(StreamData(entries[s]));
+        if (!data) return false;
+        BindStream(context, streams[s], data, id, generic);
+    }
+    SetArrays(context, mask);
+    return true;
+}
+
+void DrawElementBatch(void* self, const VertexType* type, const StreamEntry& stream,
                       const void* indices, const Jet::StaticBuffer* indexBuffer, unsigned count, int primitive)
 {
-    if (!type || !count) return;
-    const auto* streams = StreamList(type);
-    if (!streams) return;
-    if (vertices && !vertexBuffer) {
-        BindSingleStream(type, vertices, nullptr);
-    } else {
-        BindSingleStream(type, vertices, vertexBuffer);
-    }
-
     if (!indices && indexBuffer) indices = AsBuffer(indexBuffer)->data;
-    if (indices) {
-        glDrawElements(Primitive(primitive), static_cast<GLsizei>(count), GL_UNSIGNED_SHORT, indices);
-    } else {
-        glDrawArrays(Primitive(primitive), 0, static_cast<GLsizei>(count));
-    }
-    UnbindSingleStream(type);
-}
-
-void DrawMultiStream(const void* type, const StreamEntry* entries, unsigned entryCount, const void* indices,
-                     const Jet::StaticBuffer* indexBuffer, unsigned count, int primitive)
-{
-    if (!type || !entries || !count) return;
-    const unsigned streams = StreamCount(type);
-    const auto* list = StreamList(type);
-    if (!list) return;
-    const unsigned use = streams < entryCount ? streams : entryCount;
-    for (unsigned s = 0; s < use; ++s) {
-        const void* const data = StreamData(entries[s]);
-        if (!data) continue;
-        for (unsigned i = 0; i < list[s].count; ++i) {
-            const auto& item = list[s].items[i];
-            if (item.type >= 15 && item.type <= 22) SetActiveUnit(item.type - 15);
-            EnableItem(item, static_cast<const unsigned char*>(data), list[s].stride);
-        }
-    }
-    if (!indices && indexBuffer) indices = AsBuffer(indexBuffer)->data;
-    if (indices) {
-        glDrawElements(Primitive(primitive), static_cast<GLsizei>(count), GL_UNSIGNED_SHORT, indices);
-    } else {
-        glDrawArrays(Primitive(primitive), 0, static_cast<GLsizei>(count));
-    }
-    for (unsigned s = 0; s < use; ++s)
-        for (unsigned i = 0; i < list[s].count; ++i) DisableItems(list[s].items[i]);
-    SetActiveUnit(0);
+    if (count && indices && BindStreams(self, type, &stream, 1))
+        glDrawElements(Primitive(primitive), count, GL_UNSIGNED_SHORT, indices);
 }
 
 // ---- display descriptor ---------------------------------------------------------------------
@@ -593,15 +570,9 @@ void ApplyDefaults(void* self)
     glMatrixMode(GL_PROJECTION);
     glLoadIdentity();
     glMatrixMode(GL_MODELVIEW);
-    glLightModeli(GL_LIGHT_MODEL_LOCAL_VIEWER, 0);
-    glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
-    if (GL::ext.ActiveTexture) {
-        for (int unit = 0; unit < g_state.maxTextureUnits; ++unit) {
-            SetActiveUnit(unit);
-            glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
-        }
-        SetActiveUnit(0);
-    }
+    const GLfloat black[4]{};
+    glLightfv(GL_LIGHT0, GL_DIFFUSE, black);
+    glLightfv(GL_LIGHT0, GL_SPECULAR, black);
 }
 
 // ---- vtable slots ----------------------------------------------------------------------------
@@ -623,15 +594,27 @@ extern "C" void __cdecl SlotShutdown(void* self)
 {
     if (g_state.shutdown) return;
     g_state.shutdown = true;
+    if (Field<void*>(self, 0xf38)) static_cast<Jet::Display*>(self)->SetRenderTarget(nullptr, 0);
     if (g_state.initialized) {
         if (auto fn = BaseShutdown()) fn(self);
     }
+    GL::ReleaseContext(self);
     if (auto* iface = Interface(self)) {
         iface->Destroy();
         delete iface;
         Field<void*>(self, 0xf00) = nullptr;
         g_state.iface = nullptr;
     }
+}
+
+bool InitializeDevice(void* self)
+{
+    if (g_state.initialized) return true;
+    auto init = InitializeState();
+    if (!init || !GL::InitializeContext(self)) return false;
+    auto* context = Field<void*>(self, 0x58);
+    g_state.initialized = init(self, context, true, true, g_state.options);
+    return g_state.initialized;
 }
 
 extern "C" bool __cdecl SlotOpen(void* self, const void* options, bool select)
@@ -642,12 +625,7 @@ extern "C" bool __cdecl SlotOpen(void* self, const void* options, bool select)
     if (!opened) return false;
     if (!EnsureInterface(self)) return false;
     // Display::Open creates the host window after PreOpen; initialize after it exists.
-    if (!g_state.initialized) {
-        Field<int>(self, 0x50) = 8;  // hardware lights the base class may use
-        auto* context = Field<void*>(self, 0x58);
-        if (auto init = InitializeState()) init(self, context, true, false, g_state.options);
-        g_state.initialized = true;
-    }
+    if (!InitializeDevice(self)) return false;
     ApplyDefaults(self);
     return true;
 }
@@ -655,11 +633,7 @@ extern "C" bool __cdecl SlotOpen(void* self, const void* options, bool select)
 extern "C" void __cdecl SlotBeginFrame(void* self, float delta)
 {
     if (auto fn = BaseBeginFrame()) fn(self, delta);
-    if (auto* iface = Interface(self)) {
-        iface->MakeCurrent();
-        glDisable(GL_SCISSOR_TEST);
-        glDisable(GL_DEPTH_TEST);
-    }
+    if (auto* iface = Interface(self)) iface->MakeCurrent();
     g_state.inFrame = true;
     ++g_state.frame;
 }
@@ -677,11 +651,12 @@ extern "C" void __cdecl SlotEndFrame(void* self, float delta)
 extern "C" const char* __cdecl SlotName(void*) { return "OpenGL"; }
 extern "C" const char* __cdecl SlotApi(void*) { return "OpenGL"; }
 
-extern "C" unsigned char __cdecl SlotExtension(void*, int id)
+extern "C" unsigned char __cdecl SlotExtension(void* self, int id)
 {
     switch (id) {
     case 0: return 1;  // D_MULTI_TEXTURE
-    case 1: case 2: case 3: case 4: return 0;  // combiners are not advertised
+    case 1: case 4: return Field<bool>(self, 0xf3d);
+    case 2: case 3: return Field<bool>(self, 0xf3e);
     case 5: return GL::ext.GenerateMipmap != nullptr;  // D_AUTOMIP
     case 6: case 7: return 0;  // alpha to coverage
     case 8: return 0;  // render to texture
@@ -696,7 +671,7 @@ extern "C" unsigned char __cdecl SlotExtension(void*, int id)
     case 17: case 18: case 19: case 20: case 21: case 22: case 23: case 24: case 25: return 0;
     case 26: return 1;  // sphere mapping
     case 27: return 1;  // cube mapping
-    case 28: return 0;  // dot3 bump
+    case 28: return Field<bool>(self, 0xf58);
     case 29: return 0;  // hardware vertex processing
     case 30: return 0;  // vertex buffers (client arrays are used)
     case 31: return 0;  // concurrent contexts
@@ -758,12 +733,9 @@ extern "C" void __cdecl SlotScissorMode(void*, bool on)
 extern "C" void __cdecl SlotMask(void*, int kind, unsigned value)
 {
     if (kind == 1) {
-        glColorMask((value & 0x00ff0000u) != 0, (value & 0x0000ff00u) != 0, (value & 0x000000ffu) != 0,
-                    (value & 0xff000000u) != 0);
+        glColorMask(value & 1, (value >> 1) & 1, (value >> 2) & 1, (value >> 3) & 1);
     } else if (kind == 2) {
         glDepthMask(value != 0);
-        // RenderSystem's layer code disables the overlay depth test through this shared slot.
-        if (!value) glDisable(GL_DEPTH_TEST);
     }
 }
 
@@ -877,9 +849,9 @@ extern "C" void __cdecl SlotLighting(void*, bool on)
     else glDisable(GL_LIGHTING);
 }
 
-extern "C" void __cdecl SlotSeparateSpecular(void*, bool on)
+extern "C" void __cdecl SlotSeparateSpecular(void* self, bool on)
 {
-    if (!GL::IsSupported("GL_EXT_separate_specular_color")) return;
+    if (!Field<bool>(self, 0xf1e)) return;
     glLightModeli(kLightModelColorControl, on ? kSeparateSpecularColor : kSingleColor);
 }
 
@@ -925,109 +897,71 @@ extern "C" void __cdecl SlotColorMaterial(void*, int mode)
     case 5: face = GL_AMBIENT_AND_DIFFUSE; break;
     default: break;
     }
-    glEnable(GL_COLOR_MATERIAL);
     glColorMaterial(GL_FRONT_AND_BACK, face);
+    glEnable(GL_COLOR_MATERIAL);
 }
 
-extern "C" void __cdecl SlotTextureMode(void*, bool on)
+bool UpdateColor(Jet::Color& old, const Jet::Color& color)
 {
-    if (on) {
-        glEnable(GL_TEXTURE_2D);
-    } else {
-        glDisable(GL_TEXTURE_2D);
-    }
+    if (old.r == color.r && old.g == color.g && old.b == color.b && old.a == color.a) return false;
+    old = color;
+    return true;
 }
 
-extern "C" void __cdecl SlotSetTexture(void*, int stage)
+extern "C" void __cdecl SlotMaterial(void* self, const Jet::DisplayMaterial* material)
 {
-    if (stage < 0) stage = 0;
-    if (stage >= g_state.maxTextureUnits) stage = g_state.maxTextureUnits - 1;
-    g_state.currentUnit = stage;
-    SetActiveUnit(stage);
+    auto& cache = Field<Jet::DisplayMaterial>(Field<void*>(self, 0x54), 0x260);
+    if (UpdateColor(cache.ambient, material->ambient)) glMaterialfv(GL_FRONT, GL_AMBIENT, &material->ambient.r);
+    if (UpdateColor(cache.diffuse, material->diffuse)) glMaterialfv(GL_FRONT, GL_DIFFUSE, &material->diffuse.r);
+    if (UpdateColor(cache.specular, material->specular)) glMaterialfv(GL_FRONT, GL_SPECULAR, &material->specular.r);
+    if (UpdateColor(cache.emissive, material->emissive)) glMaterialfv(GL_FRONT, GL_EMISSION, &material->emissive.r);
+    const float power = material->power < 0 ? 0 : material->power > 128 ? 128 : material->power;
+    if (cache.power != power) glMaterialf(GL_FRONT, GL_SHININESS, cache.power = power);
 }
 
-extern "C" void __cdecl SlotTextureCube(void*, int stage)
+extern "C" void __cdecl SlotLightMode(void* self, int index, bool on)
 {
-    if (stage < 0) stage = 0;
-    if (stage >= g_state.maxTextureUnits) stage = g_state.maxTextureUnits - 1;
-    SetActiveUnit(stage);
-}
-
-extern "C" void __cdecl SlotProjectedTexture(void* self, int stage, bool on, bool useAlpha)
-{
-    (void)self;
-    (void)useAlpha;
-    if (stage < 0 || stage >= g_state.maxTextureUnits) return;
-    SetActiveUnit(stage);
-    if (!on) {
-        glDisable(GL_TEXTURE_GEN_S);
-        glDisable(GL_TEXTURE_GEN_T);
-        glDisable(GL_TEXTURE_GEN_R);
-        glDisable(GL_TEXTURE_GEN_Q);
-        return;
-    }
-    const GLfloat planeS[4]{1.0f, 0.0f, 0.0f, 0.0f};
-    const GLfloat planeT[4]{0.0f, 1.0f, 0.0f, 0.0f};
-    glTexGeni(GL_S, GL_TEXTURE_GEN_MODE, GL_OBJECT_LINEAR);
-    glTexGeni(GL_T, GL_TEXTURE_GEN_MODE, GL_OBJECT_LINEAR);
-    glTexGenfv(GL_S, GL_OBJECT_PLANE, planeS);
-    glTexGenfv(GL_T, GL_OBJECT_PLANE, planeT);
-    glEnable(GL_TEXTURE_GEN_S);
-    glEnable(GL_TEXTURE_GEN_T);
-}
-
-extern "C" void __cdecl SlotTexCoordGen(void* self, int stage, int mode, unsigned coordinates)
-{
-    SlotProjectedTexture(self, stage, mode != 0 && coordinates != 0, false);
-}
-
-extern "C" void __cdecl SlotMaterial(void*, const Jet::DisplayMaterial* material)
-{
-    if (!material) return;
-    const GLfloat ambient[4]{material->ambient.r, material->ambient.g, material->ambient.b, material->ambient.a};
-    const GLfloat diffuse[4]{material->diffuse.r, material->diffuse.g, material->diffuse.b, material->diffuse.a};
-    const GLfloat specular[4]{material->specular.r, material->specular.g, material->specular.b, material->specular.a};
-    const GLfloat emissive[4]{material->emissive.r, material->emissive.g, material->emissive.b, material->emissive.a};
-    glMaterialfv(GL_FRONT_AND_BACK, GL_AMBIENT, ambient);
-    glMaterialfv(GL_FRONT_AND_BACK, GL_DIFFUSE, diffuse);
-    glMaterialfv(GL_FRONT_AND_BACK, GL_SPECULAR, specular);
-    glMaterialfv(GL_FRONT_AND_BACK, GL_EMISSION, emissive);
-    glMaterialf(GL_FRONT_AND_BACK, GL_SHININESS, material->power);
-}
-
-extern "C" void __cdecl SlotLightMode(void*, int index, bool on)
-{
-    if (index < 0 || index >= 8) return;
+    if (index < 0 || index >= Field<int>(self, 0x50)) return;
     const GLenum light = GL_LIGHT0 + index;
     if (on) glEnable(light);
     else glDisable(light);
 }
 
-extern "C" void __cdecl SlotLightState(void*, int index, const Jet::DisplayLight* light)
+extern "C" void __cdecl SlotLightState(void* self, int index, const Jet::DisplayLight* light)
 {
-    if (!light || index < 0 || index >= 8) return;
+    if (!light || index < 0 || index >= Field<int>(self, 0x50)) return;
     const GLenum id = GL_LIGHT0 + index;
-    const GLfloat ambient[4]{light->GetAmbient().r, light->GetAmbient().g, light->GetAmbient().b, light->GetAmbient().a};
-    const GLfloat diffuse[4]{light->GetDiffuse().r, light->GetDiffuse().g, light->GetDiffuse().b, light->GetDiffuse().a};
-    const GLfloat specular[4]{light->GetSpecular().r, light->GetSpecular().g, light->GetSpecular().b,
-                              light->GetSpecular().a};
-    glLightfv(id, GL_AMBIENT, ambient);
-    glLightfv(id, GL_DIFFUSE, diffuse);
-    glLightfv(id, GL_SPECULAR, specular);
-    glLightf(id, GL_CONSTANT_ATTENUATION, light->GetConstantAttenuation());
-    glLightf(id, GL_LINEAR_ATTENUATION, light->GetLinearAttenuation());
-    glLightf(id, GL_QUADRATIC_ATTENUATION, light->GetQuadraticAttenuation());
-    glLightf(id, GL_SPOT_EXPONENT, light->GetSpotExponent());
-    glLightf(id, GL_SPOT_CUTOFF, light->GetSpotCutoff());
-    // DisplayLight carries no position: Render3DCore light subclasses provide one to the retail backend.
-    // The local backend uses a camera-space head light, which keeps every lit surface visible.
-    const GLfloat position[4]{0.0f, 0.0f, 1.0f, 0.0f};
-    glLightfv(id, GL_POSITION, position);
+    auto* cache = Field<unsigned char*>(Field<void*>(self, 0x54), 0x2b8) + index * 0x48;
+    glLightfv(id, GL_AMBIENT, &light->GetAmbient().r);
+    if (UpdateColor(Field<Jet::Color>(cache, 0x10), light->GetDiffuse()))
+        glLightfv(id, GL_DIFFUSE, &light->GetDiffuse().r);
+    if (UpdateColor(Field<Jet::Color>(cache, 0x20), light->GetSpecular()))
+        glLightfv(id, GL_SPECULAR, &light->GetSpecular().r);
+    if (light->GetLightType() == 3) {
+        const auto* d = Jet::VCall<const float*>(light, 0x14);
+        const GLfloat position[]{-0.0f - d[0], -0.0f - d[1], -0.0f - d[2], 0};
+        glLightfv(id, GL_POSITION, position);
+    } else {
+        const auto* p = Jet::VCall<const float*>(light, 0x0c);
+        const GLfloat position[]{p[0], p[1], p[2], 1};
+        glLightfv(id, GL_POSITION, position);
+        glLightfv(id, GL_SPOT_DIRECTION, Jet::VCall<const float*>(light, 0x14));
+    }
+    const auto set = [=](unsigned offset, GLenum param, float value) {
+        auto& last = Field<float>(cache, offset);
+        if (last != value) glLightf(id, param, last = value);
+    };
+    set(0x30, GL_CONSTANT_ATTENUATION, light->GetConstantAttenuation());
+    set(0x34, GL_LINEAR_ATTENUATION, light->GetLinearAttenuation());
+    set(0x38, GL_QUADRATIC_ATTENUATION, light->GetQuadraticAttenuation());
+    set(0x3c, GL_SPOT_EXPONENT, light->GetSpotExponent());
+    set(0x40, GL_SPOT_CUTOFF, light->GetSpotCutoff());
 }
 
-extern "C" void __cdecl SlotLightingUpdate(void*, const Jet::Matrix4*)
+extern "C" void __cdecl SlotLightingUpdate(void*, const Jet::Matrix4* view) { glLoadMatrixf(view->m); }
+extern "C" void __cdecl SlotEndLightingUpdate(void* self)
 {
-    // Light positions are camera-space in this backend; nothing to transform.
+    glLoadMatrixf(Field<Jet::Matrix4>(Field<void*>(self, 0x54), 0x1dc).m);
 }
 
 extern "C" void __cdecl SlotGlobalAmbient(void*, const Jet::Color* color)
@@ -1066,64 +1000,37 @@ extern "C" void __cdecl SlotMatrixIdentity(void* self)
     }
 }
 
-extern "C" void __cdecl SlotLoadModelView(void*, const Jet::Matrix4* matrix)
+extern "C" void __cdecl SlotLoadModelView(void* self, const Jet::Matrix4* matrix)
 {
     if (!matrix) return;
     SetMatrixMode(GL_MODELVIEW);
     glLoadMatrixf(matrix->m);
+    GL::CopyMatrix(Field<Jet::Matrix4>(Field<void*>(self, 0x54), 0x1dc), *matrix);
 }
 
-extern "C" void __cdecl SlotMatrixLoadIdentity(void*, int mode)
+extern "C" void __cdecl SlotMatrixLoad(void* self, unsigned mode, const Jet::Matrix4* matrix)
 {
-    const GLenum target = mode == 1 ? GL_PROJECTION : mode >= 2 ? kTexture0 + (mode - 2) : GL_MODELVIEW;
-    SetMatrixMode(target);
-    glLoadIdentity();
-}
-
-extern "C" void __cdecl SlotMatrixLoad(void*, int mode, const Jet::Matrix4* matrix)
-{
-    if (!matrix) return;
-    const GLenum target = mode == 1 ? GL_PROJECTION : mode >= 2 ? kTexture0 + (mode - 2) : GL_MODELVIEW;
-    SetMatrixMode(target);
+    // Index 1 is MODELVIEW1_ARB, not the projection matrix.
+    glMatrixMode(mode ? 0x850a : GL_MODELVIEW);
     glLoadMatrixf(matrix->m);
+    GL::CopyMatrix(Field<Jet::Matrix4>(Field<void*>(self, 0x54), 0x1dc + 64 * mode), *matrix);
+    glMatrixMode(GL_MODELVIEW);
 }
 
-extern "C" void __cdecl SlotLoadMatrix(void*, const Jet::Matrix4* matrix)
+extern "C" void __cdecl SlotMatrixLoadIdentity(void* self, unsigned mode)
 {
-    if (matrix) glLoadMatrixf(matrix->m);
+    constexpr Jet::Matrix4 identity{{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}};
+    SlotMatrixLoad(self, mode, &identity);
 }
 
-extern "C" void __cdecl SlotLoadMatrixIndexed(void*, int, const Jet::Matrix4* matrix)
-{
-    if (matrix) glLoadMatrixf(matrix->m);
-}
-
-// 0x64/0x68/0x70/0x7c are getters used by VertexProgramBasic to fill its constants. They must copy the display's
-// matrix into the caller's buffer, never load that (often uninitialised) buffer into GL.
 extern "C" void __cdecl SlotGetProjection(void*, float* out)
 {
     if (out) glGetFloatv(GL_PROJECTION_MATRIX, out);
 }
 
-extern "C" void __cdecl SlotGetModelView(void*, float* out)
+extern "C" void __cdecl SlotGetMatrixIndexed(void* self, unsigned index, Jet::Matrix4* out)
 {
-    if (out) glGetFloatv(GL_MODELVIEW_MATRIX, out);
-}
-
-extern "C" void __cdecl SlotGetMatrixIndexed(void*, int index, float* out)
-{
-    if (!out) return;
-    if (index == 0) {
-        glGetFloatv(GL_MODELVIEW_MATRIX, out);
-        return;
-    }
-    for (int i = 0; i < 16; ++i) out[i] = (i % 5 == 0) ? 1.0f : 0.0f;
-}
-
-extern "C" void __cdecl SlotGetLightMatrix(void*, int, float* out)
-{
-    if (!out) return;
-    for (int i = 0; i < 16; ++i) out[i] = (i % 5 == 0) ? 1.0f : 0.0f;
+    GL::CopyMatrix(*out, Field<Jet::Matrix4>(Field<void*>(self, 0x54), 0x1dc + 64 * index));
 }
 
 // 0x6c: Display::LoadProjectionMatrix(const Matrix4&) - a whole projection matrix, not the extents of 0x180.
@@ -1176,84 +1083,71 @@ extern "C" void __cdecl SlotLoadProjection(void*, const Jet::Matrix4* matrix)
     SetMatrixMode(GL_MODELVIEW);
 }
 
-// 0x74: Display's texture matrix setter (retail vf29): switch to the unit, load its GL texture matrix,
-// then restore MODELVIEW. A stale texture matrix otherwise samples UI gradients at the wrong place.
-extern "C" void __cdecl SlotSetTextureMatrix(void*, int unit, const Jet::Matrix4* matrix)
-{
-    if (!matrix) return;
-    if (unit < 0) unit = 0;
-    if (unit >= g_state.maxTextureUnits) unit = g_state.maxTextureUnits - 1;
-    SetActiveUnit(unit);
-    SetMatrixMode(GL_TEXTURE);
-    glLoadMatrixf(matrix->m);
-    SetMatrixMode(GL_MODELVIEW);
-}
-
-extern "C" void __cdecl SlotGetTextureMatrix(void*, int unit, float* out)
-{
-    if (!out) return;
-    if (unit < 0) unit = 0;
-    if (unit >= g_state.maxTextureUnits) unit = g_state.maxTextureUnits - 1;
-    SetActiveUnit(unit);
-    glGetFloatv(GL_TEXTURE_MATRIX, out);
-}
-
-extern "C" void __cdecl SlotMatrixMode(void* self, int mode)
-{
-    (void)self;
-    (void)mode;
-}
-
 extern "C" void* __cdecl SlotCreateTexture(void* self)
 {
     return new Jet::DisplayTextureOpenGL(static_cast<Jet::Display*>(self));
 }
 
-extern "C" void __cdecl SlotDrawUser(void* self, void* type, int primitive, int, const void* vertices, int count)
+extern "C" void __cdecl SlotDrawUser(void* self, const VertexType* type, int primitive, int,
+                                     const void* vertices, int count)
 {
-    (void)self;
-    if (!type || count <= 0) return;
-    BindSingleStream(type, vertices, nullptr);
-    glDrawArrays(Primitive(primitive), 0, count);
-    UnbindSingleStream(type);
+    const StreamEntry entry{vertices};
+    if (count > 0 && BindStreams(self, type, &entry, 1)) glDrawArrays(Primitive(primitive), 0, count);
 }
 
-extern "C" void __cdecl SlotDrawBuffers(void*, const Jet::VertexType* type, int primitive, int,
+extern "C" void __cdecl SlotDrawBuffers(void* self, const VertexType* type, int primitive, int,
                                         const RoglStaticBuffer* vertices, unsigned, unsigned,
                                         const RoglStaticBuffer* indices, unsigned count, unsigned first,
                                         unsigned byteOffset)
 {
     if (!vertices || !vertices->data || !indices) return;
     const void* start = indices->IndexRange(first, count, byteOffset);
-    if (start) DrawElementBatch(type, nullptr, vertices, start, nullptr, count, primitive);
+    if (start) DrawElementBatch(self, type, {nullptr, vertices}, start, nullptr, count, primitive);
 }
 
-extern "C" void __cdecl SlotDrawStatic(void* self, void* type, int primitive, int, const void* vertices, int,
-                                       const void* indices, int count, void* vertexBuffer, int, void* indexBuffer, int)
+extern "C" void __cdecl SlotDrawStatic(void* self, const VertexType* type, int primitive, int, const void* vertices,
+                                       int, const void* indices, unsigned count, const Jet::StaticBuffer* vertexBuffer,
+                                       int, const Jet::StaticBuffer* indexBuffer, int)
 {
-    (void)self;
-    if (glIsEnabled(GL_DEPTH_TEST) && glIsEnabled(GL_ALPHA_TEST)) glDisable(GL_BLEND);
-    DrawElementBatch(type, vertices, static_cast<const Jet::StaticBuffer*>(vertexBuffer), indices,
-                     static_cast<const Jet::StaticBuffer*>(indexBuffer), static_cast<unsigned>(count), primitive);
+    DrawElementBatch(self, type, {vertices, vertexBuffer}, indices, indexBuffer, count, primitive);
 }
 
-extern "C" void __cdecl SlotDrawDynamic(void* self, void* type, int primitive, int, const void* vertices, int,
-                                        const void* indices, int count)
+extern "C" void __cdecl SlotDrawDynamic(void* self, const VertexType* type, int primitive, int, const void* vertices,
+                                        int, const void* indices, unsigned count)
 {
-    (void)self;
-    DrawElementBatch(type, vertices, nullptr, indices, nullptr, static_cast<unsigned>(count), primitive);
+    DrawElementBatch(self, type, {vertices}, indices, nullptr, count, primitive);
 }
 
-extern "C" void __cdecl SlotDrawMulti(void* self, void* type, int primitive, int, const StreamEntry* entries, int,
-                                      const void* indices, const Jet::StaticBuffer* indexBuffer, int, int count, int)
+extern "C" void __cdecl SlotDrawMulti(void* self, const VertexType* type, int primitive, int,
+                                      const StreamEntry* entries, int, const void* indices,
+                                      const Jet::StaticBuffer* indexBuffer, unsigned count, int)
 {
-    (void)self;
-    DrawMultiStream(type, entries, StreamCount(type), indices, indexBuffer, static_cast<unsigned>(count), primitive);
+    if (!indices && indexBuffer) indices = AsBuffer(indexBuffer)->data;
+    if (type && count && indices && BindStreams(self, type, entries, type->GetNumStreams()))
+        glDrawElements(Primitive(primitive), count, GL_UNSIGNED_SHORT, indices);
 }
 
-extern "C" void __cdecl SlotDrawArrays(void* self, void* type, int primitive, int, const void* vertices, int count)
+extern "C" bool __cdecl SlotSetupPass(void* self, const VertexType* type, const StreamEntry* entries, int,
+                                      const Jet::StaticBuffer* buffer, const void* indices, unsigned count, int)
 {
-    SlotDrawUser(self, type, primitive, 0, vertices, count);
+    if (!indices && buffer) indices = AsBuffer(buffer)->data;
+    if (!type || !indices || !BindStreams(self, type, entries, type->GetNumStreams())) return false;
+    Field<unsigned>(self, 0xf6c) = count;
+    Field<const void*>(self, 0xf70) = indices;
+    Field<const Jet::StaticBuffer*>(self, 0xf98) = entries[0].buffer;
+    return true;
+}
+
+extern "C" void __cdecl SlotDrawPass(void* self, int primitive, int)
+{
+    glDrawElements(Primitive(primitive), Field<unsigned>(self, 0xf6c), GL_UNSIGNED_SHORT,
+                   Field<const void*>(self, 0xf70));
+}
+
+extern "C" bool __cdecl SlotEndPass(void* self)
+{
+    Field<const Jet::StaticBuffer*>(self, 0xf98) = nullptr;
+    return true;
 }
 
 extern "C" bool __cdecl SlotReadColor(void*, const Jet::Rect* area, void* destination)
@@ -1315,15 +1209,7 @@ extern "C" bool __cdecl SlotFinishVideoMode(void* self, const void*)
 {
     auto* iface = EnsureInterface(self);
     if (!iface) { return false; }
-    GL::LoadExtensions();
-    g_state.maxTextureUnits = MaxTextureUnits();
-    g_state.maxAnisotropy = static_cast<int>(SlotMaxAnisotropy(self));
-    if (!g_state.initialized) {
-        Field<int>(self, 0x50) = 8;
-        auto* context = Field<void*>(self, 0x58);
-        if (auto init = InitializeState()) init(self, context, true, false, g_state.options);
-        g_state.initialized = true;
-    }
+    if (!InitializeDevice(self)) return false;
     Jet::InitializeBufferManager(self);
     ApplyDefaults(self);
     return true;
@@ -1433,7 +1319,7 @@ void BuildTables()
     g_vtable[0x28 / 4] = reinterpret_cast<void*>(&SlotMaxAnisotropy);
     g_vtable[0x30 / 4] = reinterpret_cast<void*>(&SlotShutdown);
     g_vtable[0x34 / 4] = reinterpret_cast<void*>(&SlotOpen);
-    g_vtable[0x38 / 4] = reinterpret_cast<void*>(&SlotVoid);
+    g_vtable[0x38 / 4] = reinterpret_cast<void*>(&SlotVertexFormat);
     g_vtable[0x3c / 4] = reinterpret_cast<void*>(&SlotVoid);
     g_vtable[0x40 / 4] = reinterpret_cast<void*>(&SlotVoid);
     g_vtable[0x44 / 4] = reinterpret_cast<void*>(&SlotBeginFrame);
@@ -1442,18 +1328,16 @@ void BuildTables()
     g_vtable[0x54 / 4] = reinterpret_cast<void*>(&SlotLoadModelView);
     g_vtable[0x58 / 4] = reinterpret_cast<void*>(&SlotMatrixLoadIdentity);
     g_vtable[0x5c / 4] = reinterpret_cast<void*>(&SlotMatrixLoad);
-    g_vtable[0x64 / 4] = reinterpret_cast<void*>(&SlotGetProjection);
+    g_vtable[0x64 / 4] = reinterpret_cast<void*>(&SlotVoid);
     g_vtable[0x68 / 4] = reinterpret_cast<void*>(&SlotGetMatrixIndexed);
     g_vtable[0x6c / 4] = reinterpret_cast<void*>(&SlotLoadProjectionMatrix);
     g_vtable[0x70 / 4] = reinterpret_cast<void*>(&SlotGetProjection);
-    g_vtable[0x74 / 4] = reinterpret_cast<void*>(&SlotSetTextureMatrix);
-    g_vtable[0x7c / 4] = reinterpret_cast<void*>(&SlotGetTextureMatrix);
+    GL::InstallTextureSlots(g_vtable);
     g_vtable[0x80 / 4] = reinterpret_cast<void*>(&SlotTexelOffset);
     g_vtable[0x88 / 4] = reinterpret_cast<void*>(&SlotZero);
     g_vtable[0x8c / 4] = reinterpret_cast<void*>(&SlotCapability);
+    g_vtable[0x94 / 4] = reinterpret_cast<void*>(&SlotEndLightingUpdate);
     g_vtable[0x98 / 4] = reinterpret_cast<void*>(&SlotCreateTexture);
-    g_vtable[0xa0 / 4] = reinterpret_cast<void*>(&SlotSetTexture);
-    g_vtable[0xa4 / 4] = reinterpret_cast<void*>(&SlotTextureCube);
     g_vtable[0xd0 / 4] = reinterpret_cast<void*>(&SlotClear);
     g_vtable[0xd4 / 4] = reinterpret_cast<void*>(&SlotReadColor);
     g_vtable[0xd8 / 4] = reinterpret_cast<void*>(&SlotReadDepth);
@@ -1463,6 +1347,9 @@ void BuildTables()
     g_vtable[0xec / 4] = reinterpret_cast<void*>(&SlotDrawStatic);
     g_vtable[0xf0 / 4] = reinterpret_cast<void*>(&SlotDrawDynamic);
     g_vtable[0xf4 / 4] = reinterpret_cast<void*>(&SlotDrawMulti);
+    g_vtable[0xf8 / 4] = reinterpret_cast<void*>(&SlotDrawPass);
+    g_vtable[0xfc / 4] = reinterpret_cast<void*>(&SlotSetupPass);
+    g_vtable[0x100 / 4] = reinterpret_cast<void*>(&SlotEndPass);
     g_vtable[0x104 / 4] = reinterpret_cast<void*>(&SlotAllocStaticVertex);
     g_vtable[0x108 / 4] = reinterpret_cast<void*>(&SlotAllocStaticIndex);
     g_vtable[0x114 / 4] = reinterpret_cast<void*>(&SlotZero);
@@ -1492,7 +1379,7 @@ void BuildTables()
     g_vtable[0x1c4 / 4] = reinterpret_cast<void*>(&SlotStencilFunction);
     g_vtable[0x1c8 / 4] = reinterpret_cast<void*>(&SlotStencilOperation);
     g_vtable[0x1cc / 4] = reinterpret_cast<void*>(&SlotStencilSetup);
-    g_vtable[0x1d0 / 4] = reinterpret_cast<void*>(&SlotVoid);
+    g_vtable[0x1d0 / 4] = reinterpret_cast<void*>(&Jet::DisplayTextureOpenGL::SetRenderTarget);
     g_vtable[0x1d4 / 4] = reinterpret_cast<void*>(&SlotVoid);
     g_vtable[0x1d8 / 4] = reinterpret_cast<void*>(&SlotCullMode);
     g_vtable[0x1dc / 4] = reinterpret_cast<void*>(&SlotBlendFunction);
@@ -1509,8 +1396,6 @@ void BuildTables()
     g_vtable[0x208 / 4] = reinterpret_cast<void*>(&SlotFogColor);
     g_vtable[0x20c / 4] = reinterpret_cast<void*>(&SlotColorMaterial);
     g_vtable[0x210 / 4] = reinterpret_cast<void*>(&SlotVoid);
-    g_vtable[0x214 / 4] = reinterpret_cast<void*>(&SlotTextureMode);
-    g_vtable[0x218 / 4] = reinterpret_cast<void*>(&SlotProjectedTexture);
     g_vtable[0x21c / 4] = reinterpret_cast<void*>(&SlotMaterial);
     g_vtable[0x220 / 4] = reinterpret_cast<void*>(&SlotCreateVertexType);
     g_vtable[0x224 / 4] = reinterpret_cast<void*>(&SlotLightMode);
@@ -1520,7 +1405,6 @@ void BuildTables()
     g_vtable[0x234 / 4] = reinterpret_cast<void*>(&SlotPolygonOffset);
     g_vtable[0x238 / 4] = reinterpret_cast<void*>(&SlotPolygonOffsetMode);
     g_vtable[0x23c / 4] = reinterpret_cast<void*>(&SlotInitializeFormats);
-    g_vtable[0x240 / 4] = reinterpret_cast<void*>(&SlotTexCoordGen);
     g_vtable[0x244 / 4] = reinterpret_cast<void*>(&SlotPreOpen);
     g_vtable[0x248 / 4] = reinterpret_cast<void*>(&SlotSetupVideoFormat);
     g_vtable[0x24c / 4] = reinterpret_cast<void*>(&SlotResetVideoMode);
@@ -1558,11 +1442,29 @@ void __cdecl InitializeBufferManager(void* display)
     Field<void*>(display, 0x20c) = g_state.bufferManager;
 }
 
+void* GL::CreateState()
+{
+    auto* context = static_cast<unsigned char*>(Alloc::New(kContextSize));
+    std::memset(context, 0, kContextSize);
+    using Ctor = void*(__thiscall*)(void*);
+    static const auto make = Sym<Ctor>(RsModule(), "??0DisplayContext@Display@Jet@@QAE@XZ");
+    make(context);
+    ::new (context + 0x260) DisplayMaterial;
+    return context;
+}
+
+void GL::DestroyState(void* context)
+{
+    using Dtor = void(__thiscall*)(void*);
+    static const auto destroy = Sym<Dtor>(RsModule(), "??1DisplayContext@Display@Jet@@UAE@XZ");
+    destroy(context);
+    Alloc::Delete(context);
+}
+
 void* __cdecl CreateDisplayObject(bool xterm)
 {
     BuildTables();
     std::memset(&g_state, 0, sizeof g_state);
-    g_state.maxTextureUnits = 1;
 
     const int size = xterm ? kDisplayObjectSize : 0xfa8;
     const int vbase = xterm ? 0xfa0 : 0xf9c;
@@ -1585,15 +1487,10 @@ void* __cdecl CreateDisplayObject(bool xterm)
     Field<void*>(object, vbase + 4) = pluginTable;
     Field<unsigned>(object, vbase + 8) = 1;
 
-    auto* context = static_cast<unsigned char*>(Alloc::New(kContextSize));
-    if (context) {
-        std::memset(context, 0, kContextSize);
-        using CtxCtor = void*(__thiscall*)(void*);
-        if (auto make = Sym<CtxCtor>(RsModule(), "??0DisplayContext@Display@Jet@@QAE@XZ")) make(context);
-        Field<void*>(object, 0x54) = context;
-        Field<void*>(object, 0x58) = context;
-        Field<void*>(object, 0xf68) = context;
-    }
+    auto* context = GL::CreateState();
+    Field<void*>(object, 0x54) = context;
+    Field<void*>(object, 0x58) = context;
+    Field<void*>(object, 0xf68) = context;
 
     auto* descriptor = ::new (static_cast<void*>(object + kDescriptorOffset)) DisplayDescriptorOpenGL();
     auto* contextDescriptor = new ContextDescriptorOpenGLWGL();
@@ -1604,8 +1501,6 @@ void* __cdecl CreateDisplayObject(bool xterm)
     Field<float>(object, 0xf24) = 1.0f;
     Field<int>(object, 0x4c) = 0;
     Field<int>(object, 0x50) = 8;
-    Field<int>(object, 0x214) = 8;
-    Field<int>(object, 0x218) = 4;
     Field<unsigned char>(object, 0x294) = 1;
     Field<unsigned char>(object, 0x4a) = 1;
     Field<unsigned char>(object, 0x7a) = 1;
@@ -1623,17 +1518,7 @@ void __cdecl DestroyDisplayObject(void* display)
     g_state.destroyed = true;
     auto* object = static_cast<unsigned char*>(display);
 
-    if (!g_state.shutdown) {
-        g_state.shutdown = true;
-        if (g_state.initialized) {
-            if (auto shutdown = BaseShutdown()) shutdown(display);
-        }
-    }
-    if (auto* iface = Interface(display)) {
-        iface->Destroy();
-        delete iface;
-        Field<void*>(display, 0xf00) = nullptr;
-    }
+    SlotShutdown(display);
     auto* descriptor = reinterpret_cast<DisplayDescriptorOpenGL*>(object + kDescriptorOffset);
     auto* contextDescriptor = Field<ContextDescriptorOpenGL*>(descriptor, 0x1c);
     Field<ContextDescriptorOpenGL*>(descriptor, 0x1c) = nullptr;
@@ -1641,9 +1526,7 @@ void __cdecl DestroyDisplayObject(void* display)
     descriptor->~DisplayDescriptorOpenGL();
 
     if (void* context = Field<void*>(object, 0x58)) {
-        using CtxDtor = void(__thiscall*)(void*);
-        if (auto fn = Sym<CtxDtor>(RsModule(), "??1DisplayContext@Display@Jet@@UAE@XZ")) fn(context);
-        Alloc::Delete(context);
+        GL::DestroyState(context);
         Field<void*>(object, 0x54) = nullptr;
         Field<void*>(object, 0x58) = nullptr;
         Field<void*>(object, 0xf68) = nullptr;

@@ -66,6 +66,10 @@ void LoadExtensions()
     if (!ext.GenerateMipmap) Load(ext.GenerateMipmap, "glGenerateMipmapSGIS");
     Load(ext.ActiveTexture, "glActiveTextureARB");
     Load(ext.ClientActiveTexture, "glClientActiveTextureARB");
+    Load(ext.VertexAttribPointer, "glVertexAttribPointerARB");
+    Load(ext.EnableVertexAttribArray, "glEnableVertexAttribArrayARB");
+    Load(ext.DisableVertexAttribArray, "glDisableVertexAttribArrayARB");
+    Load(ext.SecondaryColorPointer, "glSecondaryColorPointerEXT");
     Load(ext.BlendEquation, "glBlendEquationEXT");
     Load(ext.StencilOpSeparate, "glStencilOpSeparateATI");
     Load(ext.StencilFuncSeparate, "glStencilFuncSeparateATI");
@@ -79,6 +83,8 @@ void LoadExtensions()
     Load(ext.DestroyPbuffer, "wglDestroyPbufferARB");
     Load(ext.BindTexImage, "wglBindTexImageARB");
     Load(ext.ReleaseTexImage, "wglReleaseTexImageARB");
+    Load(ext.SetPbufferAttrib, "wglSetPbufferAttribARB");
+    Load(ext.QueryPbuffer, "wglQueryPbufferARB");
     Load(ext.ChoosePixelFormatARB, "wglChoosePixelFormatARB");
     Load(ext.GetPixelFormatAttribivARB, "wglGetPixelFormatAttribivARB");
     Load(ext.GetExtensionsStringARB, "wglGetExtensionsStringARB");

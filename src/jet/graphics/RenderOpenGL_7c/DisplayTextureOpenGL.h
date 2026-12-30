@@ -61,6 +61,7 @@ public:
     void* __cdecl GetAPITexture() const override;
 
     PBufferContext* __cdecl GetRenderContext() const;
+    static void __cdecl SetRenderTarget(Display* display, DisplayTextureOpenGL* target, unsigned face);
 
 protected:
     DisplayOpenGL* __cdecl GetDisplay() const;
@@ -72,6 +73,7 @@ protected:
     void __cdecl UnbindRenderTexture(unsigned int unit) const;
     void __cdecl InitInstance(DisplayTextureOpenGL& to) const;
     void __cdecl SetBasicState() const;
+    void ReleaseImage() const;
 
     static bool anisotropySupport;
     static bool canAutoMip;
@@ -82,7 +84,7 @@ protected:
 public:
     // retail layout: DisplayTexture (0x38) + GL fields
     unsigned int apiTexture;      // +0x38
-    int renderContext;            // +0x3c
+    PBufferContext* renderContext; // +0x3c
     unsigned int firstLevel;      // +0x40
     TextureFilter minFilter;      // +0x44
     TextureFilter magFilter;      // +0x48

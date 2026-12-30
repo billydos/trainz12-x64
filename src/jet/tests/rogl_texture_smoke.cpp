@@ -5,6 +5,7 @@
 
 #include <jet/Bitmap.h>
 #include <jet/GfxLanguage.h>
+#include <jet/Render3DCoreLights.h>
 #include <jet/RenderSystem.h>
 #include <jet/VCall.h>
 
@@ -229,6 +230,213 @@ static bool CheckStaticBuffer(unsigned stride)
     return true;
 }
 
+static bool CheckTargets(Display* display)
+{
+    const HGLRC main = wglGetCurrentContext();
+    void* const state = GL::Field<void*>(display, 0x54);
+    DisplayTextureOpenGL direct(display), copy(display);
+    const auto create = [](DisplayTextureOpenGL& texture, bool shared) {
+        RenderTextureConstruct target(static_cast<TextureTarget>(shared ? 3 : 1), false, true, shared, nullptr);
+        const DisplayFormat format(DFORMAT_DEFAULT);
+        return texture.Create({8, 8}, format, {}, 1, {}, 1, 1, {}, {}, {}, {}, {}, {}, target);
+    };
+    {
+        DisplayTextureOpenGL unused(display);
+        if (!create(unused, false) || !unused.GetRenderContext()) return false;
+        const auto id = unused.apiTexture;
+        unused.Destroy();
+        if (unused.GetRenderContext() || glIsTexture(id) || wglGetCurrentContext() != main) return false;
+    }
+    if (!create(direct, false) || !create(copy, true)) {
+        std::printf("pbuffer creation failed: direct=%p copy=%p win32=%lu\n",
+                    direct.GetRenderContext(), copy.GetRenderContext(), GetLastError());
+        return false;
+    }
+    glClearColor(0, 0, 1, 1);
+    VCall<void>(display, 0x1ac, 1, 0xf);
+    glClear(GL_COLOR_BUFFER_BIT);
+    VCall<void>(display, 0x1ac, 1, 5);
+    GLboolean channels[4];
+    glGetBooleanv(GL_COLOR_WRITEMASK, channels);
+    VCall<void>(display, 0x1ac, 1, 0xf);
+    if (!channels[0] || channels[1] || !channels[2] || channels[3]) return false;
+    glEnable(GL_DEPTH_TEST);
+    VCall<void>(display, 0x1ac, 2, 0);
+    if (!glIsEnabled(GL_DEPTH_TEST)) return false;
+    VCall<void>(display, 0x1ac, 2, 1);
+    glDisable(GL_DEPTH_TEST);
+    display->SetRenderTarget(&direct, 0);
+    const auto first = wglGetCurrentContext();
+    const auto firstState = GL::Field<void*>(display, 0x54);
+    glClearColor(1, 0, 0, 1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    display->SetRenderTarget(&copy, 0);
+    const auto second = wglGetCurrentContext();
+    glClearColor(0, 1, 0, 1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    display->SetRenderTarget(nullptr, 0);
+    if (!first || !second || first == main || second == main || first == second || firstState == state ||
+        main != wglGetCurrentContext() || GL::Field<void*>(display, 0x54) != state) {
+        std::printf("pbuffer switch: main=%p first=%p second=%p returned=%p\n", main, first, second, wglGetCurrentContext());
+        return false;
+    }
+    unsigned char rgba[4]{};
+    glReadPixels(2, 2, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+    if (rgba[0] || rgba[1] || rgba[2] != 255) {
+        std::printf("main pixel: %u %u %u\n", rgba[0], rgba[1], rgba[2]);
+        return false;
+    }
+    auto solid = [](DisplayTextureOpenGL& texture, unsigned channel) {
+        if (!texture.Bind(0)) return false;
+        unsigned char pixels[8 * 8 * 4];
+        glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+        for (int i = 0; i < 8 * 8 * 4; i += 4)
+            for (unsigned c = 0; c < 3; ++c)
+                if (pixels[i + c] != (c == channel ? 255 : 0)) {
+                    std::printf("target %u pixel %d: %u %u %u, bound=%d glerr=%x\n", channel, i / 4,
+                                pixels[i], pixels[i + 1], pixels[i + 2], texture.bound61, glGetError());
+                    return false;
+                }
+        return true;
+    };
+    if (!solid(copy, 1) || !solid(direct, 0)) return false;
+    display->SetRenderTarget(&direct, 0);
+    const bool reused = GL::Field<void*>(display, 0x54) == firstState && wglGetCurrentContext() == first;
+    glClearColor(0, 0, 1, 1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    display->SetRenderTarget(nullptr, 0);
+    const bool blue = solid(direct, 2);
+    const GLenum error = glGetError();
+    if (!reused || !blue || error) std::printf("pbuffer reuse=%d blue=%d glerr=%x\n", reused, blue, error);
+    return reused && blue && !error;
+}
+
+static bool CheckLights(Display* display)
+{
+    const Matrix4 model{{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 3, 5, 7, 1}};
+    const Matrix4 view{{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, -1, 0, 1, 2, 3, 1}};
+    VCall<void>(display, 0x54, &model);
+    VCall<void>(display, 0x228, &view);
+    ParallelLight sun(DLIGHT_DEFAULT);
+    VCall<void>(display, 0x22c, 0, &sun);
+    GLfloat position[4];
+    glGetLightfv(GL_LIGHT0, GL_POSITION, position);
+    const auto* direction = VCall<const float*>(&sun, 0x14);
+    const bool parallel = position[0] == -direction[0] && position[1] == -direction[1] &&
+                          position[2] == direction[2] && position[3] == 0;
+    SpotLight spot;
+    VCall<void>(display, 0x22c, 1, &spot);
+    glGetLightfv(GL_LIGHT1, GL_POSITION, position);
+    const auto* point = VCall<const float*>(&spot, 0x0c);
+    const bool positional = position[0] == point[0] + 1 && position[1] == point[1] + 2 &&
+                            position[2] == 3 - point[2] && position[3] == 1;
+    VCall<void>(display, 0x94);
+    Matrix4 restored;
+    glGetFloatv(GL_MODELVIEW_MATRIX, restored.m);
+    VCall<void>(display, 0x50);
+    DisplayMaterial material;
+    material.power = 256;
+    VCall<void>(display, 0x21c, &material);
+    float power = 0;
+    glGetMaterialfv(GL_FRONT, GL_SHININESS, &power);
+    return parallel && positional && power == 128 && !std::memcmp(&model, &restored, sizeof model) &&
+           glGetError() == GL_NO_ERROR;
+}
+
+static bool CheckStages(Display* display)
+{
+    if (!VCall<bool>(display, 0x1c, 1) || display->GetMaxTextureCoordUnits() < 2) return false;
+    DisplayTextureOpenGL texture(display);
+    DisplayFormat format(DFORMAT_DEFAULT);
+    RenderTextureConstruct construct;
+    if (!texture.Create({2, 2}, format, {}, 1, {}, 1, 1, {}, {}, {}, {}, {}, {}, construct)) return false;
+    Bitmap bitmap({2, 2}, Bitmap::ARGB, nullptr);
+    for (int y = 0; y < 2; ++y) {
+        bitmap.Pixel({0, y}, PackedColor{0xffff0000u});
+        bitmap.Pixel({1, y}, PackedColor{0xff00ff00u});
+    }
+    if (!texture.Load(0, format, bitmap, 0)) return false;
+    VCall<void>(display, 0xac, true);
+    if (!texture.Bind(1) || !texture.Bind(0)) return false;
+    TextureArgs color, alpha;
+    char add[] = "COLOR ADD TEX COLOR PREV COLOR #";
+    char replace[] = "ALPHA REPLACE TEX ALPHA #";
+    if (!color.Decode(add) || !alpha.Decode(replace)) return false;
+    auto* stage = VCall<void*>(display, 0x11c, 1, &color, &alpha);
+    if (!stage) return false;
+    const auto builtin = [display](unsigned id) {
+        VCall<void>(display, 0x220, id);
+        return VCall<VertexType*>(display, 0x10c, id);
+    };
+    auto* pctt = builtin(35);
+    auto* terrain = builtin(64);
+    auto* split = builtin(98);
+    struct Pctt { float x, y, z; unsigned rgba; float u, v, s, t; };
+    constexpr Pctt vertices[]{{-1, -1, 0, ~0u, .25f, .5f, .75f, .5f}, {1, -1, 0, ~0u, .25f, .5f, .75f, .5f},
+                              {1, 1, 0, ~0u, .25f, .5f, .75f, .5f}, {-1, 1, 0, ~0u, .25f, .5f, .75f, .5f}};
+    const unsigned short elements[]{0, 1, 2};
+    auto pixel = [](int r, int g, int b) {
+        unsigned char rgba[4];
+        glReadPixels(4, 3, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+        return rgba[0] == r && rgba[1] == g && rgba[2] == b;
+    };
+    bool combined = true;
+    for (int pass = 0; pass < 2; ++pass) {
+        glClear(GL_COLOR_BUFFER_BIT);
+        VCall<void>(display, 0x128, stage);
+        VCall<void>(display, 0xe4, pctt, 5, 2, vertices, 4);
+        GLint unit = 0;
+        glGetIntegerv(0x84e0, &unit);
+        combined &= pixel(255, 255, 0) && unit == 0x84c0;
+        VCall<void>(display, 0x12c, 1);
+        VCall<void>(display, 0x12c, 0);
+        glClear(GL_COLOR_BUFFER_BIT);
+        VCall<void>(display, 0xf0, pctt, 3, 1, vertices, 4u, elements, 3u);
+        combined &= pixel(255, 0, 0);
+        if (!pass) combined &= texture.Bind(1) && texture.Bind(0);
+    }
+    VCall<void>(display, 0x124, stage);
+    const Matrix4 uv{{1, 0, 0, 0, 0, 2, 0, 0, 0, 0, 1, 0, .5f, 0, 0, 1}};
+    VCall<void>(display, 0x74, 1, &uv);
+    VCall<void>(display, 0x78, 0);
+    Matrix4 saved;
+    VCall<void>(display, 0x7c, 1, &saved);
+    GLint server = 0;
+    glGetIntegerv(0x84e0, &server);
+    const bool matrices = !std::memcmp(&uv, &saved, sizeof uv) && server == 0x84c0;
+    VCall<void>(display, 0x78, 1);
+    VCall<void>(display, 0xac, false);
+    // GeoStT1: normalized color at A4, position at +4, UV at A8. Both arrays must go away on SPCT.
+    struct Ground { unsigned rgba; float x, y, z, u, v; };
+    const Ground ground[]{{~0u, -1, -1, 0, 0, 0}, {~0u, 1, -1, 0, 1, 0}, {~0u, 0, 1, 0, 0, 1}};
+    VCall<void>(display, 0xf0, terrain, 3, 1, ground, 3u, elements, 3u);
+    const auto get = reinterpret_cast<void(APIENTRY*)(GLuint, GLenum, GLint*)>(wglGetProcAddress("glGetVertexAttribivARB"));
+    const auto attrib = [get](GLuint slot, GLenum key) {
+        GLint value = -1;
+        if (get) get(slot, key, &value);
+        return value;
+    };
+    bool attributes = attrib(4, 0x8622) == 1 && attrib(4, 0x886a) == 1 && attrib(4, 0x8625) == GL_UNSIGNED_BYTE &&
+                      attrib(8, 0x8622) == 1 && attrib(8, 0x8623) == 2 && attrib(8, 0x8624) == sizeof(Ground);
+    const float xyz[][3]{{-1, -1, 0}, {1, -1, 0}, {0, 1, 0}};
+    const unsigned blue[]{0xffff0000, 0xffff0000, 0xffff0000};
+    const float coords[3][2]{};
+    struct Stream { const void* data; StaticBuffer* buffer; int dirty; };
+    const Stream streams[]{{xyz}, {blue}, {coords}};
+    glClear(GL_COLOR_BUFFER_BIT);
+    VCall<void>(display, 0xf4, split, 3, 1, streams, 3u, elements, nullptr, 3u, 0u);
+    const bool multi = pixel(0, 0, 255);
+    attributes &= !attrib(4, 0x8622) && !attrib(8, 0x8622);
+    glClear(GL_COLOR_BUFFER_BIT);
+    const bool passes = VCall<bool>(display, 0xfc, split, streams, 3u, nullptr, elements, 3u, 0u);
+    if (passes) VCall<void>(display, 0xf8, 3, 1);
+    const bool replay = passes && pixel(0, 0, 255) && VCall<bool>(display, 0x100);
+    for (auto* type : {pctt, terrain, split}) type->ReleaseReference();
+    VertexType::Shutdown();
+    std::printf("combine=%d matrices=%d terrain=%d multi=%d multipass=%d\n", combined, matrices, attributes, multi, replay);
+    return combined && matrices && attributes && multi && replay && glGetError() == GL_NO_ERROR;
+}
+
 static bool CheckStaticDraw()
 {
     auto* display = static_cast<Display*>(CreateDisplayObject(true));
@@ -265,11 +473,16 @@ static bool CheckStaticDraw()
     const bool vertexReleased = vertices && vertices->ReleaseReference();
     const bool indexReleased = indices && indices->ReleaseReference();
     type->ReleaseReference();
+    const bool initialized = GL::InitializeContext(display);
+    const bool lights = initialized && CheckLights(display);
+    const bool stages = initialized && CheckStages(display);
+    const bool targets = initialized && CheckTargets(display);
+    std::printf("context=%d lights=%d stages=%d targets=%d\n", initialized, lights, stages, targets);
     VDelete(manager);
     DestroyDisplayObject(display);
     const bool drawn = inside[0] == 255 && !inside[1] && !inside[2] && !outside[0];
     std::printf("static uploaded=%d drawn=%d released=%d/%d\n", uploaded, drawn, vertexReleased, indexReleased);
-    return uploaded && drawn && vertexReleased && indexReleased && glGetError() == GL_NO_ERROR;
+    return uploaded && drawn && vertexReleased && indexReleased && lights && stages && targets && glGetError() == GL_NO_ERROR;
 }
 
 using CGparameter = struct _CGparameter*;
