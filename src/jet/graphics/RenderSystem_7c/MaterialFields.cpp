@@ -6,6 +6,8 @@
 #include <jet/RenderSystem.h>
 #include <windows.h>
 
+extern unsigned char RsMatStringNotFound[4];
+
 namespace Jet {
 namespace {
 template<class T> T& Field(void* p, unsigned offset) { return *reinterpret_cast<T*>(static_cast<unsigned char*>(p) + offset); }
@@ -136,8 +138,7 @@ PString* __cdecl RsMatGetProperty(void* p, const PString* key, bool* found)
         } while (chunk != first);
     }
     if (found) *found = false;
-    static PString fallback("string not found");
-    return &fallback;
+    return reinterpret_cast<PString*>(RsMatStringNotFound);
 }
 PString* __cdecl RsMatGetPropertySimple(void* p, const PString* key) { return RsMatGetProperty(p, key, nullptr); }
 unsigned long __cdecl RsMatSortKey(void* p)

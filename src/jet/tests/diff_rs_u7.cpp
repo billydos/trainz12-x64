@@ -1018,6 +1018,65 @@ static void* Scratch(unsigned size)
     return p;
 }
 
+static void CheckPropertyLookup(int side)
+{
+    using Add = void(__cdecl*)(void*, const void*, const void*);
+    using LookupFound = const void*(__cdecl*)(void*, const void*, bool*);
+    using Lookup = const void*(__cdecl*)(void*, const void*);
+    const char* addName = "?AddProperty@Material@Jet@@UAAXABVPString@2@0@Z";
+    const char* foundName = "?GetPropertyString@Material@Jet@@UBAABVPString@2@ABV32@AA_N@Z";
+    const char* simpleName = "?GetPropertyString@Material@Jet@@UBAABVPString@2@ABV32@@Z";
+    auto check = [side](bool ok, const char* detail, const char* path = "") {
+        ++checks;
+        if (!ok) {
+            ++bad;
+            std::printf("MISMATCH %s Material::GetPropertyString %s%s\n", side ? "original" : "ours", path, detail);
+        }
+        return ok;
+    };
+    void* material = Scratch(0xc0);
+    api[side].matCtor(material, nullptr, nullptr, reinterpret_cast<void*>(1));
+    auto** slots = *static_cast<void***>(material);
+    void* key = MakePString("VertexProgramName");
+    void* absent = MakePString("PixelProgramFile");
+    void* value = MakePString("StringNotFound");
+    void* node = *static_cast<void**>(value);
+    void* flagged = Proc(mod[side], foundName);
+    void* simple = Proc(mod[side], simpleName);
+    void* sentinel = api[side].stringNotFound;
+    const bool own = check(InImage(flagged, mod[side]) && InImage(simple, mod[side]) && flagged != simple, "exports");
+    check(InImage(sentinel, mod[side]) && node && *static_cast<void**>(sentinel) == node, "sentinel");
+    if (check(slots == api[side].matVftable, "vptr") && own) {
+        const int owner = InImage(slots[18], mod[side]) ? side : 1;
+        const bool valid = check(slots[18] == Proc(mod[owner], addName) && slots[19] == Proc(mod[owner], foundName) &&
+                                 slots[20] == Proc(mod[owner], simpleName), "slots 18-20");
+        auto compare = [&](void* query, const void* stored, const char* detail) {
+            for (bool indirect : {false, true}) {
+                if (indirect && !valid) continue;
+                bool found = !stored;
+                const int refs = NodeRefs(node);
+                const int live = CacheLiveRefs();
+                const void* expected = stored ? stored : api[indirect ? owner : side].stringNotFound;
+                const void* result = As<LookupFound>(indirect ? slots[19] : flagged)(material, query, &found);
+                const void* plain = As<Lookup>(indirect ? slots[20] : simple)(material, query);
+                check(found == (stored != nullptr) && result == expected && plain == expected &&
+                      *static_cast<void* const*>(expected) == node && NodeRefs(node) == refs && CacheLiveRefs() == live,
+                      detail, indirect ? "vptr " : "export ");
+            }
+        };
+        compare(key, nullptr, "empty");
+        As<Add>(Proc(mod[side], addName))(material, key, value);
+        compare(absent, nullptr, "absent");
+        const auto* chunk = *reinterpret_cast<unsigned char**>(static_cast<unsigned char*>(material) + 0x88);
+        if (check(chunk != nullptr, "property list")) compare(key, chunk + 0x10, "stored StringNotFound");
+    }
+    api[side].matVbaseDtor(material, nullptr);
+    RealDelete(material);
+    FreePString(value);
+    FreePString(absent);
+    FreePString(key);
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // scenarios (each fills the log on the current side)
 
@@ -1820,6 +1879,8 @@ int main(int argc, char** argv)
         resVtable[s] = Proc(mod[s], "??_7MaterialResource@Jet@@6B@");
         cfgVtable[s] = Proc(mod[s], "??_7MaterialConfig@Jet@@6B@");
     }
+    CheckPropertyLookup(0);
+    CheckPropertyLookup(1);
     GetTempPathA(sizeof tempDir, tempDir);
     // KernelResource's Resource reads the resource system's time: a zeroed stand-in (as in diff_rs_u3)
     static unsigned char fakeSystem[0x400];
