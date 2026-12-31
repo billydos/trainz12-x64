@@ -18,6 +18,7 @@ public:
     int __cdecl operator==(const Image&) const;
     int __cdecl operator!=(const Image&) const;
     __cdecl operator bool() const;
+    bool operator!() const { return !static_cast<bool>(*this); }
     __cdecl operator PString&();
     __cdecl operator const PString&() const;
     operator const Size() const;
@@ -52,6 +53,7 @@ public:
     int __cdecl operator==(const Icon&) const;
     int __cdecl operator!=(const Icon&) const;
     __cdecl operator bool() const;
+    bool operator!() const { return !static_cast<bool>(*this); }
     __cdecl operator PString&();
     __cdecl operator const PString&() const;
 

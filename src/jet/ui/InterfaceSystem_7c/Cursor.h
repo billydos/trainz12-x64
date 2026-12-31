@@ -12,6 +12,7 @@ namespace UI {
 
 class Cursor {
 public:
+    JET_HEAP_OBJECT
     Cursor();
     Cursor(const Cursor& other);
     ~Cursor();
