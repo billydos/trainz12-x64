@@ -27,7 +27,11 @@ This test does not change `trainz.exe`, the graphics engine, train physics or ro
 5. In Driver, select **Municipal Transit Railroad → Elevated Railroad**. Watch how smoothly the train runs for several minutes. Note when pauses occur, any missing objects and what you were doing before a problem appeared. Exit without saving the route or session.
 6. Wait for both the game and the daemon to exit. Start Content Manager separately and check that the catalogue reopens. If something goes wrong, report the build number, steps and error message. Do not share your profile or memory dumps.
 
-**Known issue on exit.** With the original `trainznativeinterface.dll` (TNI), Trainz reached the menu but `trainz.exe` exited with `0xC0000005` when closed. The daemon saved the database and exited normally. Content Manager also closed normally. In a control run with a corrected TNI, both the game and daemon exited cleanly. The DLL is not in this ZIP. Please report crashes on exit separately.
+## U13 results and known issue on exit
+
+In the latest test with the original `trainznativeinterface.dll` (TNI), Trainz reached the menu and Content Manager opened the catalogue separately. The daemon saved the database twice during an Elevated Railroad drive. Both Trainz and the daemon exited with code `0`. We did not save the route or session.
+
+In an earlier test with the same stock TNI, Trainz exited from the menu with `0xC0000005` even though the daemon saved the database and closed normally. The crash is intermittent. This ZIP does not replace TNI. If the game crashes on exit, report which screen you closed and whether `TADDaemon.exe` exited on its own.
 
 ## How to roll back
 

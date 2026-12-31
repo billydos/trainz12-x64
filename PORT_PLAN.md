@@ -5,6 +5,14 @@ Goal: rebuild the game process (`trainz.exe` + Jet modules) and its asset databa
 (.ja, .im/.kin, .texture, config.txt, TrainzScript .gs) and support the original Win32
 Content Manager as a client. Rebuilding Content Manager itself is out of scope.
 
+| Component | Win32 (build 61388) | x64 |
+|---|---|---|
+| Jet | 19 main modules replaced; see [test limits](#status-2026-12-31) | Kernel tested in isolation; full engine pending |
+| [TADDaemon](notes/TADDaemon.md) | Standalone offline service through U13 | [Storage tests](notes/TADDaemon.md#u12-compatibility-and-recovery) only |
+| [TrainzNativeInterface](#11-rebuild-trainznativeinterface) | Next replacement; shutdown patch is a test control | Plugin bridge planned |
+| `trainz.exe` | [RPC client](src/trainz/RpcClient.cpp) tested separately; the game still uses its own client | Game port pending |
+| Content Manager | Original 32-bit client | Keep the Win32 client and test it against the x64 daemon |
+
 Method: **incremental reimplementation inside the running 32-bit game**, the way re3 (GTA III) and OpenRCT2
 were done. Each reconstructed function or module replaces the original in the real game and is checked there
 before the next one. Use the same Win32-first approach for the separate daemon, comparing
@@ -76,6 +84,10 @@ at 200% a 3840 × 2160 window should lay out the UI at 1920 × 1080 without redu
 - Phase 1, [TADDaemon U0](notes/TADDaemon.md): 13,648 non-thunk functions including
   49 recovered callbacks, 148 registered commands and three stock reference cases.
   No implementation credit for analysis or the patch.
+- Phase 2, TADDaemon: [U11–U13](MODLOG.md#taddaemon--u13-win32-tester-build)
+  delivered a standalone Win32 service for disposable offline profiles. Both
+  retail clients can use it without the original daemon. The game-side
+  replacement is separate; see [the client boundary](#taddaemon-and-the-game-client).
 - Phase 2, Kernel_7c: **done, 256/256 exports ours**, verified by differential probes and in game (Version,
   UId, FastDynamicArray, plugin system, LZSS/BlowFish, main loop, EditItem block). The game reaches the menu
   with the original Kernel_7c removed, JetLog identical to the baseline.
@@ -288,8 +300,8 @@ When export ownership changes, also pass `--exports DIR` with the full set of Je
        the static export scan. Replace the x86-only control tail adapters before a native x64 build.
    8i. ~~DebugInterface_7c and DebugSupport_7c.~~ Done 2026-12-31.
        Preserve shared data imports and the separate-process [controller tests](notes/Debug.md).
-9. Reconstruct the [Win32 asset service and game client](#taddaemon-and-the-game-client)
-   against **unmodified** build 61388. Include periodic writes and recovery.
+9. ~~Rebuild the [Win32 offline asset service](#taddaemon-and-the-game-client).~~ Done 2026-12-31.
+   The reference was unmodified build 61388, including periodic writes and recovery.
    [U1–U6](notes/TADDaemon.md#snapshot-checks) cover streams, transport, transaction replay,
    read-only TDX, SQL dependencies, settings and asset queries. [U7–U9](notes/TADDaemon.md#private-profile-checks)
    exercise local packages, writing and recovery in isolation. Keep validator coverage and
@@ -302,16 +314,21 @@ When export ownership changes, also pass `--exports DIR` with the full set of Je
     [U13](#u13-standalone-release-qualification) passed on disposable offline profiles.
 11. [Rebuild TrainzNativeInterface](#11-rebuild-trainznativeinterface) as a standalone
     Win32 DLL. Qualify the x64 bridge separately in Phase 3.
-12. Continue trainz.exe subsystems through the loader DLL: GS compiler/VM, physics, world.
+12. Integrate the [RPC client](src/trainz/RpcClient.cpp) into `trainz.exe` through the
+    loader DLL. Continue with the GS compiler/VM, physics and world.
 
 ## TADDaemon and the game client
 
-TADDaemon is a second executable to rebuild, not just a dependency to keep running.
+The rebuilt Win32 daemon serves the original `trainz.exe` and Content Manager.
+`trainz_client.lib` implements request/reply matching and notifications for
+separate tests. The retail game still launches the daemon and runs its own
+client code. Replacing that code requires another in-game comparison.
+
 The [English investigation report](notes/REPORT_TADDaemon_patch_EN.md) describes
 0.3–1.6 s Driver pauses every 45–90 s during index writes and backup rotation. Skipping
 periodic writes eliminated gaps over 600 ms in one nine-minute run, but left unsaved
-metadata at risk until shutdown. The [lab daemon](notes/agents/cutover.md#in-game-checks-build-61388)
-has that patch. It is a diagnostic control, not the reference or the proposed fix.
+metadata at risk until shutdown. The [patched original](notes/agents/cutover.md#in-game-checks-build-61388)
+was a diagnostic control for earlier Jet tests, not the reference or `TADDaemonLab`.
 The original [writer already runs on a worker](notes/TADDaemon.md#write-scheduling-and-contention).
 Trace the index critical section and the client's receive gate before changing scheduling.
 

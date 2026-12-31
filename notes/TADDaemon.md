@@ -1,5 +1,16 @@
 # TADDaemon — build 61388
 
+**Current status: U13 complete for Win32 offline testing.** The [Release and Lab
+builds](#offline-service-checks) serve the original Trainz and Content Manager
+without the original daemon. Both keep periodic saves and use SQLite 3.55.0
+by default. Use only disposable copies of build 61388.
+
+The [U13 results](../MODLOG.md#taddaemon--u13-win32-tester-build) cover startup,
+upgrade, catalogue access and Driver. The game still uses its own RPC client,
+and the service uses retail `TrainzUtil` for command hosting and script
+compilation. The [x64 checks](#u12-compatibility-and-recovery) cover storage,
+not the full service. The U0 section below describes the **original** executable.
+
 ## U0 — architecture and reference cases
 
 **Analysis only.** Use the [stock Win32 executable](../MODLOG.md#taddaemon-build-61388-inventory),

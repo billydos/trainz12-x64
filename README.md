@@ -10,8 +10,9 @@ We are rebuilding **two executables for x64**: `trainz.exe` and `TADDaemon.exe`.
 and the original 32-bit Content Manager must agree on installed assets, dependencies and
 validation results, even after a database repair or an interrupted save.
 
-The [daemon roadmap](PORT_PLAN.md#taddaemon-and-the-game-client) starts with the **unmodified**
-Win32 service. The experimental replacement keeps periodic saves and uses SQLite 3.55.0.
+The [Win32 offline service](PORT_PLAN.md#taddaemon-and-the-game-client) works with the original
+game and Content Manager. It keeps periodic saves and uses SQLite 3.55.0. The separate
+RPC client library has not yet replaced the client inside `trainz.exe`.
 The [Win32 tester ZIP](notes/TADDaemon.md#offline-service-checks) needs the x86 Visual C++
 Redistributable and a disposable copy of build 61388, not the lab launcher.
 See the [daemon notes](notes/TADDaemon.md) for shared code, request paths, database
@@ -66,7 +67,7 @@ The [TADDaemon replacement](MODLOG.md#taddaemon--u13-win32-tester-build) is comp
 | 💾 TADDaemon | Asset database service: indexing, dependencies, validation, saves, backups and repair |
 | 💤 Not seen loaded | Jet: Lexer (nothing references it), movie player (not loaded at the menu; re-check in a session) |
 
-Plan steps finished: 11 of 14 (`PORT_PLAN.md`). After the 32-bit replacement come the x64 build and the add-on compatibility tests.
+Plan steps finished: 12 of 14 (`PORT_PLAN.md`). After the 32-bit replacement come the x64 build and the add-on compatibility tests.
 
 <details><summary>Per module</summary>
 

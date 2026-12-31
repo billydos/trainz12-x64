@@ -27,8 +27,9 @@ Microsoft Visual C++ Redistributable (x86), even on 64-bit Windows.
 After checking the version, the daemon creates bin\tad-<PID>-<start>.log. Report
 version, steps and error text. Keep personal paths, profiles and dumps private.
 
-Known issue: with the original trainznativeinterface.dll, Trainz may crash
-on exit with 0xC0000005. See TADDaemon.en.md for the test results.
+With the original trainznativeinterface.dll, Trainz can crash on exit with
+0xC0000005. Both Trainz and the daemon exited normally in the latest U13
+test. See TADDaemon.en.md for details and reporting instructions.
 
 WARNING: The daemon writes to the database. It cannot tell your live game
 from a copy. Do not change the main installation. To roll back, close all

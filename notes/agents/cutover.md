@@ -139,14 +139,18 @@ Wait for both Trainz and TADDaemon to exit before swapping DLLs. Keep the same b
 TrainzNativeInterface (TNI) for each pair. The existing `tools/fix_tni_shutdown.py` compatibility
 fix is a separate variable: record the process exit code even if JetLog already ends in `End.`.
 
-Both `trainz.exe` and `TADDaemon.exe` loaded the replacement. All in-game comparisons used the same
-pre-patched TADDaemon (SHA-256 `238557d709ab51cf8a0e44caade8159c9c64d5a7d66d68a9a005a0180fd6773a`).
-It skips the worker's write call. A distinct dirty-close path can still save at shutdown.
-For daemon reconstruction use the [unmodified reference cases](../TADDaemon.md#stock-reference-cases).
-The patched daemon logged
-`AssetIndex::WriteDatabase` and `Terminating...` even after the hung game was stopped. Let the daemon
-exit on its own: pending metadata may be lost if it is killed. This patch is unrelated to the TNI
-allocator fix. These runs do not measure hitch frequency with an unmodified daemon.
+**Historical Jet runs.** Both `trainz.exe` and `TADDaemon.exe` loaded the replacement
+DLLs in the graphics comparisons above. Those runs used a patched original daemon
+(`238557d709ab51cf8a0e44caade8159c9c64d5a7d66d68a9a005a0180fd6773a`), not
+`TADDaemonLab`. The patch skipped the worker write, not the dirty-close path.
+Those runs cannot measure hitch frequency with normal periodic saves.
+
+**Daemon checks.** Compare against the [unmodified original](../TADDaemon.md#stock-reference-cases).
+Both [rebuilt variants](../TADDaemon.md#offline-service-checks) keep periodic saves.
+Pass the build output's `-DaemonHash` for Lab; add `-Portable` for Release.
+Use the same mode and hash on both sides of `-JoinRun`. The launcher still
+requires the isolated game tree even when the executable does not.
+Wait for the daemon to exit on its own: killing it can lose pending metadata.
 
 - **Municipal Transit Railroad → Elevated Railroad**, not Quick Drive. Choose Easy Mode and dismiss
   the briefing. Compare the stationary train roof from camera 2 at the default distance and after
@@ -216,11 +220,21 @@ After **visually confirming the main menu**, not while driving, loading or answe
 
 Both actions check the recorded PID, process creation time and executable. No synthetic input,
 forced exit, save or automatic timeout. The first shell writes the hashes and PID to `start.json`,
-module snapshots, fresh logs and `result.json` in the run directory. Both process snapshots
-must show the lab's RenderSystem, Render3DCore, Render3DFoundation and TNI; the game must also
-show Render2DCore, WaterSystem and the selected backend. Module evidence is sampled,
-not a continuous load trace. `verified` covers observed module paths, shutdown and any **requested**
-presentation check, not scene correctness. Read the actual frame and the exit codes separately.
+module snapshots, fresh logs and `result.json` in the run directory. The required
+modules depend on the process and launch mode:
+
+| Process | Required modules from the lab's `bin` |
+|---|---|
+| Trainz in either mode | RenderSystem, Render3DCore, Render3DFoundation, TNI, Render2DCore, WaterSystem and the selected backend |
+| Daemon without `-DaemonHash` | RenderSystem, Render3DCore, Render3DFoundation and TNI |
+| Daemon with `-DaemonHash`, including `-ProbeDaemon` | KernelStandard |
+| Content Manager (`-Manager`, requires `-DaemonHash`) | KernelStandard |
+
+Module evidence is sampled, not a continuous load trace. For client runs,
+`verified` covers observed module paths, shutdown and any requested presentation
+check, not scene correctness. Read the actual frame and the exit codes separately.
+`-ProbeDaemon` starts no client and writes only the module snapshot and daemon
+log. It checks shutdown, not RPC reply contents; verify those with a separate replay.
 PresentMon is PID-filtered and limited to 20 minutes, independently of load time. If ETW access
 is denied, check `presentmon.err` and the current Windows logon token; do not elevate the game.
 Missing telemetry fails a measured run even when both processes exit normally.
