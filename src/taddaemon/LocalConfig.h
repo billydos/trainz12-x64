@@ -25,6 +25,7 @@ bool CompileLocalConfig(const std::filesystem::path& directory, std::string& byt
 namespace LocalAsset {
 std::string Lower(std::string_view text);
 bool ReadFileBytes(const std::filesystem::path& path, std::string& data);
+bool ParseText(std::string_view input, std::string& body, bool listing = false);
 } // namespace LocalAsset
 
 } // namespace Trainz

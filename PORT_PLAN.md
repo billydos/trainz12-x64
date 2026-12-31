@@ -332,6 +332,11 @@ Trace the index critical section and the client's receive gate before changing s
    compatibility and recovery on disposable copies. Reopen rebuilt data with the stock daemon
    and vice versa. Preserve this build as the reference for intentional changes.
 
+- **U10–U11: offline implementation under test.** The Win32 service and both
+  original clients exchange requests and reopen each other's data. Keep cutover
+  blocked on the [joint shutdown failure and remaining offline limits](notes/TADDaemon.md#u10u11-evidence-and-limits).
+  Retain the stock oracle and do not infer coverage from registration counts.
+
 ### 10. Fix stalls in source, then evaluate SQLite independently
 
 - **Reproduce the patch in source only after step 9.** In a controlled comparison, suppress

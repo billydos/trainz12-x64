@@ -9,6 +9,10 @@ param(
     [Parameter(ParameterSetName='Check')]
     [ValidateSet('DirectX9','OpenGL')][string]$Backend = 'DirectX9',
     [Parameter(ParameterSetName='Start')][string]$PresentMon,
+    [Parameter(ParameterSetName='Start')][switch]$Manager,
+    [Parameter(ParameterSetName='Start')][switch]$ProbeDaemon,
+    [Parameter(ParameterSetName='Start')][ValidatePattern('^[a-zA-Z0-9_-]{1,60}$')][string]$JoinRun,
+    [Parameter(ParameterSetName='Start')][ValidatePattern('^[0-9a-fA-F]{64}$')][string]$DaemonHash,
     [Parameter(Mandatory, ParameterSetName='Frame')]
     [ValidatePattern('^[a-zA-Z0-9_-]{1,60}$')][string]$Frame,
     [Parameter(ParameterSetName='Frame')][ValidateRange(1,120)][int]$Frames = 1,
@@ -33,6 +37,7 @@ foreach ($path in "$root\.scratch", $lab, $game, $bin, $exe) { Assert-Local $pat
 if ($PSCmdlet.ParameterSetName -in 'Frame','Close') {
     Assert-Local $out
     $record = Get-Content -LiteralPath "$out\start.json" -Raw | ConvertFrom-Json
+    if ($record.manager) { $exe = "$bin\ContentManager.exe"; Assert-Local $exe }
     $target = Get-Process -Id $record.pid
     if ($target.Path -ne $exe -or $target.StartTime.ToFileTimeUtc().ToString() -ne $record.created) {
         throw 'Not the recorded lab process'
@@ -62,7 +67,17 @@ if ($PSCmdlet.ParameterSetName -in 'Frame','Close') {
 }
 
 function Assert-Idle {
-    if (Get-Process trainz,TADDaemon,Launcher,CMP -ErrorAction SilentlyContinue) {
+    $running = @(Get-Process trainz,TADDaemon,Launcher,CMP,ContentManager -ErrorAction SilentlyContinue)
+    if ($JoinRun) {
+        if (!$Manager -or !$DaemonHash) { throw 'JoinRun requires Manager and DaemonHash' }
+        Assert-Local "$lab\run-$JoinRun"
+        $other = Get-Content -LiteralPath "$lab\run-$JoinRun\start.json" -Raw | ConvertFrom-Json
+        $client = Get-Process -Id $other.pid
+        $db = Get-Process TADDaemon
+        if ($running.Count -ne 2 -or $client.Path -ne "$bin\trainz.exe" -or
+            $client.StartTime.ToFileTimeUtc().ToString() -ne $other.created -or $db.Path -ne "$bin\TADDaemon.exe" -or
+            $db.Parent.Id -ne $client.Id -or $other.sha256.'TADDaemon.exe' -ne $DaemonHash) { throw 'Not the recorded lab pair' }
+    } elseif ($running.Count) {
         throw 'Trainz or its database is already running'
     }
 }
@@ -77,14 +92,24 @@ if (Get-ChildItem $game -Force -Recurse -Attributes ReparsePoint | Select-Object
 if (Get-ChildItem $bin -Force -Filter '*_orig*.dll') { throw 'Renamed original in game bin' }
 $version = (Get-Item $exe).VersionInfo
 if ($version.FilePrivatePart -ne 61388) { throw "Unexpected build: $($version.FileVersion)" }
+if ($Manager) {
+    if (!$DaemonHash -or $PresentMon) { throw 'Manager requires DaemonHash and no PresentMon' }
+    $exe = "$bin\ContentManager.exe"
+    Assert-Local $exe
+}
 $renderer = "Render${Backend}_7c.dll"
 $sharedModules = @('RenderSystem_7c.dll','Render3DCore_7c.dll','Render3DFoundation_7c.dll','trainznativeinterface.dll')
 $requiredModules = $sharedModules + @('Render2DCore_7c.dll','WaterSystem_7c.dll',$renderer)
+if ($DaemonHash) {
+    $sharedModules = @('KernelStandard_7c.dll')
+    if ($Manager) { $requiredModules = $sharedModules }
+}
 $hashes = [ordered]@{}
-foreach ($file in @('trainz.exe','TADDaemon.exe') + $requiredModules) {
+foreach ($file in @((Split-Path -Leaf $exe),'TADDaemon.exe') + $requiredModules) {
     Assert-Local "$bin\$file"
     $hashes[$file] = (Get-FileHash -LiteralPath "$bin\$file" -Algorithm SHA256).Hash
 }
+if ($DaemonHash -and $hashes.'TADDaemon.exe' -ne $DaemonHash) { throw 'Unexpected lab daemon' }
 function Save-Modules($Process, [string[]]$Required) {
     if ($Process.HasExited) { return $false }
     $files = @(& $ps32 -NoProfile -Command "[Console]::OutputEncoding=[Text.Encoding]::UTF8; (Get-Process -Id $($Process.Id)).Modules | ForEach-Object FileName" 2>$null)
@@ -213,14 +238,39 @@ if ($Backend -eq 'DirectX9') { $arguments += '-Render=DirectX9' }
 New-Item -ItemType Directory -Path $out | Out-Null
 Assert-Idle
 $started = [DateTime]::UtcNow
-$trainz = Start-Process $exe -WorkingDirectory $game -ArgumentList $arguments -PassThru
+if ($DaemonHash) { $env:TRAINZ_TAD_LAB = $game }
+if ($ProbeDaemon) {
+    if (!$DaemonHash -or $Manager -or $JoinRun -or $PresentMon) { throw 'ProbeDaemon requires only Run and DaemonHash' }
+    $service = "$bin\TADDaemon.exe"
+    $daemon = Start-Process $service -WorkingDirectory $bin -PassThru
+    try {
+        "TADDaemon PID=$($daemon.Id)"
+        $modules = Save-Modules $daemon $sharedModules
+        $daemon.WaitForExit()
+        $log = "$bin\tad-$($daemon.Id).log"
+        Assert-Local $log
+        Copy-Item $log "$out\TADDaemon.log"
+        if (!$modules -or $daemon.ExitCode -ne 0 -or (Get-Content $log -Tail 1) -ne 'database closed') {
+            throw "Daemon probe failed: $($daemon.ExitCode)"
+        }
+        "TADDaemon PID=$($daemon.Id) exited cleanly"
+    } finally { $daemon.Dispose() }
+    return
+}
+if ($Manager) {
+    $arguments = @()
+    $trainz = Start-Process $exe -WorkingDirectory $game -PassThru
+} else {
+    $trainz = Start-Process $exe -WorkingDirectory $game -ArgumentList $arguments -PassThru
+}
 $record = [ordered]@{
     pid = $trainz.Id; created = $trainz.StartTime.ToFileTimeUtc().ToString()
+    manager = [bool]$Manager
     startedUtc = $started.ToString('o'); arguments = $arguments; expectedBackend = $Backend
     presentMon = $PresentMon; sha256 = $hashes
 }
 $record | ConvertTo-Json | Set-Content "$out\start.json" -Encoding UTF8
-"Trainz PID=$($trainz.Id) report=$out"
+"$($trainz.ProcessName) PID=$($trainz.Id) report=$out"
 $monitor = $null
 $daemon = $null
 $gameModules = $dbModules = $false
@@ -243,7 +293,7 @@ try {
         if ($daemon -and !$dbModules) { $dbModules = Save-Modules $daemon $sharedModules }
         if (!$gameModules) {
             $gameModules = Save-Modules $trainz $requiredModules
-            if ($gameModules) { "Observed $renderer in PID $($trainz.Id)" }
+            if ($gameModules) { "Observed required modules in PID $($trainz.Id)" }
         }
     } until ($trainz.WaitForExit(1000))
     $report = $null
@@ -268,13 +318,23 @@ try {
 $result = [ordered]@{
     trainzExit = $trainz.ExitCode; gameModules = $gameModules
     gameException = $gameException; crashReport = $report
-    gameEnd = Save-Log "$game\JetLog.txt" trainz '^End\.$'
+    gameEnd = if ($Manager) { $trainz.HasExited -and $trainz.ExitCode -eq 0 } else { Save-Log "$game\JetLog.txt" trainz '^End\.$' }
     daemonPid = $daemon.Id; daemonExit = $null; daemonModules = $dbModules; daemonEnd = $false
 }
 if ($daemon) {
     $daemon.WaitForExit()
     $result.daemonExit = $daemon.ExitCode
-    $result.daemonEnd = Save-Log "$bin\JetLog.txt" TADDaemon 'Terminating\.\.\.'
+    if ($DaemonHash) {
+        $log = "$bin\tad-$($daemon.Id).log"
+        Assert-Local $log
+        Copy-Item -LiteralPath $log -Destination "$out\TADDaemon.log"
+        $result.daemonEnd = (Get-Content $log -First 1) -match '^ready port=\d+ records=[1-9]\d*$' -and
+            (Get-Content $log -Tail 1) -eq 'database closed' -and
+            [bool](Select-String -Path $log -Pattern '^rpc ' -Quiet) -and
+            !(Select-String -Path $log -Pattern 'failed \(commandID=|unknown commandID=' -Quiet)
+    } else {
+        $result.daemonEnd = Save-Log "$bin\JetLog.txt" TADDaemon 'Terminating\.\.\.'
+    }
 }
 $result.cleanShutdown = $false -eq $result.gameException -and $null -ne $result.trainzExit -and $result.trainzExit -eq 0 -and
     $null -ne $result.daemonExit -and $result.daemonExit -eq 0 -and $result.gameEnd -and $result.daemonEnd

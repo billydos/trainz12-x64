@@ -144,8 +144,10 @@ Local exports measure ownership, not behavioral parity. The Win32 DirectX 9 and 
 
 Requirements: Visual Studio 2022 or later (x86 tools), CMake 3.28+ (4.2+ for Visual Studio 2026), Python 3
 with `pefile`, and an installed Trainz 2012 (build 61388). `KernelStandard_7c` needs libjpeg-turbo for
-`x86-windows-static-md`. The combined Win32 build (`-S src`) fetches the pinned SQLite
-3.7.10 amalgamation; see [offline configuration](notes/TADDaemon.md#snapshot-checks).
+`x86-windows-static-md`. The combined Win32 build (`-S src`) also needs zlib (`zs.lib`) from
+that triplet and fetches the pinned SQLite 3.7.10 amalgamation; see
+[offline configuration](notes/TADDaemon.md#snapshot-checks). The experimental
+[TADDaemon executable](notes/TADDaemon.md#offline-service-checks) is for disposable lab copies only.
 
 Pass local paths to CMake on the first configure with `-DNAME=path`. Set `EXPORTS` and `IMPLIB` to the
 directories generated from your game files by `tools/dump_exports.py` and `tools/gen_implib.py`, and `VCPKG_X86`

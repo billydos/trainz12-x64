@@ -41,6 +41,50 @@ AssetStore::AssetStore(fs::path privateRoot)
       temp(root / "cache/assets.tdx"), backup(root / "cache/assets.bku"), packages(root, index, database),
       scheduler([this] { return Rotate(); }, [this] { return WriteTemp(); }, [this] { return Publish(); }) {}
 
+bool AssetStore::PrivatePath(std::string_view input, fs::path& result) const
+{
+    if (input.empty() || input.size() >= MAX_PATH || input.find('\0') != input.npos) return false;
+    fs::path path(input);
+    if (path.has_root_path()) {
+        if (!path.is_absolute() || path.root_name().native().size() != 2) return false;
+        auto part = path.begin();
+        for (const auto& expected : root) {
+            if (part == path.end() || _wcsicmp(part->c_str(), expected.c_str())) return false;
+            ++part;
+        }
+        fs::path relative;
+        for (; part != path.end(); ++part) relative /= *part;
+        path = std::move(relative);
+    }
+    if (path.empty() || !path.has_filename()) return false;
+    fs::path candidate = root;
+    for (const auto& part : path) {
+        auto name = part.native();
+        if (name.empty() || name.back() == '.' || name.back() == ' ' ||
+            name.find_first_of(L":*?\"<>|~") != name.npos) return false;
+        for (auto& ch : name) {
+            if (ch < 32) return false;
+            if (ch >= 'a' && ch <= 'z') ch -= 'a' - 'A';
+        }
+        const auto stem = name.substr(0, name.find_first_of(L". "));
+        if (stem == L"CON" || stem == L"PRN" || stem == L"AUX" || stem == L"NUL" ||
+            stem == L"CONIN$" || stem == L"CONOUT$" ||
+            (stem.size() == 4 && (stem.starts_with(L"COM") || stem.starts_with(L"LPT")) &&
+             std::wstring_view(L"0123456789\u00b9\u00b2\u00b3").find(stem[3]) != std::wstring_view::npos) ||
+            name == L"ASSETS.TDX" || name == L"ASSETS.BKU" || name.starts_with(L"ASSETS.SQL")) return false;
+        candidate /= part;
+        const auto flags = GetFileAttributesW(candidate.c_str());
+        if (flags == INVALID_FILE_ATTRIBUTES) {
+            const auto error = GetLastError();
+            if (error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND) return false;
+        } else if (flags & FILE_ATTRIBUTE_REPARSE_POINT ||
+                   (!(flags & FILE_ATTRIBUTE_DIRECTORY) && !PrivateFile(candidate))) return false;
+    }
+    if (candidate.native().size() >= MAX_PATH) return false;
+    result = std::move(candidate);
+    return true;
+}
+
 bool AssetStore::OpenSql(const fs::path& prebuilt, bool& rebuild)
 {
     const auto path = root / "assets.sql";
@@ -72,11 +116,18 @@ bool AssetStore::OpenSql(const fs::path& prebuilt, bool& rebuild)
 bool AssetStore::Open(const fs::path& prebuilt)
 {
     if (listener.Port() || root == root.root_path() || prebuilt.empty()) return false;
+    gameRoot = fs::absolute(prebuilt).lexically_normal().parent_path();
     for (auto p = root; p != p.root_path(); p = p.parent_path()) if (!PlainDirectory(p)) return false;
     const auto cache = root / "cache";
     if (!PlainDirectory(cache) && !CreateDirectoryW(cache.c_str(), nullptr)) return false;
     if (!PrivateFile(primary) || !PrivateFile(temp) || !PrivateFile(backup)) return false;
-    const auto name = primary.string();
+    auto name = primary.string();
+    if (root == gameRoot / "UserData") {
+        // The retail clients use a case-sensitive named mutex and a mixed-slash login path.
+        name = gameRoot.string();
+        for (auto& c : name) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+        name += "/UserData/assets.tdx";
+    }
     if (name.size() >= MAX_PATH || !listener.Start(name.c_str())) return false;
     source = LoadIndex(root, prebuilt, index);
     havePrimary = source == IndexSource::Primary;
@@ -159,7 +210,7 @@ bool AssetStore::PackageResult(bool success)
 bool AssetStore::Repair(unsigned level)
 {
     std::lock_guard lock(Mutex());
-    if (!active || (level != 50 && level != 100 && level != 150)) return false;
+    if (!active || (level != 20 && level != 50 && level != 100 && level != 150)) return false;
     if (level >= 100 && !PackageResult(packages.Scan(level >= 150))) return false;
     if (level < index.tables.state) return true;
     index.tables.state = 0;
@@ -178,10 +229,16 @@ bool AssetStore::Edit(KUID id, fs::path& directory)
     return active && PackageResult(packages.Edit(id, directory));
 }
 
-bool AssetStore::Commit(KUID id)
+bool AssetStore::AdoptEdit(KUID id, const std::string& edit)
 {
     std::lock_guard lock(Mutex());
-    return active && PackageResult(packages.Commit(id));
+    return active && PackageResult(packages.AdoptEdit(id, edit));
+}
+
+bool AssetStore::Commit(KUID id, bool keepEdit)
+{
+    std::lock_guard lock(Mutex());
+    return active && PackageResult(packages.Commit(id, keepEdit));
 }
 
 bool AssetStore::Revert(KUID id)

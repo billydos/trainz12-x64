@@ -18,7 +18,7 @@
 namespace Jet::JetLzss {
 
 // Same success rules as LZSSCompress::DecompressBlock. On failure `out` holds what was produced so far.
-bool Decompress(const uint8_t* src, uint32_t srcSize, std::vector<uint8_t>& out);
+bool Decompress(const uint8_t* src, uint32_t srcSize, std::vector<uint8_t>& out, uint32_t maxSize = UINT32_MAX);
 
 // Same bytes as LZSSCompress::CompressBlock (levels above 9 act as 9; level 0 or inputs up to 6 bytes are
 // stored).

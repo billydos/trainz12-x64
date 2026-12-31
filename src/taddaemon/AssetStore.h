@@ -25,13 +25,25 @@ public:
     // Hold this lock across queries; never hold it across a worker join or network I/O.
     std::recursive_mutex& Mutex() { return scheduler.Mutex(); }
     const AssetIndex& Index() const { return index; }
+    AssetIndex& MutableIndex() { return index; }
+    const std::filesystem::path& Root() const { return root; }
+    const std::filesystem::path& GameRoot() const { return gameRoot; }
+    bool PrivatePath(std::string_view input, std::filesystem::path& result) const;
+    bool SetKUID(std::string_view section, std::string_view key, KUID id);
+    std::filesystem::path Directory(KUID id) const { return packages.Directory(id); }
+    bool MarkDirty(unsigned mask) { return active && scheduler.MarkDirty(mask, clock); }
+    bool RepairStep(LocalPackages::RepairScan& scan, bool force)
+    {
+        return active && PackageResult(packages.Step(scan, force));
+    }
     void Touch();
     bool Update(unsigned command, TStream& input, TStream& output);
 
     bool Repair(unsigned level);
     bool Install(const std::filesystem::path& directory, KUID& id);
     bool Edit(KUID id, std::filesystem::path& directory);
-    bool Commit(KUID id);
+    bool AdoptEdit(KUID id, const std::string& edit);
+    bool Commit(KUID id, bool keepEdit = false);
     bool Revert(KUID id);
     bool Remove(KUID id);
     bool Invalidate(KUID id);
@@ -46,6 +58,7 @@ private:
     bool OpenSql(const std::filesystem::path& prebuilt, bool& rebuild);
 
     const std::filesystem::path root, primary, temp, backup;
+    std::filesystem::path gameRoot;
     AssetIndex index;
     DependencyDatabase database;
     LocalPackages packages;

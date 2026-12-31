@@ -96,6 +96,7 @@ KUID ParseID(View s)
 struct TextReader {
     View in;
     std::string& out;
+    bool listing;
 
     void Space()
     {
@@ -108,7 +109,7 @@ struct TextReader {
 
     View Token()
     {
-        const auto token = in.substr(0, in.find_first_of(" \t\r\n{},\";"));
+        const auto token = in.substr(0, in.find_first_of(listing ? " \t\r\n{},\"" : " \t\r\n{},\";"));
         in.remove_prefix(token.size());
         return token;
     }
@@ -127,7 +128,9 @@ struct TextReader {
                 char c = in.front();
                 in.remove_prefix(1);
                 if (c == '"') { out += '\0'; return true; }
-                if (c == '\\' && (in.starts_with('"') || in.starts_with('\\'))) {
+                // A final backslash can itself be the bound key, as in DriverControls.
+                if (c == '\\' && (in.starts_with('\\') || (in.starts_with('"') &&
+                    in.size() > 1 && in[1] != '\r' && in[1] != '\n'))) {
                     c = in.front();
                     in.remove_prefix(1);
                 }
@@ -189,17 +192,39 @@ struct TextReader {
             out += char(name.size() + 1);
             out += Lower(name);
             out += '\0';
+            const auto before = in;
             Space();
-            if (!Value(depth)) return false;
+            // A bare key ends at the line break, unless its container opens on the next line.
+            if (!in.starts_with('{') && (in.empty() || in.starts_with('}') ||
+                before.substr(0, before.size() - in.size()).find_first_of("\r\n") != View::npos))
+                out += '\5';
+            else if (!Value(depth)) return false;
             Acs::FinishTag(out, start);
         }
     }
 };
 
+bool ParseBody(View text, std::string& bytes, std::string* error, bool listing)
+{
+    const auto start = bytes.size();
+    TextReader reader{text, bytes, listing};
+    if (reader.in.starts_with("\xef\xbb\xbf")) reader.in.remove_prefix(3);
+    if (text.size() > maxSize || text.find('\0') != text.npos) {
+        if (error) *error = "Cannot read config.txt";
+        bytes.clear();
+        return false;
+    }
+    if (reader.Body(0) && bytes.size() > start && bytes.size() <= maxSize) return true;
+    if (error) *error = "Invalid config.txt near line " + std::to_string(1 + std::count(text.cbegin(),
+        text.cend() - reader.in.size(), '\n'));
+    bytes.clear();
+    return false;
+}
+
 bool Compile(const Path& directory, std::string& bytes, std::string* error)
 {
     std::string text;
-    if (!ReadFileBytes(directory / "config.txt", text) || text.find('\0') != text.npos) {
+    if (!ReadFileBytes(directory / "config.txt", text)) {
         if (error) *error = "Cannot read config.txt";
         return false;
     }
@@ -207,13 +232,7 @@ bool Compile(const Path& directory, std::string& bytes, std::string* error)
     Put(bytes, 1);
     Put(bytes, 0);
     Put(bytes, 0);
-    TextReader reader{text, bytes};
-    if (reader.in.starts_with("\xef\xbb\xbf")) reader.in.remove_prefix(3);
-    if (!reader.Body(0) || bytes.size() <= 16 || bytes.size() > maxSize) {
-        if (error) *error = "Invalid config.txt near line " + std::to_string(1 + std::count(text.cbegin(),
-            text.cend() - reader.in.size(), '\n'));
-        return false;
-    }
+    if (!ParseBody(text, bytes, error, false)) return false;
     Acs::FinishTag(bytes, 12);
     return true;
 }
@@ -263,7 +282,7 @@ bool Export(View body, unsigned version, std::string& text, unsigned depth)
             text.append(depth, '\t') += "{\r\n";
             if (!Export(t.data, version, text, depth + 1)) return false;
             text.append(depth, '\t') += '}';
-        } else if (t.type == 3 || t.type == 5) {
+        } else if (t.type == 3) {
             text += " \"";
             for (char c : StringValue(t, version)) {
                 if (c == '"' || c == '\\') text += '\\';
@@ -282,7 +301,7 @@ bool Export(View body, unsigned version, std::string& text, unsigned depth)
                 if (number.find_first_of(".eE") == View::npos) text += ".0";
                 if (rest.size() > 4) text += ',';
             }
-        } else {
+        } else if (t.type != 5) {
             text += ' ';
             text += Acs::TagText(t);
         }
@@ -555,6 +574,12 @@ struct Metadata {
     }
 };
 } // namespace
+
+bool LocalAsset::ParseText(std::string_view input, std::string& body, bool listing)
+{
+    body.clear();
+    return ParseBody(input, body, nullptr, listing);
+}
 
 bool CompileLocalConfig(const Path& directory, std::string& bytes)
 {

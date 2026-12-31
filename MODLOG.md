@@ -4493,3 +4493,14 @@ and trainznativeinterface, Driver loading raised `0xc0000005` in `msvcr80+1500A`
 (`RenderDirectX9_7c+111A1` return) and `atioglxx+C55A4` on OpenGL. The daemon
 exited normally both times. All-retail DX9 completed the drive and shutdown.
 These runs do not isolate a particular DLL or implicate the new server library.
+
+## TADDaemon U10–U11 — private Win32 service trials
+
+- Added local package and repair queues, asset info and VFS reads, archive editing,
+  cached transfers, offline service metadata, connection cleanup and host replies.
+- Added a lab-only Win32 `TADDaemon.exe` and hash-checked launch modes for the game,
+  Content Manager and shared sessions. Both clients can reopen the database.
+- [Evidence and remaining limits](notes/TADDaemon.md#u10u11-evidence-and-limits):
+  20 tests on each KernelStandard, 91 additional replies in both session modes,
+  16 local file statuses. The daemon closed cleanly, but Trainz faulted after
+  `End.` in both joint runs and in stock controls. Cutover remains blocked.

@@ -28,7 +28,8 @@ static winrt::handle OpenLabProcess(DWORD pid)
 {
     if (!fs::is_regular_file("tools/trainz_frame.cpp") || !fs::is_regular_file("PORT_PLAN.md"))
         throw std::runtime_error("run from the repository root");
-    const auto expected = fs::canonical(".") / LR"(.scratch\game61388\game\bin\trainz.exe)";
+    const auto bin = fs::canonical(".") / LR"(.scratch\game61388\game\bin)";
+    const auto expected = bin / "trainz.exe", manager = bin / "ContentManager.exe";
     if (fs::canonical(expected) != expected)
         throw std::runtime_error("lab executable path is redirected");
 
@@ -38,8 +39,9 @@ static winrt::handle OpenLabProcess(DWORD pid)
     wchar_t image[32768];
     DWORD length = ARRAYSIZE(image);
     winrt::check_bool(QueryFullProcessImageNameW(process.get(), 0, image, &length));
-    if (fs::canonical(image) != expected)
-        throw std::runtime_error("PID is not the lab trainz.exe");
+    const auto path = fs::canonical(image);
+    if (path != expected && (path != manager || fs::canonical(manager) != manager))
+        throw std::runtime_error("PID is not a lab client");
     return process;
 }
 

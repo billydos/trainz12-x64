@@ -3,49 +3,23 @@
 #include "Stream.h"
 
 namespace Trainz {
-namespace {
 // Mutation requests must have the complete string, even though 585E60 tolerates short bodies.
-bool Text(TStream& input, std::string& value)
+bool Acs::ReadText(TStream& input, std::string& value)
 {
     const auto n = input.Read32();
     if (input.Failed() || n > 0xffff || n > input.Size() - input.Position()) return false;
+    value.clear();
     if (!n) return true;
     value.resize(n);
     if (input.Read(value.data(), n) != n || value.find('\0') != n - 1) return false;
     value.pop_back();
     return true;
 }
-} // namespace
 
-// 44DF80 / 44E0C0 / 44E220: retain unrelated ACS fields and replace the first matching key.
-bool AssetStore::SetSetting(unsigned command, TStream& input)
+bool Acs::SetTag(std::string& bytes, const Tag& replacement)
 {
-    std::string section, key, value;
-    if (!Text(input, section) || !Text(input, key) || section.size() > 254 || key.size() > 254) return false;
-    const auto name = std::pair{section, key};
-    auto& tables = index.tables;
-    uint8_t type;
-    if (command == 103) {
-        if (!Text(input, value) || !input.AtEnd()) return false;
-        const auto old = index.settings.find(name);
-        if (old == index.settings.end() ? value.empty() : old->second == value) return true;
-        type = 3;
-        value += '\0';
-    } else if (command == 105) {
-        const auto word = input.Read32();
-        if (input.Failed() || !input.AtEnd()) return false;
-        if (tables.ReadWord(section, key, !word) == word) return true;
-        type = 1;
-        value.assign(reinterpret_cast<const char*>(&word), 4);
-    } else {
-        const auto id = input.ReadKUID();
-        if (input.Failed() || !input.AtEnd()) return false;
-        if (tables.ReadKUID(section, key) == id) return true;
-        type = 13;
-        const unsigned words[]{(unsigned(id.author) & 0x1ffffff) | (unsigned(id.revision) << 25), unsigned(id.asset)};
-        value.assign(reinterpret_cast<const char*>(words), sizeof(words));
-    }
-    auto& bytes = tables.sections[section];
+    const auto& [key, value, type] = replacement;
+    if (key.size() > 254 || key.find('\0') != key.npos) return false;
     std::string_view remaining = bytes;
     size_t pos = bytes.size(), length = 0;
     while (!remaining.empty()) {
@@ -66,11 +40,51 @@ bool AssetStore::SetSetting(unsigned command, TStream& input)
     tag += value;
     Acs::FinishTag(tag, 0);
     bytes.replace(pos, length, tag);
-    index.settings[name] = Acs::TagText({key, value, type});
-    if (section == "kuid-generator" && key == "base-kuid") {
-        const auto id = tables.ReadKUID(section, key);
-        index.generatorAuthor = id == KUID{-1, -1, 127} ? -2 : id.author;
+    return true;
+}
+
+// 44DF80 / 44E0C0 / 44E220: retain unrelated ACS fields and replace the first matching key.
+bool AssetStore::SetSetting(unsigned command, TStream& input)
+{
+    std::string section, key, value;
+    if (!Acs::ReadText(input, section) || !Acs::ReadText(input, key) || section.size() > 254 || key.size() > 254) return false;
+    const auto name = std::pair{section, key};
+    auto& tables = index.tables;
+    uint8_t type;
+    if (command == 103) {
+        if (!Acs::ReadText(input, value) || !input.AtEnd()) return false;
+        const auto old = index.settings.find(name);
+        if (old == index.settings.end() ? value.empty() : old->second == value) return true;
+        type = 3;
+        value += '\0';
+    } else if (command == 105) {
+        const auto word = input.Read32();
+        if (input.Failed() || !input.AtEnd()) return false;
+        if (tables.ReadWord(section, key, !word) == word) return true;
+        type = 1;
+        value.assign(reinterpret_cast<const char*>(&word), 4);
+    } else {
+        const auto id = input.ReadKUID();
+        if (input.Failed() || !input.AtEnd()) return false;
+        return SetKUID(section, key, id);
     }
+    if (!Acs::SetTag(tables.sections[section], {key, value, type})) return false;
+    index.settings[name] = Acs::TagText({key, value, type});
+    return scheduler.MarkDirty(0x40, clock);
+}
+
+bool AssetStore::SetKUID(std::string_view section, std::string_view key, KUID id)
+{
+    std::lock_guard lock(Mutex());
+    if (!active || section.size() > 254 || key.size() > 254) return false;
+    if (index.tables.ReadKUID(section, key) == id) return true;
+    const unsigned words[]{(unsigned(id.author) & 0x1ffffff) | (unsigned(id.revision) << 25), unsigned(id.asset)};
+    const Acs::Tag tag{key, {reinterpret_cast<const char*>(words), sizeof(words)}, 13};
+    auto name = std::pair{std::string(section), std::string(key)};
+    if (!Acs::SetTag(index.tables.sections[name.first], tag)) return false;
+    index.settings[std::move(name)] = Acs::TagText(tag);
+    if (section == "kuid-generator" && key == "base-kuid")
+        index.generatorAuthor = id == KUID{-1, -1, 127} ? -2 : id.author;
     return scheduler.MarkDirty(0x40, clock);
 }
 
@@ -92,7 +106,7 @@ bool AssetStore::Update(unsigned command, TStream& input, TStream& output)
     std::string text;
     uint8_t byte = 0;
     if (command >= 52 && command <= 54) {
-        if (!Text(input, text)) return false;
+        if (!Acs::ReadText(input, text)) return false;
     } else if (input.Read(&byte, 1) != 1) return false;
     if (input.Failed() || !input.AtEnd()) return false;
     // The lookup returns a view into this mutable snapshot. None of these commands change the key.

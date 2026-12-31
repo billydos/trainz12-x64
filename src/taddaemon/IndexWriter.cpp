@@ -80,13 +80,7 @@ public:
     }
     bool Tree(const IndexTree& tree)
     {
-        if (tree.version > 1 || tree.data.size() > INT_MAX || !Acs::DecodeTags(tree)) return false;
-        Write32(0x24534341);
-        Write32(tree.version);
-        Write32(tree.reserved);
-        Count(tree.data.size());
-        Write(tree.data.data(), static_cast<unsigned>(tree.data.size()));
-        return !Failed();
+        return Acs::WriteTree(*this, tree);
     }
 
 private:

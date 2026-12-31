@@ -101,7 +101,7 @@ obsolete-table { 0 <kuid:1234:55> }
     Acs::FinishTag(legacy, 12);
     Write(binary, legacy);
     check();
-    assert(ExportLocalConfig(dir, exported) && exported.find("license \"\"") != exported.npos);
+    assert(ExportLocalConfig(dir, exported) && exported.find("license\r\nauthor \"\"") != exported.npos);
     auto oldName = legacy;
     oldName.append("\x04\0\0\0\x02;\0\x05", 8);
     Acs::FinishTag(oldName, 12);
@@ -118,6 +118,18 @@ obsolete-table { 0 <kuid:1234:55> }
     Write(binary, compiled);
     assert(!ReadLocalConfig(dir, config) && !config.errors.empty());
     assert(!ExportLocalConfig(dir, exported) && exported.empty());
+    Write(text, "kuid <kuid:1:2>\nkind library\nstring-table\r\n{\n suffix  \r\n label \"Text\"\n empty \n}\n");
+    assert(CompileLocalConfig(dir, compiled));
+    assert(compiled.find(std::string("suffix\0\5", 8)) != compiled.npos);
+    Write(binary, compiled);
+    assert(fs::remove(text));
+    assert(ExportLocalConfig(dir, exported));
+    assert(exported.find("\tsuffix\r\n\tlabel \"Text\"\r\n\tempty\r\n") != exported.npos);
+    Write(text, exported);
+    assert(CompileLocalConfig(dir, roundtrip) && roundtrip == compiled);
+
+    assert(LocalAsset::ParseText("binding \"alt \\\"\r\ncontext \"driver-cab\"", roundtrip));
+    assert(roundtrip.find(std::string("alt \\\0", 6)) != roundtrip.npos);
 }
 
 void Installed(const fs::path& path)

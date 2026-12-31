@@ -32,14 +32,23 @@ add_library(taddaemon_server STATIC
     taddaemon/IndexTables.cpp taddaemon/DependencyDatabase.cpp taddaemon/AssetState.cpp
     taddaemon/AssetStore.cpp taddaemon/AssetUpdates.cpp taddaemon/IndexWriter.cpp
     taddaemon/SaveScheduler.cpp taddaemon/LocalConfig.cpp taddaemon/LocalPackages.cpp taddaemon/LocalScript.cpp
-    taddaemon/AssetFilter.cpp taddaemon/RpcServer.cpp)
+    taddaemon/AssetFilter.cpp taddaemon/RpcServer.cpp taddaemon/InfoQueries.cpp
+    taddaemon/IndexTasks.cpp taddaemon/ArchiveTasks.cpp taddaemon/PackageTasks.cpp
+    taddaemon/DownloadQueue.cpp taddaemon/ServiceTasks.cpp jet/core/Kernel_7c/JetLzss.cpp)
+target_include_directories(taddaemon_server PRIVATE "${VCPKG_X86}/include" jet/core/Kernel_7c)
 target_link_libraries(taddaemon_server PUBLIC trainz_common)
-target_link_libraries(taddaemon_server PRIVATE tad_sqlite)
+target_link_libraries(taddaemon_server PRIVATE tad_sqlite "${VCPKG_X86}/lib/zs.lib")
 
-foreach(test IN ITEMS index tables dependencies state filters config packages script writer scheduler store)
+add_executable(TADDaemon WIN32 taddaemon/Main.cpp)
+target_link_libraries(TADDaemon PRIVATE taddaemon_server)
+target_link_options(TADDaemon PRIVATE /LARGEADDRESSAWARE)
+
+foreach(test IN ITEMS index tables dependencies state filters config packages script writer scheduler store
+                      info index_tasks archives tasks downloads services)
     add_executable(diff_${test} taddaemon/tests/diff_${test}.cpp)
     target_link_libraries(diff_${test} PRIVATE taddaemon_server)
 endforeach()
+target_include_directories(diff_downloads PRIVATE "${VCPKG_X86}/include")
 target_link_libraries(diff_dependencies PRIVATE tad_sqlite)
 target_link_options(diff_index PRIVATE /LARGEADDRESSAWARE)
 target_link_options(diff_writer PRIVATE /LARGEADDRESSAWARE)

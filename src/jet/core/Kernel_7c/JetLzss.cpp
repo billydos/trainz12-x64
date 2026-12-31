@@ -530,9 +530,10 @@ private:
 };
 
 // IOSlaveWriteCursor::WriteCopy(-distance, length)
-bool Copy(std::vector<uint8_t>& out, uint32_t distance, uint32_t length)
+bool Copy(std::vector<uint8_t>& out, uint32_t distance, uint32_t length, uint32_t maxSize)
 {
     if (distance == 0 || distance > out.size()) return length == 0;
+    if (length > maxSize - out.size()) return false;
     size_t from = out.size() - distance;
     for (uint32_t i = 0; i < length; ++i) out.push_back(out[from + i]);
     return true;
@@ -563,15 +564,16 @@ std::vector<uint8_t> Compress(const uint8_t* src, uint32_t srcSize, uint32_t lev
     return out;
 }
 
-bool Decompress(const uint8_t* src, uint32_t srcSize, std::vector<uint8_t>& out)
+bool Decompress(const uint8_t* src, uint32_t srcSize, std::vector<uint8_t>& out, uint32_t maxSize)
 {
-    if (srcSize == 0) return false;
+    if (srcSize == 0 || out.size() > maxSize) return false;
     Reader in{src, srcSize, 1, static_cast<int32_t>(srcSize - 1)};
     const uint8_t header = src[0];
     const uint32_t mode = (header >> 4) & 3;
     const uint32_t level = header & 0xf;
 
     if (level == 0) {
+        if (srcSize - 1 > maxSize - out.size()) return false;
         out.insert(out.end(), src + 1, src + srcSize);
         return srcSize - 1 != 0;
     }
@@ -584,6 +586,7 @@ bool Decompress(const uint8_t* src, uint32_t srcSize, std::vector<uint8_t>& out)
             if (in.remaining <= 0) continue;
             while (bit != 0) {
                 if (!(flags & bit)) {
+                    if (out.size() == maxSize) return false;
                     out.push_back(in.TakeByte());
                 } else {
                     auto next = [&] {
@@ -601,7 +604,7 @@ bool Decompress(const uint8_t* src, uint32_t srcSize, std::vector<uint8_t>& out)
                     if (flags & bit) len |= 4;
                     if (len == 7) len = in.TakeByte();
                     const uint32_t dist = in.TakeByte();
-                    if (!Copy(out, dist, len + 3)) return false;
+                    if (!Copy(out, dist, len + 3, maxSize)) return false;
                 }
                 bit <<= 1;
                 if (in.remaining < 1) return true;
@@ -627,6 +630,7 @@ bool Decompress(const uint8_t* src, uint32_t srcSize, std::vector<uint8_t>& out)
                         bit = 1;
                     }
                     if (!(bit & flags)) {
+                        if (out.size() == maxSize) return false;
                         out.push_back(in.TakeByte());
                     } else {
                         const uint32_t n = in.Byte(in.pos) + 3u;
@@ -634,6 +638,7 @@ bool Decompress(const uint8_t* src, uint32_t srcSize, std::vector<uint8_t>& out)
                         in.remaining += -1 - static_cast<int32_t>(n);
                         const uint32_t avail = in.pos < srcSize ? srcSize - in.pos : 0;
                         const uint32_t take = n < avail ? n : avail;
+                        if (take > maxSize - out.size()) return false;
                         out.insert(out.end(), src + in.pos, src + in.pos + take);
                         in.pos += take;
                         if (take != n) return false;
@@ -644,7 +649,7 @@ bool Decompress(const uint8_t* src, uint32_t srcSize, std::vector<uint8_t>& out)
                     in.remaining -= 2;
                     uint32_t len = (token >> distBits) & lenMask;
                     if (len == lenMask) len = in.TakeByte();
-                    if (!Copy(out, token & distMask, len + 3)) return false;
+                    if (!Copy(out, token & distMask, len + 3, maxSize)) return false;
                 }
                 bit <<= 1;
                 if (in.remaining < 1) return true;
@@ -661,6 +666,7 @@ bool Decompress(const uint8_t* src, uint32_t srcSize, std::vector<uint8_t>& out)
         const uint32_t sym = in.Symbol(lit);
         if (sym == kEnd) break;
         if (sym < kFirstLength) {
+            if (out.size() == maxSize) return false;
             out.push_back(static_cast<uint8_t>(sym));
             continue;
         }
@@ -668,7 +674,7 @@ bool Decompress(const uint8_t* src, uint32_t srcSize, std::vector<uint8_t>& out)
         const uint32_t len = lc.base + 3 + in.Bits(lc.extra);
         const uint32_t hi = in.Symbol(dist);
         const uint32_t lo = in.Bits(lowBits);
-        if (!Copy(out, ((hi << lowBits) + lo) & distMask, len)) return false;
+        if (!Copy(out, ((hi << lowBits) + lo) & distMask, len, maxSize)) return false;
     }
     return true;
 }

@@ -28,6 +28,7 @@ struct AssetIndex {
     std::unordered_set<KUID, KUIDHash> listed;
     std::map<std::pair<std::string, std::string>, std::string> settings;
     IndexTables tables;
+    std::unordered_map<unsigned, size_t> byAuthor;
     const DependencyDatabase* dependencies = nullptr;
     int generatorAuthor = -2;
 

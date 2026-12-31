@@ -174,6 +174,8 @@ bool WriteConfig(const fs::path& path, const std::string& data)
 bool Original(const AssetRecord& r) { return r.text64 == "original" && !r.text60.empty(); }
 } // namespace
 
+std::string PackageLeaf(KUID id) { return PackageName(id).substr(8); }
+
 LocalPackages::LocalPackages(fs::path privateRoot, AssetIndex& index, DependencyDatabase& dependencies)
     : root(std::move(privateRoot)), index(index), dependencies(dependencies)
 {
@@ -198,6 +200,7 @@ bool LocalPackages::Run(auto operation)
         Fail(e.what());
     }
     if (changed) {
+        ++generation;
         // Invalidate both transitive dependency caches once per batch, including aliases and cycles.
         for (auto& r : index.records) r.flags[5] &= 0xbb;
         index.Rebuild();
@@ -273,6 +276,14 @@ bool LocalPackages::Refresh(KUID id, bool local, bool original, const std::strin
     diagnostics = {};
     const bool parsed = ReadLocalConfig(directory, diagnostics);
     auto& r = diagnostics.record;
+    // 4BCBBA: a newly created edit can have no initial config at all.
+    if (!local && !original && !parsed &&
+        !Attributes(directory / "config.txt") && !Attributes(directory / "config.chump")) {
+        r.id = id;
+        r.flags[12] = 0x0c;
+        r.text50 = before ? before->text50 : edit.substr(8);
+        r.BuildSearchText();
+    }
     if (r.id != id) return Fail("Package KUID does not match its directory");
     const bool valid = parsed && ValidateLocalScript(directory, diagnostics);
     if (before) {
@@ -301,7 +312,7 @@ bool LocalPackages::Refresh(KUID id, bool local, bool original, const std::strin
     r.text5c = edit;
     r.word0c = files.size;
     r.word10 = files.token;
-    r.flags[5] = (r.flags[5] & 1) | 0x80 | (valid ? 0 : 8) | (diagnostics.warnings.empty() ? 0 : 16);
+    r.flags[5] = 0x81 | (valid ? 0 : 8) | (diagnostics.warnings.empty() ? 0 : 16);
     r.flags[13] = files.scripts;
     if (!Store(id, r, diagnostics.dependencies)) return false;
     stamps[id] = files.stamp;
@@ -310,9 +321,14 @@ bool LocalPackages::Refresh(KUID id, bool local, bool original, const std::strin
 
 bool LocalPackages::Scan(bool force)
 {
-    return Run([&] {
-        struct Folders { bool local = false, original = false; std::string edit; };
-        std::map<KUID, Folders, KUIDLess> found;
+    RepairScan scan;
+    return Step(scan, force, UINT_MAX);
+}
+
+bool LocalPackages::Step(RepairScan& scan, bool force, unsigned batch)
+{
+    auto& found = scan.pending;
+    auto discover = [&] {
         std::map<std::string, KUID> edits;
         for (const auto& r : index.records) {
             if (!r.text60.empty() && !Original(r)) continue;
@@ -360,10 +376,24 @@ bool LocalPackages::Scan(bool force)
                 slot = std::move(name);
             }
         }
-        for (const auto& [id, slots] : found)
+        scan.total = found.size();
+        return true;
+    };
+    const bool success = Run([&] {
+        // A commit, edit or revert between ticks invalidates the captured folder choices.
+        if (!scan.total || scan.generation != generation) {
+            found.clear();
+            if (!discover()) return false;
+        }
+        while (batch-- && !found.empty()) {
+            const auto& [id, slots] = *found.begin();
             if (!Refresh(id, slots.local, slots.original, slots.edit, force)) return false;
+            found.erase(found.begin());
+        }
         return true;
     });
+    scan.generation = generation;
+    return success;
 }
 
 bool LocalPackages::Invalidate(KUID id)
@@ -375,7 +405,7 @@ bool LocalPackages::Invalidate(KUID id)
     });
 }
 
-bool LocalPackages::Publish(const fs::path& source, KUID* installed)
+bool LocalPackages::Publish(const fs::path& source, KUID* installed, bool keepEdit)
 {
     Contents files;
     if (!SafePath(source) || !Attributes(source)) return Fail("Unsafe installation source");
@@ -411,9 +441,9 @@ bool LocalPackages::Publish(const fs::path& source, KUID* installed)
     }
     fs::create_directories(path.parent_path());
     if (replace) change.Move(path, change.work / "previous");
-    if (!installed) change.Move(source, change.work / "edit");
+    if (!installed && !keepEdit) change.Move(source, change.work / "edit");
     change.Move(staged, path);
-    if (!Refresh(id, true, before && Original(*before), {}, true)) return false;
+    if (!Refresh(id, true, before && Original(*before), keepEdit ? before->text5c : std::string{}, true)) return false;
     change.Finish();
     if (installed) *installed = id;
     return true;
@@ -421,7 +451,7 @@ bool LocalPackages::Publish(const fs::path& source, KUID* installed)
 
 bool LocalPackages::Install(const fs::path& directory, KUID& installed)
 {
-    return Run([&] { return Publish(directory, &installed); });
+    return Run([&] { return Publish(directory, &installed, false); });
 }
 
 bool LocalPackages::Edit(KUID id, fs::path& directory)
@@ -442,7 +472,7 @@ bool LocalPackages::Edit(KUID id, fs::path& directory)
         const auto base = root / "editing";
         if (!SafePath(base)) return Fail("Unsafe editing root");
         fs::create_directory(base);
-        if (leaf.empty() || Attributes(base / leaf)) leaf = "edit " + PackageName(id).substr(8);
+        if (leaf.empty() || Attributes(base / leaf)) leaf = "edit " + PackageLeaf(id);
         const auto target = base / leaf;
         if (Attributes(target)) return Fail("Editing directory exists");
         Change change(root);
@@ -465,12 +495,20 @@ bool LocalPackages::Edit(KUID id, fs::path& directory)
     });
 }
 
-bool LocalPackages::Commit(KUID id)
+bool LocalPackages::AdoptEdit(KUID id, const std::string& edit)
+{
+    return Run([&] {
+        if (!id.author || id == invalid || !SafeEdit(edit) || index.Find(id)) return Fail("Invalid new edit");
+        return Refresh(id, false, false, edit, true);
+    });
+}
+
+bool LocalPackages::Commit(KUID id, bool keepEdit)
 {
     return Run([&] {
         const auto* r = index.Find(id);
         if (!r || !SafeEdit(r->text5c)) return Fail("Not open for edit");
-        return Publish(root / r->text5c, nullptr);
+        return Publish(root / r->text5c, nullptr, keepEdit);
     });
 }
 

@@ -169,6 +169,15 @@ bool DecodeTags(const IndexTree& tree, std::string* out)
     return Decode(tree.data, tree.version, out, false);
 }
 
+bool Normalize(IndexTree& tree)
+{
+    std::string body;
+    if (tree.version > 1 || !Decode(tree.data, tree.version, &body, true)) return false;
+    tree.data = std::move(body);
+    tree.version = 1;
+    return true;
+}
+
 KUID Unpack(unsigned packed, int asset)
 {
     // 579AD0: unlike TStream::ReadKUID, ACS puts the packed author first.
@@ -505,6 +514,19 @@ struct Reader {
 
 } // namespace
 
+bool Acs::ReadTree(TStream& input, IndexTree& tree)
+{
+    return Reader{input, input.Size()}.Tree(tree);
+}
+
+bool Acs::WriteTree(TStream& output, const IndexTree& tree)
+{
+    if (tree.version > 1 || tree.data.size() > INT_MAX || !DecodeTags(tree)) return false;
+    const unsigned size = static_cast<unsigned>(tree.data.size());
+    return output.Write32(acs) == 4 && output.Write32(tree.version) == 4 && output.Write32(tree.reserved) == 4 &&
+           output.Write32(size) == 4 && output.Write(tree.data.data(), size) == size && !output.Failed();
+}
+
 bool IndexTables::InArchive(const KUID& id) const
 {
     for (const auto& row : archives)
@@ -522,11 +544,15 @@ bool IndexTables::WriteSection(TStream& output, View section) const
            output.Write32(size) == 4 && output.Write(data.data(), size) == size;
 }
 
-unsigned IndexTables::ReadWord(View section, View key, unsigned fallback) const
+unsigned Acs::TagWord(const Tag& tag, unsigned fallback)
 {
-    const Tag tag = Setting(*this, section, key);
     if (tag.type == 1) return tag.data.size() == 4 ? Load<unsigned>(tag.data) : fallback;
     return TextWord(TagText(tag), fallback);
+}
+
+unsigned IndexTables::ReadWord(View section, View key, unsigned fallback) const
+{
+    return TagWord(Setting(*this, section, key), fallback);
 }
 
 KUID IndexTables::ReadKUID(View section, View key) const
@@ -551,6 +577,9 @@ bool ReadIndexTables(TStream& input, unsigned version, AssetIndex& index)
     index.settings = std::move(parsed.settings);
     index.listed = std::move(parsed.listed);
     index.tables = std::move(parsed.tables);
+    index.byAuthor.clear();
+    for (size_t i = 0; i < index.tables.authors.size(); ++i)
+        index.byAuthor[index.tables.authors[i].secondaryId] = i;
     return true;
 }
 

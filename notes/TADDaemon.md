@@ -266,6 +266,7 @@ cmake -S src -B build32-all -A Win32 -DIMPLIB=<jet-import-directory>
 cmake --build build32-all --config Release --target diff_stream diff_transport diff_rpc
 cmake --build build32-all --config Release --target diff_index diff_tables diff_dependencies diff_state diff_filters
 cmake --build build32-all --config Release --target diff_config diff_script diff_packages diff_writer diff_scheduler diff_store
+cmake --build build32-all --config Release --target diff_info diff_index_tasks diff_tasks diff_downloads diff_archives diff_services TADDaemon
 ```
 
 In an isolated directory stage retail `KernelStandard_7c.dll`, `ijl10.dll` and the
@@ -435,6 +436,68 @@ Tests cover corrupt and truncated input, a stopped rename, a locked target, shor
 writes and size backfill failure, shutdown failure and restart. Disk exhaustion is
 simulated by a bounded output stream; the host disk was not filled. No transaction
 spans SQL, package directories and TDX. Error-path tests are not stock crash parity.
+
+### Offline service checks
+
+Run the six additional `diff_*` programs above with no arguments in the same isolated
+Win32 fixture. `diff_downloads` uses a local gzip listing and a synthetic CDP, not an
+account. The server does not contact the DLS, launch a command host, load arbitrary TNI
+providers or implement product-key operations (131–133). Archive operations can use
+a registered command host. Command 271 checks the shipped precompiled `gs.gsl` against
+the private copy; this does not replace the script compiler.
+
+Use the [lab runbook](agents/cutover.md#repeatable-game-checks), including the **newly
+built** window helper. Park the old lab files outside `game`, stage a disposable full
+profile and the new Win32 `bin/TADDaemon.exe`, and pass the SHA-256 of the **build
+output** to the launcher. Never stage it in the installed game. The executable requires
+`TRAINZ_TAD_LAB` matching its own `.scratch/game61388/game` root. The launcher sets this
+only in the hash-checked mode. Its log contains command metadata, not request payloads.
+
+```powershell
+$hash = (Get-FileHash build32-all/Release/TADDaemon.exe).Hash
+./tools/trainz_lab.ps1 -Run game-only -DaemonHash $hash
+./tools/trainz_lab.ps1 -Run manager-only -DaemonHash $hash -Manager
+./tools/trainz_lab.ps1 -Run shared-game -DaemonHash $hash
+# While shared-game is at the menu, from another shell with the same $hash:
+./tools/trainz_lab.ps1 -Run shared-manager -DaemonHash $hash -Manager -JoinRun shared-game
+```
+
+Inspect each client's own `-Frame` before `-CloseMenu`. For a joint run check that
+both clients use the same local listener and that the survivor still responds after
+the first exits. Both monitors wait for the service to close. `-ProbeDaemon` instead
+starts just the staged executable for a loopback replay; connect within ten seconds
+of readiness. A deliberate rejection (e.g. 195 with an invalid handle) belongs in a
+probe, not a clean game run. Save the reports and restore the parked files after all
+processes exit. This is a compatibility check, not a replacement for the stock oracle.
+
+### U10–U11 evidence and limits
+
+The Win32 Release service uses the same profile key and loopback handshake as the
+retail clients. `4BF5A0` resolves `file://trainz/data/` and `file://trainz/asset/`;
+`4D1680` requires a nonempty Jet file, and `461850` writes the relative path **and**
+the substitution name. A cache-only implementation loses the menu artwork. Bare
+properties in `string-table` are type 5, distinct from `""`; treating the next key
+as their value drops the route menu and settings libraries. The 259 text configs
+from the lab's `Base.ja` parse; this is not a byte comparison of every config.
+
+The isolated service matched 91 captured responses in each session mode. For 16
+local URL cases, compare the status bytes after the connection-specific 64-bit
+handle, then query 232 and release with 231. Invalid archive handle 195 closes
+the connection. The earlier 52 read-only cases and both index round trips still
+match. All 20 test targets passed with each KernelStandard. Synthetic CDP and
+CMPA cases do not establish parity for arbitrary retail packages. Local validation
+still lacks the full TET/GS toolchain and command-host launch. Network transfers,
+account workflows and external TNI services are outside the offline check.
+
+The new EXE ran without a second daemon image and opened the stock database.
+Trainz and Content Manager each passed a solo open/exit. In both joint runs a
+single listener served both clients, the remaining client kept its connection
+after the other exited, and the service closed with exit 0. Stock TADDaemon
+subsequently returned a setting written by the replacement, 784709 records and
+repair level 0. **Joint shutdown is not clean:** Trainz exited `0xC0000005`
+after `End.` in both orders (`ntdll+4E8F2` and `+4E938`). Stock-only controls
+also hit `ntdll+4E8F2` and `+4E906`; the faulting module alone does not establish
+the cause. Do not waive the exit-code gate or deploy to a real profile.
 
 ## Reconstruction units
 

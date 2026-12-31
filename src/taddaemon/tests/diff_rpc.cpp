@@ -47,8 +47,8 @@ const Bytes missing(8, 0xff);
 void Validation(Lab& lab, RpcServer& server)
 {
     auto [caller, first] = lab.Pair(0);
-    auto [host, second] = lab.Pair(0);
-    auto [other, third] = lab.Pair(0);
+    auto [host, second] = lab.Pair(1);
+    auto [other, third] = lab.Pair(1);
     auto serve = [&](Connection peer) {
         return std::async(std::launch::async, [&server, socket = std::move(peer)]() mutable {
             return server.Serve(std::move(socket));

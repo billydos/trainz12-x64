@@ -4,9 +4,17 @@
 #include "AssetStore.h"
 #include "Stream.h"
 #include "Commands.h"
+#include "Acs.h"
+#include "ArchiveTasks.h"
+#include "DownloadQueue.h"
+#include "IndexTasks.h"
+#include "InfoQueries.h"
+#include "PackageTasks.h"
+#include "ServiceTasks.h"
 
 #include <algorithm>
 #include <chrono>
+#include <fstream>
 #include <optional>
 #include <cstdio>
 #include <utility>
@@ -106,20 +114,91 @@ bool Dispatch(const AssetIndex& index, AssetStore* store, Transaction& tx)
 }
 }  // namespace
 
-RpcServer::RpcServer(AssetStore& db) : index(db.Index()), store(&db) {}
+struct RpcServer::Tasks {
+    IndexTasks updates;
+    ArchiveTasks archives;
+    PackageTasks packages;
+    DownloadQueue downloads{updates.info};
+    ServiceTasks services;
+    std::optional<bool> coreReady;
+
+    bool Run(AssetStore& store, Transaction& tx)
+    {
+        TBuffer input(tx.input), output(tx.output);
+        const auto cmd = tx.command, id = tx.connection;
+        switch (cmd) {
+        case 20: case 21: case 23: case 28: case 29: case 48: case 70:
+            return updates.info.Dispatch(cmd, id, store, input, output);
+        case 3: case 4: case 30: case 31: case 32: case 33: case 34: case 35: case 36: case 37:
+        case 39: case 40: case 41: case 49: case 61: case 62: case 63: case 64: case 65:
+            return packages.Dispatch(cmd, id, store, input, output);
+        case 6: case 7: case 24: case 25: case 47: case 58: case 59: case 73: case 74: case 90:
+        case 91: case 94: case 95: case 101: case 120: case 121: case 122: case 123: case 130:
+        case 131: case 132: case 133: case 134: case 182: case 183: case 243: case 244:
+            return updates.Dispatch(cmd, id, store, input, output);
+        case 192: case 193: case 194: case 195: case 196: case 197: case 199: case 202:
+        case 203: case 204: case 205: case 206: case 207: case 208: case 209: case 210: case 211:
+            return archives.Dispatch(cmd, id, store, input, output);
+        case 57: case 135: case 136: case 150: case 160: case 161: case 230: case 231: case 232:
+        case 235: case 236: case 240: case 241: case 245:
+            return downloads.Dispatch(cmd, id, store, input, output);
+        case 220: case 250: case 251: case 252: case 253: case 254: case 255: case 256: case 257:
+        case 280: case 281: case 282: case 283: case 290: case 303: case 304: case 305: case 306:
+        case 307: case 308: case 309: case 310: case 311:
+            return services.Dispatch(cmd, id, store, input, output);
+        case 271: {
+            if (!input.AtEnd()) return false;
+            // 4CBCC0 looks up GameObject in gs.gsl. Only accept the shipped precompiled library;
+            // the local script validator cannot rebuild the core libraries.
+            if (!coreReady) {
+                std::filesystem::path path;
+                coreReady = false;
+                if (store.PrivatePath("libraries/gs.gsl", path)) {
+                    std::ifstream local(path, std::ios::binary);
+                    std::ifstream base(store.GameRoot() / "prebuilt/libraries/gs.gsl", std::ios::binary);
+                    using It = std::istreambuf_iterator<char>;
+                    if (base && local) {
+                        const std::string symbols{It(base), It()};
+                        coreReady = symbols.find("GameObject::") != symbols.npos &&
+                                    std::equal(symbols.begin(), symbols.end(), It(local), It());
+                    }
+                }
+            }
+            const uint8_t ready = *coreReady;
+            return output.Write(&ready, 1) == 1;
+        }
+        default:
+            return Dispatch(store.Index(), &store, tx);
+        }
+    }
+};
+
+RpcServer::RpcServer(AssetStore& db) : tasks(std::make_shared<Tasks>()), index(db.Index()), store(&db)
+{
+    tasks->archives.host = [this](unsigned caller, auto& request, auto& reply) {
+        // The archive code rechecks the handle after the host returns.
+        struct Relock {
+            std::recursive_mutex& lock;
+            ~Relock() { lock.lock(); }
+        } restore{store->Mutex()};
+        store->Mutex().unlock();
+        return HostCall(caller, request, reply);
+    };
+}
 
 struct RpcServer::Session {
     Connection socket;
     uint32_t id;
     std::mutex writes;
-    bool host = false, waiting = false, disconnected = false;
-    std::optional<bool> result;
+    bool host = false, waiting = false, retired = false;
+    std::atomic<bool> disconnected = false;
+    std::optional<std::vector<uint8_t>> result;
     explicit Session(Connection s) : socket(std::move(s)) {}
 };
 
 namespace {
-// 59CD80 / 573DB0: a versioned diagnostic list precedes the validation result.
-bool HostResult(TStream& input, bool& result)
+// 59CD80 / 573DB0: a versioned diagnostic list precedes the opcode-specific result.
+bool HostResult(TStream& input)
 {
     if (input.Read32() != 0) return false;
     const unsigned count = input.Read32();
@@ -133,10 +212,7 @@ bool HostResult(TStream& input, bool& result)
         }
         if (input.Failed()) return false;
     }
-    uint8_t byte;
-    if (input.Read(&byte, 1) != 1 || !input.AtEnd()) return false;
-    result = byte != 0;
-    return true;
+    return !input.Failed();
 }
 } // namespace
 
@@ -146,22 +222,34 @@ bool RpcServer::Validate(Pending& job, Jet::DynamicBuffer& output)
     auto& payload = job.request.payload;
     Jet::DynamicBuffer request(payload.data(), static_cast<unsigned>(payload.size()), true);
     TBuffer input(request), reply(output);
-    const auto package = input.ReadString();
-    const auto path = input.ReadString();
-    if (input.Failed() || !input.AtEnd() || path.empty() || path.size() >= 260 ||
+    std::string package, path;
+    if (!Acs::ReadText(input, package) || !Acs::ReadText(input, path) || !input.AtEnd() ||
+        path.empty() || path.size() >= 260 ||
         path.front() == '\\' || path.front() == '/' || path.find(':') != path.npos ||
         path.find("..") != path.npos || (package != "local" && package != "original" && package != "editing"))
         return false;
+    std::filesystem::path checked;
+    if (store && !store->PrivatePath(package + "/" + path, checked)) return false;
     Jet::DynamicBuffer data;
     TBuffer body(data);
     if (body.Write32(0) != 4 || !body.WriteString(package) || !body.WriteString(path)) return false;
-    uint8_t valid = 0;
+    Jet::DynamicBuffer result;
+    if (HostCall(job.session->id, data, result))
+        return result.size == 1 && reply.Write(result.data, 1) == 1;
+    return reply.Write("\0", 1) == 1;
+}
+
+bool RpcServer::HostCall(unsigned caller, Jet::DynamicBuffer& data, Jet::DynamicBuffer& reply)
+{
     std::unique_lock lock(mutex);
+    auto active = [&] {
+        return !stop && std::any_of(sessions.begin(), sessions.end(), [&](const auto& s) { return s->id == caller; });
+    };
     for (int attempt = 0; attempt < 2; ++attempt) {
         const auto it = std::find_if(sessions.begin(), sessions.end(), [&](const auto& peer) {
-            return peer->host && peer != job.session && !peer->waiting && !peer->disconnected;
+            return peer->host && peer->id != caller && !peer->waiting && !peer->retired;
         });
-        if (it == sessions.end()) break;
+        if (it == sessions.end() || !active()) break;
         auto peer = *it;
         peer->waiting = true;
         peer->result.reset();
@@ -173,18 +261,20 @@ bool RpcServer::Validate(Pending& job, Jet::DynamicBuffer& output)
         }
         lock.lock();
         if (sent) hostReply.wait_for(lock, std::chrono::milliseconds(600000), [&] {
-            return peer->result || peer->disconnected || job.session->disconnected;
+            return peer->result || peer->disconnected || !active();
         });
         peer->waiting = false;
         if (peer->result) {
-            valid = *peer->result;
-            break;
+            auto bytes = std::move(*peer->result);
+            lock.unlock();
+            TBuffer output(reply);
+            const auto size = static_cast<unsigned>(bytes.size());
+            return !size || output.Write(bytes.data(), size) == size;
         }
         // Do not attribute a late reply to a later request.
-        peer->host = false;
-        if (job.session->disconnected) break;
+        peer->retired = true;
     }
-    return reply.Write(&valid, 1) == 1;
+    return false;
 }
 
 void RpcServer::Process(Pending& job)
@@ -208,20 +298,27 @@ void RpcServer::Process(Pending& job)
         }
         if (tx.command == 141) {
             TBuffer input(tx.input);
-            bool result;
-            if (!HostResult(input, result)) return false;
+            if (!HostResult(input)) return false;
             std::lock_guard lock(mutex);
             if (session.waiting && !session.result) {
-                session.result = result;
+                body.erase(body.begin(), body.begin() + input.Position());
+                session.result.emplace(std::move(body));
                 hostReply.notify_all();
             }
             return true;
         }
+        if (tx.command == 270) return body.size() == 1;
         if (!store) return Dispatch(index, nullptr, tx);
         std::lock_guard lock(store->Mutex());
         if (tx.command == 22) store->Touch();  // 4B6DD0 -> 44E6F0; unrelated reads do not defer saving.
-        return Dispatch(index, store, tx);
+        if (session.disconnected || !tasks->Run(*store, tx)) return false;
+        if (tx.command == 220) {
+            std::lock_guard queue(mutex);
+            for (auto& peer : sessions) if (peer->host) peer->socket.Shutdown();
+        }
+        return true;
     };
+    if (store) std::fprintf(stderr, "rpc peer=%u id=%u cmd=%u bytes=%zu\n", tx.connection, tx.id, tx.command, body.size());
     if (!process()) {
         std::fprintf(stderr, "TADServerTransaction::Process> clientTransactionID=%u failed (commandID=%u)\n",
                      tx.id, tx.command);
@@ -230,6 +327,21 @@ void RpcServer::Process(Pending& job)
         std::lock_guard lock(session.writes);
         if (!session.socket.SendReply(tx.id, {tx.output.data, tx.output.size})) session.socket.Shutdown();
     }
+    if (tx.command == 270 && body.size() == 1) {
+        // 462280: immediate shutdown, or notify all clients first and wait for the requester.
+        std::unique_lock lock(mutex);
+        if (!body[0]) { stop = true; return; }
+        auto peers = sessions;
+        lock.unlock();
+        const unsigned mask = 0x200;
+        for (auto& peer : peers) {
+            std::lock_guard writer(peer->writes);
+            if (!peer->socket.SendNotice(0, {reinterpret_cast<const uint8_t*>(&mask), sizeof(mask)}))
+                peer->socket.Shutdown();
+        }
+        lock.lock();
+        draining = true;
+    }
 }
 
 size_t RpcServer::Serve(Connection socket)
@@ -237,6 +349,7 @@ size_t RpcServer::Serve(Connection socket)
     auto session = std::make_shared<Session>(std::move(socket));
     {
         std::lock_guard lock(mutex);
+        if (stop) return 0;
         session->id = ++nextConnection;
         sessions.push_back(session);
     }
@@ -244,7 +357,7 @@ size_t RpcServer::Serve(Connection socket)
     unsigned long started;
     while (session->socket.ReadRequest(request, &started)) {
         Pending job{session, std::move(request), started};
-        if (!session->socket.SessionFlag() || job.request.command == 141) {
+        if (!session->socket.SessionFlag() || job.request.command == 140 || job.request.command == 141) {
             Process(job);
             continue;
         }
@@ -259,20 +372,46 @@ size_t RpcServer::Serve(Connection socket)
     }
     // 4732F0 cancels only work not already claimed. Keep the socket object alive for in-flight workers.
     session->socket.Shutdown();
-    std::lock_guard lock(mutex);
+    std::unique_lock lock(mutex);
     session->disconnected = true;
     std::erase(sessions, session);
     hostReply.notify_all();
-    return std::erase_if(pending, [&](const Pending& job) {
+    const auto cancelled = std::erase_if(pending, [&](const Pending& job) {
         if (job.session != session) return false;
         pendingBytes -= job.request.payload.size();
         return true;
     });
+    lock.unlock();
+    if (store) {
+        std::lock_guard profile(store->Mutex());
+        tasks->downloads.Disconnect(session->id);
+        tasks->packages.Disconnect(session->id);
+        tasks->archives.Disconnect(session->id);
+    }
+    return cancelled;
+}
+
+bool RpcServer::Stopping()
+{
+    std::lock_guard lock(mutex);
+    return stop || (draining && sessions.size() <= 1);
+}
+
+void RpcServer::Shutdown()
+{
+    std::lock_guard lock(mutex);
+    stop = true;
+    hostReply.notify_all();
+    for (auto& session : sessions) session->socket.Shutdown();
 }
 
 bool RpcServer::Tick(float now, bool busy)
 {
     if (!store) return false;
+    if (std::unique_lock lock(store->Mutex(), std::try_to_lock); lock) {
+        tasks->packages.Tick(*store);
+        tasks->downloads.Tick(*store);
+    }
     const bool started = store->Tick(now, busy);
     // 46ABC0: one main-loop sender, coalescing changes for five seconds between notices.
     if (now < lastNotice + 5.0) return started;
@@ -293,11 +432,11 @@ bool RpcServer::Tick(float now, bool busy)
     return started;
 }
 
-void RpcServer::RunWorker(std::stop_token stop)
+void RpcServer::RunWorker(std::stop_token token)
 {
     for (;;) {
         std::unique_lock lock(mutex);
-        if (!work.wait(lock, stop, [&] { return !pending.empty(); }) || stop.stop_requested()) return;
+        if (!work.wait(lock, token, [&] { return !pending.empty(); }) || token.stop_requested()) return;
         Pending job = std::move(pending.front());
         pending.pop_front();
         pendingBytes -= job.request.payload.size();

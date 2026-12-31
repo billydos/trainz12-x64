@@ -90,7 +90,12 @@ void Settings(AssetStore& store, const fs::path& primary)
     call(8, [](TStream& s) { s.Write32(150); }, empty);
     call(8, [](TStream& s) { s.Write32(100); }, empty);
     call(5, empty, [](TStream& s) { assert(s.Read32() == 150); });
+    call(271, empty, [](TStream& s) { uint8_t ready; assert(s.Read(&ready, 1) == 1 && !ready); });
+    call(270, [](TStream& s) { s.Write("\1", 1); }, empty);
+    assert(client.ReadReply(notice) && notice.command == NoticeType && !notice.id);
+    assert((notice.payload == std::vector<uint8_t>{0, 2, 0, 0}));
     assert(client.Disconnect() && !worker.get());
+    assert(server.Stopping());
     assert(!Change(store, 103, [&](TStream& s) { key(s, "label"); s.Write32(8); s.Write("bad", 3); }));
     assert(!Change(store, 50, [](TStream& s) { s.WriteKUID(asset); }));
     assert(store.Index().settings.at({"local-settings", "label"}) == "blue");
@@ -113,6 +118,16 @@ void Exercise(const fs::path& root, const fs::path& base)
         assert(store.Open(base) && store.Source() == IndexSource::Primary && !store.Dirty());
         AssetStore duplicate(root);
         assert(!duplicate.Open(base));
+        fs::path result;
+        assert(store.PrivatePath("cache/incoming.cdp", result) && result == root / "cache/incoming.cdp");
+        assert(store.PrivatePath((root / "incoming.cmpa").string(), result) && result == root / "incoming.cmpa");
+        for (auto name : {"../outside", "cache/../a", "C:x", "\\\\server\\share", "cache/nul.txt", "a:stream",
+                          "cache/AUX", "foo.", "foo ", "assets.TDX", "cache/assets.bku", "assets.sql-wal"})
+            assert(!store.PrivatePath(name, result));
+        assert(!store.PrivatePath(base.string(), result));
+        fs::create_hard_link(primary, root / "other");
+        assert(!store.PrivatePath("other", result));
+        fs::remove(root / "other");
         assert(!store.Tick(10));
         if (first) Settings(store, primary);
         else {

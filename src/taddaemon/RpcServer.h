@@ -4,6 +4,7 @@
 #include "Transport.h"
 
 #include <condition_variable>
+#include <atomic>
 #include <deque>
 #include <memory>
 #include <mutex>
@@ -25,6 +26,8 @@ public:
     void RunWorker(std::stop_token stop);
     bool PumpMain();
     bool Tick(float now, bool busy = false);
+    bool Stopping();
+    void Shutdown();
 
 private:
     struct Session;
@@ -35,6 +38,10 @@ private:
     };
     void Process(Pending& job);
     bool Validate(Pending& job, Jet::DynamicBuffer& output);
+    bool HostCall(unsigned caller, Jet::DynamicBuffer& request, Jet::DynamicBuffer& reply);
+    struct Tasks;
+    std::shared_ptr<Tasks> tasks;
+    bool stop = false, draining = false;
     std::vector<std::shared_ptr<Session>> sessions;
     std::condition_variable hostReply;
     double lastNotice = 0;
