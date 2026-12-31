@@ -22,8 +22,8 @@ struct DLListNode {
 struct IListNode {
     IListNode();
     IListNode& operator=(const IListNode& o);
-    void* first;
-    void* second;
+    IListNode* first;   // next
+    IListNode* second;  // previous
 };
 
 struct ISingleListNode {

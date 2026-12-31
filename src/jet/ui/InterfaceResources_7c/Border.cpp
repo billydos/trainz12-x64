@@ -35,21 +35,6 @@ static_assert([] {
 
 }  // namespace
 
-Rect Intersect(const Rect& a, const Rect& b)  // 0x10001020, also used by Font
-{
-    const int rightA = a.x + a.w - 1, rightB = b.x + b.w - 1;
-    const int bottomA = a.y + a.h - 1, bottomB = b.y + b.h - 1;
-    Rect r;
-    r.x = a.x > b.x ? a.x : b.x;
-    r.y = a.y > b.y ? a.y : b.y;
-    r.w = (rightA < rightB ? rightA : rightB) - r.x + 1;
-    r.h = (bottomA < bottomB ? bottomA : bottomB) - r.y + 1;
-    // A negative extent clears the opposite coordinate, as in KernelResources.
-    if (r.h < 0) r.x = r.h = 0;
-    if (r.w < 0) r.y = r.w = 0;
-    return r;
-}
-
 unsigned int ParseJustification(const char* text)
 {
     if (_stricmp(text, "Left") == 0) return 1;

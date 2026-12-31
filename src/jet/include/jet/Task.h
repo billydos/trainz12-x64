@@ -5,16 +5,11 @@
 #include <jet/FastDynamicArray.h>
 #include <jet/KernelStandard.h>
 #include <jet/PString.h>
+#include <jet/SmallTypes.h>
 
 namespace Jet {
 
 class TaskManager;
-
-// intrusive list link (KernelStandard's IListNode: {next, prev})
-struct IListNode {
-    IListNode* next = nullptr;
-    IListNode* prev = nullptr;
-};
 
 // A periodically updated process. MSVC pads the vfptr to the class's 8-byte alignment, so the links sit at +8.
 struct TaskList;
@@ -65,24 +60,24 @@ struct TaskList {
     IListNode head;          // {first, last}
     unsigned long count = 0;
 
-    TaskList() { head.next = head.prev = &head; }
+    TaskList() { head.first = head.second = &head; }
     static Task* Of(IListNode* n) { return n ? static_cast<Task*>(n) : nullptr; }
     Task* End() { return static_cast<Task*>(&head); }
-    Task* First() { return Of(head.next); }
+    Task* First() { return Of(head.first); }
     void Unlink(Task* t)
     {
-        t->prev->next = t->next;
-        t->next->prev = t->prev;
-        t->prev = nullptr;
-        t->next = nullptr;
+        t->second->first = t->first;
+        t->first->second = t->second;
+        t->second = nullptr;
+        t->first = nullptr;
         --count;
     }
     void InsertBefore(Task* before, Task* t)
     {
-        t->next = before ? static_cast<IListNode*>(before) : nullptr;
-        t->prev = before->prev;
-        before->prev->next = t;
-        before->prev = t;
+        t->first = before;
+        t->second = before->second;
+        before->second->first = t;
+        before->second = t;
         ++count;
     }
     void Append(Task* t) { InsertBefore(End(), t); }
@@ -97,7 +92,7 @@ struct TaskList {
     void InsertSorted(Task* t)
     {
         Task* cur = First();
-        while (cur != End() && t->priority > cur->priority) cur = Of(cur->next);
+        while (cur != End() && t->priority > cur->priority) cur = Of(cur->first);
         InsertBefore(cur, t);
     }
 };

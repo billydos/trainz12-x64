@@ -1,6 +1,6 @@
 #pragma once
 
-#include <jet/Math.h>
+#include "../RectMath.h"
 #include <jet/Resource.h>
 
 namespace Jet {
@@ -8,7 +8,6 @@ namespace Jet {
 class Bitmap;
 class ConfigData;
 
-Rect Intersect(const Rect& a, const Rect& b);
 unsigned int ParseJustification(const char* text);
 
 class BorderResource : public Resource {
