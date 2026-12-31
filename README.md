@@ -36,10 +36,10 @@ https://discord.gg/DmqMJGtCZ
 ## 📊 Progress
 
 <!-- progress:start -->
-Measured by code size: complete modules count whole. Partial Jet modules count the code behind our exports; executables count [verified functions](notes/TADDaemon.md#component-coverage) (`tools/progress.py`, 2026-12-31).
+Win32 replacement progress, weighted by original code size. Complete modules count whole; partial Jet modules count the code behind our exports (`tools/progress.py`, 2026-12-31).
 
 ```
-🌍 Whole project      ███████░░░░░░░░░░░░░░░░░░░░░░░  23.7 %   7,122 KB left of 9,331
+🌍 Whole project      ████████████░░░░░░░░░░░░░░░░░░  40.9 %   5,511 KB left of 9,331
 
 🧩 Jet engine         ██████████████████████████████ 100.0 %       0 KB left of 2,208  19/19 modules
   🔧 Engine core      ██████████████████████████████ 100.0 %       0 KB left of   378  4/4 modules
@@ -49,11 +49,11 @@ Measured by code size: complete modules count whole. Partial Jet modules count t
   🐞 Debug            ██████████████████████████████ 100.0 %       0 KB left of    18  2/2 modules
 
 🚂 Game               ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░   0.0 %   5,434 KB left of 5,434  0/2 modules
-💾 TADDaemon          ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░   0.1 %   1,611 KB left of 1,612  0/1 modules
+💾 TADDaemon          ██████████████████████████████ 100.0 %       0 KB left of 1,612  1/1 modules
 💤 Not seen loaded    ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░   0.0 %      76 KB left of    76  0/2 modules
 ```
 
-The total includes Jet, the game and TNI, and the separate [TADDaemon service](PORT_PLAN.md#taddaemon-and-the-game-client). The [daemon inventory](MODLOG.md#taddaemon-build-61388-inventory) includes embedded libraries and compiler helpers. Analysis and the binary patch do not count as reconstructed code.
+The [TADDaemon replacement](MODLOG.md#taddaemon--u13-win32-tester-build) is complete for offline Win32 testing through U13. This does not imply full coverage of the original functions, online services or an x64 daemon.
 
 | Group | What it is |
 |---|---|
@@ -66,7 +66,7 @@ The total includes Jet, the game and TNI, and the separate [TADDaemon service](P
 | 💾 TADDaemon | Asset database service: indexing, dependencies, validation, saves, backups and repair |
 | 💤 Not seen loaded | Jet: Lexer (nothing references it), movie player (not loaded at the menu; re-check in a session) |
 
-Plan steps finished: 10 of 13 (`PORT_PLAN.md`). After the 32-bit replacement come the x64 build and the add-on compatibility tests.
+Plan steps finished: 11 of 14 (`PORT_PLAN.md`). After the 32-bit replacement come the x64 build and the add-on compatibility tests.
 
 <details><summary>Per module</summary>
 
@@ -100,7 +100,7 @@ Plan steps finished: 10 of 13 (`PORT_PLAN.md`). After the 32-bit replacement com
 | trainz.exe | 5,411 KB | 45,438 | - | ⬜ not started |
 | trainznativeinterface.dll | 23 KB | 369 | - | ⬜ not started |
 | 💾 **TADDaemon** | | | | |
-| TADDaemon.exe | 1,612 KB | 13,648 | - | 🟡 partial |
+| TADDaemon.exe | 1,612 KB | 13,648 | - | ✅ done (Win32 offline) |
 | 💤 **Not seen loaded** | | | | |
 | Lexer_7c | 18 KB | 233 | 0/185 | ⬜ not started |
 | DSMoviePlayer_7c | 58 KB | 728 | 0/1 | ⬜ not started |

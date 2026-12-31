@@ -293,7 +293,8 @@ mutex uses forward slashes but the opening exchange compares the original spelli
 
 ### Component coverage
 
-The progress bar counts 1,252 bytes in 14 distinct U1 bodies from the expanded map:
+The README counts the [U13 offline Win32 replacement](../PORT_PLAN.md#u13-standalone-release-qualification)
+as a whole module. The earlier U1 measurement covered 1,252 bytes in 14 distinct bodies:
 `4016D0`, `401780`, `4017E0`, `401890`, `404B30`, `57ED30`, `57ED40`, `57ED60`,
 `57EDB0`, `57EDD0`, `5858F0`, `585970`, `5859E0`, `585B00`. Do not count the same
 functions again for callers, the whole transport based on a frame match, or the game

@@ -1,4 +1,4 @@
-"""Port progress: how much of the game's native code is ours, weighted by code size.
+"""Win32 module replacement progress, weighted by original code size.
 
 Code size and function counts come from Ghidra (non-thunk functions); the daemon uses the aggregate only.
 Exports we own come from src/jet/<group>/<module>/implemented.txt, export totals from tools/progress_exports.tsv.
@@ -52,8 +52,8 @@ STATUS_ICON = {"done": "✅", "done*": "✅", "partial": "🟡", "not started": 
 FOLDER = {n: FOLDERS[label] for label, _, g, names in GROUPS if g == "jet" for n in names}
 # ExportFunctionStats after recovering callback entries (notes/TADDaemon.md, U0).
 CODE_TOTALS = {"TADDaemon.exe": (1_650_767, 13_648)}
-# Private map: count distinct, differentially checked bodies only (notes/TADDaemon.md, U1).
-EXECUTABLE_BYTES = {"TADDaemon.exe": 1_252}
+# Count accepted replacements as whole modules, not as verified original function bodies.
+COMPLETED_EXECUTABLES = {"TADDaemon.exe": "Win32 offline"}
 
 
 def map_path(group, fname):
@@ -142,7 +142,10 @@ def block():
             total = int(totals.get(name, 0))
             mine = owned(name)
             # a module with one or no export (a plugin entry only) is ours when its entry point is
-            share = (mine / total if total > 1 else float(mine > 0)) if group == "jet" else EXECUTABLE_BYTES.get(name, 0) / size
+            if group == "jet":
+                share = mine / total if total > 1 else float(mine > 0)
+            else:
+                share = float(name in COMPLETED_EXECUTABLES)
             # partial modules: the code behind our exports, not their count (many exports are tiny accessors)
             finished = share >= 0.999
             code_share = share if group != "jet" or finished or share == 0 else min(owned_bytes.get(name, 0) / size, share)
@@ -152,7 +155,8 @@ def block():
             status = ("done" if finished and share >= 1 else "done*" if finished else
                       "partial" if share > 0 else "not started")
             exp = f"{mine}/{total}" if group == "jet" else "-"
-            rows.append(f"| {name} | {size / 1024:,.0f} KB | {funcs:,} | {exp} | {STATUS_ICON[status]} {status} |")
+            scope = f" ({COMPLETED_EXECUTABLES[name]})" if name in COMPLETED_EXECUTABLES else ""
+            rows.append(f"| {name} | {size / 1024:,.0f} KB | {funcs:,} | {exp} | {STATUS_ICON[status]} {status}{scope} |")
         stats.append(g)
 
     def line(label, done, size, mods_done=None, mods=None):
@@ -168,8 +172,8 @@ def block():
     today = datetime.date.today().isoformat()
     out = [
         START,
-        "Measured by code size: complete modules count whole. Partial Jet modules count the code behind "
-        "our exports; executables count [verified functions](notes/TADDaemon.md#component-coverage) "
+        "Win32 replacement progress, weighted by original code size. Complete modules count whole; "
+        "partial Jet modules count the code behind our exports "
         f"(`tools/progress.py`, {today}).",
         "",
         "```",
@@ -181,10 +185,9 @@ def block():
         *(line(f"{EMOJI[g[0]]} {g[0]}", g[3], g[4], g[5], g[6]) for g in stats if g not in jet),
         "```",
         "",
-        "The total includes Jet, the game and TNI, and the separate [TADDaemon service]"
-        "(PORT_PLAN.md#taddaemon-and-the-game-client). The [daemon inventory]"
-        "(MODLOG.md#taddaemon-build-61388-inventory) includes embedded libraries and compiler helpers. "
-        "Analysis and the binary patch do not count as reconstructed code.",
+        "The [TADDaemon replacement](MODLOG.md#taddaemon--u13-win32-tester-build) is complete for "
+        "offline Win32 testing through U13. This does not imply full coverage of the original "
+        "functions, online services or an x64 daemon.",
         "",
         "| Group | What it is |",
         "|---|---|",

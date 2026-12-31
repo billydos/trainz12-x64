@@ -296,10 +296,10 @@ When export ownership changes, also pass `--exports DIR` with the full set of Je
    failure-path comparisons separate from [U10](notes/TADDaemon.md#reconstruction-units) queues.
    [U11](notes/TADDaemon.md#u10u11-evidence-and-limits) covers the standalone lab service.
    Never write to a live profile.
-10. [U12](notes/TADDaemon.md#u12-periodic-persistence) separates snapshot capture,
+10. ~~Qualify periodic saves, SQLite and the standalone Win32 tester build.~~ Done 2026-12-31.
+    [U12](notes/TADDaemon.md#u12-periodic-persistence) separates snapshot capture,
     durable publication and SQLite qualification. Keep the 3.7.10 control reproducible.
-    [U13](#u13-standalone-release-qualification) qualifies a relocatable Win32
-    tester build separately from the guarded lab executable.
+    [U13](#u13-standalone-release-qualification) passed on disposable offline profiles.
 11. [Rebuild TrainzNativeInterface](#11-rebuild-trainznativeinterface) as a standalone
     Win32 DLL. Qualify the x64 bridge separately in Phase 3.
 12. Continue trainz.exe subsystems through the loader DLL: GS compiler/VM, physics, world.
