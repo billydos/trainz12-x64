@@ -234,6 +234,7 @@ public:
     void* TextureManager() const { return *reinterpret_cast<void* const*>(reinterpret_cast<const char*>(this) + 0x94); }
     Display* __cdecl GetDisplay();
     OS* __cdecl GetOS();
+    void __cdecl DumpScreen(unsigned frame);
     SceneGraph* __cdecl GetSceneGraph();
     void __cdecl SetSceneGraph(SceneGraph* graph);
     void __cdecl DestroySceneGraph();
@@ -270,14 +271,8 @@ private:
 };
 JET_LAYOUT32(sizeof(SystemResourceViewer) == 0x0c);
 
-namespace Detail {
-struct LayerLink {
-    LayerLink* next;
-    LayerLink* prev;
-};
-}
-
-class Layer {
+// The intrusive node at +4 is a public RTTI base (also visible through DebugTextureView).
+class Layer : public IListNode {
 public:
     Layer(LayerGroup* group, const PString& name, int priority, bool flag);
     Layer(const PString& name, int priority, bool flag);
@@ -327,7 +322,6 @@ protected:
 private:
     friend class LayerGroup;
     friend struct LayerLifetimeAccess;
-    Detail::LayerLink link; // +0x04
     PString name;          // +0x0c
     int priority;          // +0x10
     unsigned char flags;   // +0x14
@@ -396,11 +390,10 @@ protected:
 
 private:
     friend struct LayerLifetimeAccess;
-    Detail::LayerLink sentinel; // +0x20
+    IListNode sentinel;         // +0x20
     int count;                  // +0x28
     Rect view;                  // +0x2c
 
-    static Layer* FromLink(Detail::LayerLink* link);
     void Insert(Layer* layer, bool beforeEqual);
     void Unlink(Layer* layer);
     Size DisplaySize();

@@ -67,7 +67,7 @@ struct LayerLifetimeAccess {
     static void Init(Layer& obj, const PString* name, int priority, bool visible,
                      LayerGroup* group, bool implicitRoot)
     {
-        obj.link = {};
+        obj.first = obj.second = nullptr;
         SetTable(&obj, Table::Layer);
         if (name) new (&obj.name) PString(*name);
         else new (&obj.name) PString("Not initialised");
@@ -103,7 +103,7 @@ struct LayerLifetimeAccess {
 
     static void Copy(Layer& obj, const Layer& source, bool construct)
     {
-        obj.link = source.link;
+        obj.IListNode::operator=(source);
         if (construct) {
             SetTable(&obj, Table::Layer);
             new (&obj.name) PString(source.name);
@@ -126,7 +126,7 @@ struct LayerLifetimeAccess {
     static void InitGroup(LayerGroup& obj)
     {
         SetTable(&obj, Table::Group);
-        obj.sentinel = {&obj.sentinel, &obj.sentinel};
+        obj.sentinel.first = obj.sentinel.second = &obj.sentinel;
         obj.count = 0;
         obj.view = {};
         obj.flags |= 2;
@@ -145,7 +145,7 @@ struct LayerLifetimeAccess {
     {
         SetTable(&obj, Table::Group);
         while (obj.count) {
-            auto* child = obj.FromLink(obj.sentinel.next);
+            auto* child = static_cast<Layer*>(obj.sentinel.first);
             obj.Unlink(child);
             VDelete(child);
         }

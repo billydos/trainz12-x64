@@ -4,8 +4,6 @@
 
 #include <windows.h>
 
-#include <cstddef>
-
 extern void* RsLayerManagerVftable[2];
 extern "C" void RsMirrorSync(const char* name);  // U11: keep exported data mirrors in step
 
@@ -42,30 +40,26 @@ void __cdecl Layer::BringToBack() { if (group) group->BringToBack(this); }
 void __cdecl Layer::ConvertToWindow(Point& point) const { if (group) group->ConvertToWindow(point); }
 void __cdecl Layer::ConvertToWindowAndClip(Rect& rect) const { if (group) group->ConvertToWindowAndClip(rect); }
 
-Layer* LayerGroup::FromLink(Detail::LayerLink* link)
-{
-    return reinterpret_cast<Layer*>(reinterpret_cast<unsigned char*>(link) - offsetof(Layer, link));
-}
-
 void LayerGroup::Insert(Layer* layer, bool beforeEqual)
 {
-    auto* pos = sentinel.next;
+    auto* pos = sentinel.first;
     while (pos != &sentinel) {
-        const int current = FromLink(pos)->priority;
+        const int current = static_cast<Layer*>(pos)->priority;
         if (layer->priority < current || (beforeEqual && layer->priority == current)) break;
-        pos = pos->next;
+        pos = pos->first;
     }
-    layer->link = {pos, pos->prev};
-    pos->prev->next = &layer->link;
-    pos->prev = &layer->link;
+    layer->first = pos;
+    layer->second = pos->second;
+    pos->second->first = layer;
+    pos->second = layer;
     ++count;
 }
 
 void LayerGroup::Unlink(Layer* layer)
 {
-    layer->link.prev->next = layer->link.next;
-    layer->link.next->prev = layer->link.prev;
-    layer->link = {};
+    layer->second->first = layer->first;
+    layer->first->second = layer->second;
+    layer->first = layer->second = nullptr;
     --count;
 }
 
@@ -73,8 +67,8 @@ void __cdecl LayerGroup::Add(Layer* layer) { Insert(layer, false); }
 
 void __cdecl LayerGroup::Remove(Layer* layer)
 {
-    for (auto* pos = sentinel.next; pos != &sentinel; pos = pos->next) {
-        if (FromLink(pos) == layer) {
+    for (auto* pos = sentinel.first; pos != &sentinel; pos = pos->first) {
+        if (pos == layer) {
             Unlink(layer);
             return;
         }
@@ -86,8 +80,8 @@ void __cdecl LayerGroup::BringToBack(Layer* layer) { Unlink(layer); Insert(layer
 
 Layer* __cdecl LayerGroup::FindLayer(const PString& name)
 {
-    for (auto* pos = sentinel.next; pos != &sentinel; pos = pos->next) {
-        auto* layer = FromLink(pos);
+    for (auto* pos = sentinel.first; pos != &sentinel; pos = pos->first) {
+        auto* layer = static_cast<Layer*>(pos);
         if (layer->GetName() == name) return layer;
         if (layer->IsGroup())
             if (auto* found = static_cast<LayerGroup*>(layer)->FindLayer(name)) return found;
@@ -97,8 +91,8 @@ Layer* __cdecl LayerGroup::FindLayer(const PString& name)
 
 Layer* __cdecl LayerGroup::GetLayerAt(const Vector2& point)
 {
-    for (auto* pos = sentinel.next; pos != &sentinel; pos = pos->next) {
-        auto* layer = FromLink(pos);
+    for (auto* pos = sentinel.first; pos != &sentinel; pos = pos->first) {
+        auto* layer = static_cast<Layer*>(pos);
         if (layer->IsGroup()) {
             if (auto* found = static_cast<LayerGroup*>(layer)->GetLayerAt(point)) return found;
         } else if (VCall<bool>(layer, 0x10, &point)) {
@@ -110,8 +104,8 @@ Layer* __cdecl LayerGroup::GetLayerAt(const Vector2& point)
 
 Layer* __cdecl LayerGroup::GetLayerUnder(const Vector2& a, const Vector2& b)
 {
-    for (auto* pos = sentinel.next; pos != &sentinel; pos = pos->next) {
-        auto* layer = FromLink(pos);
+    for (auto* pos = sentinel.first; pos != &sentinel; pos = pos->first) {
+        auto* layer = static_cast<Layer*>(pos);
         if (layer->IsGroup()) {
             if (auto* found = static_cast<LayerGroup*>(layer)->GetLayerUnder(a, b)) return found;
         } else if (VCall<bool>(layer, 0x0c, &a, &b)) {
@@ -123,30 +117,21 @@ Layer* __cdecl LayerGroup::GetLayerUnder(const Vector2& a, const Vector2& b)
 
 void __cdecl LayerGroup::UpdateLayer(float dt)
 {
-    for (auto* pos = sentinel.next; pos != &sentinel;) {
-        auto* layer = FromLink(pos);
-        VCall<void>(layer, 0x08, dt);
-        pos = layer->link.next;
-    }
+    for (auto* pos = sentinel.first; pos != &sentinel; pos = pos->first)
+        VCall<void>(static_cast<Layer*>(pos), 0x08, dt);
 }
 
 void __cdecl LayerGroup::RenderLayer(SystemResourceViewerList& list)
 {
     if (!IsVisible()) return;
-    for (auto* pos = sentinel.next; pos != &sentinel;) {
-        auto* layer = FromLink(pos);
-        VCall<void>(layer, 0x04, &list);
-        pos = layer->link.next;
-    }
+    for (auto* pos = sentinel.first; pos != &sentinel; pos = pos->first)
+        VCall<void>(static_cast<Layer*>(pos), 0x04, &list);
 }
 
 void __cdecl LayerGroup::Reset()
 {
-    for (auto* pos = sentinel.next; pos != &sentinel;) {
-        auto* layer = FromLink(pos);
-        VCall<void>(layer, 0x14);
-        pos = layer->link.next;
-    }
+    for (auto* pos = sentinel.first; pos != &sentinel; pos = pos->first)
+        VCall<void>(static_cast<Layer*>(pos), 0x14);
 }
 
 void __cdecl LayerGroup::Render() {}  // original shares Layer::Begin's empty body
