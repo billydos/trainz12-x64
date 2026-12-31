@@ -4452,3 +4452,16 @@ changing synchronization. Three isolated stock-daemon runs with lab Jet reached 
 and exited cleanly: warm profile, reopen, and missing primary with a valid backup.
 Rotation matched the preceding primary; regenerated TDX bytes differed from the backup.
 No Driver timing or lossless-recovery claim follows from these checks.
+
+## TADDaemon U1–U3 — streams, IPC and transaction dispatch
+
+The [Win32 fixture](notes/TADDaemon.md#win32-fixture) compares KUID words, stream state
+and PStrings with selected build 61388 routines. A live stock client/server pair established
+that the mutex uses the directory, not the TDX filename. The opening exchange uses the
+full index path. Command 102 returned the language as a terminated PString and a missing
+setting as length one plus NUL. Command 22 returned the invalid KUID on misses. The
+positive linked-record and remapping cases use local data, not a decoded retail index.
+
+The 148-entry registry describes roles; only 0, 22 and 102 have handlers. The current
+library tests interleaved clients, one-way traffic, queue cancellation and outstanding
+replies. This is not a service cutover. Keep the unmodified daemon for U4 comparisons.

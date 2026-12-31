@@ -106,14 +106,16 @@ manager is a compatibility witness, not a third reconstruction target.
 
 `542EE8` → CRT `542C90` → application `4664E0`. The game can launch the daemon as a child.
 `472AD0` creates an IPv4 listener via `590DF0` and publishes its assigned port through
-`5702A0`. TrainzIPC (`570650`, `G:80C470`) uses a mutex and 0x24 bytes of shared memory
-associated with the `assets.tdx` path and `-ipc2`; owner PID at `+04`, port at `+20`.
+`5702A0`. TrainzIPC (`570650`, `G:80C470`) uses a mutex named for the normalized
+**parent directory** of `assets.tdx`; append `/-ipc2` for the 0x24-byte shared mapping.
+Owner PID at `+04`, port at `+20`.
 `G:831D80` reads the port and connects to loopback. We observed one such client/server
 pair and a wildcard listener on the assigned port in trial A. This is not a fixed port.
-The following protocol map is static, not a packet capture.
+The initial map was static. U2–U3 confirmed discovery, session, both dispatch modes and
+the 22/102 exchange on a live copy of the stock daemon. The trace stays private.
 
 1. **Session.** `G:831EAA` / `472588`: little-endian words for signature, protocol value,
-   build, flag and root path byte count, then path bytes **without** a NUL. The server
+   build, flag and index path byte count, then path bytes **without** a NUL. The server
    checks signature, build 61388, length below `0x104` and path equality. A nonzero flag
    contributes to client count `629140`. The per-connection ID is not a Windows PID.
 2. **Request.** `G:8321B0` writes three 32-bit words: **command, transaction ID, payload
@@ -150,8 +152,8 @@ Two paired paths for the first differential fixtures:
 At idle `465D74` checks for over 10,000 ms without counted clients; a separate branch
 handles one remaining client. Shutdown closes command hosts, flushes the database,
 closes RPC and network connections, suspends workers, then closes the database.
-`45B850` calls `46C240`, which waits for a writer and can save
-  dirty state synchronously. Wait for daemon exit even when the game has already closed.
+`45B850` calls `46C240`, which waits for a writer and can save dirty state synchronously.
+Wait for daemon exit even when the game has already closed.
 
 ### Three files, two storage mechanisms
 
@@ -252,6 +254,62 @@ was byte-identical across the trials. Primary and backup were 144,809,817 bytes 
 fixture. The recovered primary **differed** from its backup; compare asset semantics, not
 whole-file equality, for a regenerated index. This checks availability and rotation, not
 lossless recovery of every record. No missing or corrupt files were tested on a real profile.
+
+## Win32 fixture
+
+The [source](../src/trainz) is a component library for U1–U3. It does not replace a
+running service. Use the same `IMPLIB` as [Jet](../README.md#-building-32-bit-drop-in-modules).
+
+```
+cmake -S src/trainz -B build-trainz32 -A Win32 -DIMPLIB=<jet-import-directory>
+cmake --build build-trainz32 --config Release
+```
+
+In an isolated directory stage retail `KernelStandard_7c.dll`, `ijl10.dll` and the
+matching side-by-side `Microsoft.VC80.CRT` directory (including its manifest).
+Copy the freshly built tests there. `diff_stream` verifies the [stock SHA-256](../MODLOG.md#taddaemon-build-61388-inventory)
+before mapping the PE. It invokes only the selected stream routines, never EXE startup.
+The Win32 test reserves the absolute data addresses in its own zero-filled section
+and binds those imports and the buffer table there; the mapped code stays untouched.
+
+```
+diff_stream.exe <absolute-path-to-stock-TADDaemon.exe>
+diff_transport.exe
+diff_rpc.exe
+```
+
+`diff_transport` uses independent wire peers. `diff_rpc` replays the stock 22/102 cases
+over local sockets, then checks interleaved clients, queue cancellation and the split
+reply gate. For an optional live comparison use only the [isolated stock run](#stock-reference-cases)
+with the game at its menu. Verify the daemon executable path, parent game PID and TCP
+port of that exact pair. Run `diff_rpc.exe \"<index-path>\" <verified-port>` before closing
+the game. The stock path in this fixture is the lowercase installation path with Windows
+separators followed by `/UserData/assets.tdx`. Do not normalize the entire string: the
+mutex uses forward slashes but the opening exchange compares the original spelling.
+
+### Component coverage
+
+The progress bar counts 1,252 bytes in 14 distinct U1 bodies from the expanded map:
+`4016D0`, `401780`, `4017E0`, `401890`, `404B30`, `57ED30`, `57ED40`, `57ED60`,
+`57EDB0`, `57EDD0`, `5858F0`, `585970`, `5859E0`, `585B00`. Do not count the same
+functions again for callers, the whole transport based on a frame match, or the game
+and manager copies before testing them separately.
+
+- `TBuffer` wraps `Jet::DynamicBuffer`, preserving the 0x1018-byte layout and the
+  4096-byte stream cache. KUID fallback applies to each incomplete word separately.
+- The listener implements the shared IPC record and session, not process launching.
+  Bind only on loopback instead of the stock wildcard address. Bound each frame and
+  the pending queue to 64 MiB apiece and cap the queue at 4096 jobs. These are local
+  safety limits, not recovered wire constants.
+- [Commands.h](../src/trainz/Commands.h) classifies the 148 IDs by observed role or
+  payload shape. Only 0 (acknowledgement), 22 and 102 dispatch here. An unimplemented
+  registered command fails explicitly; an unknown ID receives no response. Command
+  roles are not implementation credit. The caller supplies immutable record links,
+  mappings and settings until U4–U6 restore storage and mutation.
+- `RpcServer::Serve` runs per connection. For a nonzero session flag supply worker
+  threads with `RunWorker`; `PumpMain` skips requests excluded by mask `0x10`.
+  Disconnect cancels unclaimed jobs for that session only. `RpcClient` correlates
+  concurrent replies by ID; the matching caller, not the receiver, reads the payload.
 
 ## Reconstruction units
 

@@ -288,8 +288,9 @@ When export ownership changes, also pass `--exports DIR` with the full set of Je
        Preserve shared data imports and the separate-process [controller tests](notes/Debug.md).
 9. Reconstruct the [Win32 asset service and game client](#taddaemon-and-the-game-client)
    against **unmodified** build 61388. Include periodic writes and recovery.
-   Follow the [reconstruction units](notes/TADDaemon.md#reconstruction-units), starting
-   with the shared stream and KUID codec (U1).
+   [U1–U3](notes/TADDaemon.md#win32-fixture) cover streams, transport and transaction
+   replay, not standalone service parity. Next: [U4](notes/TADDaemon.md#reconstruction-units),
+   read-only TDX decoding and archive tables.
 10. Remove database stalls in source after parity. Qualify a newer SQLite separately.
 11. Continue trainz.exe subsystems through the loader DLL: GS compiler/VM, physics, world.
 

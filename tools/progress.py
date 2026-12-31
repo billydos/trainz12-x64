@@ -52,6 +52,8 @@ STATUS_ICON = {"done": "✅", "done*": "✅", "partial": "🟡", "not started": 
 FOLDER = {n: FOLDERS[label] for label, _, g, names in GROUPS if g == "jet" for n in names}
 # ExportFunctionStats after recovering callback entries (notes/TADDaemon.md, U0).
 CODE_TOTALS = {"TADDaemon.exe": (1_650_767, 13_648)}
+# Private map: count distinct, differentially checked bodies only (notes/TADDaemon.md, U1).
+EXECUTABLE_BYTES = {"TADDaemon.exe": 1_252}
 
 
 def map_path(group, fname):
@@ -77,7 +79,7 @@ def code_size(group, name):
 
 
 def owned_names(name):
-    if name not in FOLDER:  # the game (src/trainz/) is not started
+    if name not in FOLDER:  # executables have no Jet export manifests
         return []
     folder = ROOT / "src" / "jet" / FOLDER[name] / name
     paths = [folder / "implemented.txt"]
@@ -140,10 +142,10 @@ def block():
             total = int(totals.get(name, 0))
             mine = owned(name)
             # a module with one or no export (a plugin entry only) is ours when its entry point is
-            share = (mine / total if total > 1 else float(mine > 0)) if group == "jet" else 0.0
+            share = (mine / total if total > 1 else float(mine > 0)) if group == "jet" else EXECUTABLE_BYTES.get(name, 0) / size
             # partial modules: the code behind our exports, not their count (many exports are tiny accessors)
             finished = share >= 0.999
-            code_share = share if finished or share == 0 else min(owned_bytes.get(name, 0) / size, share)
+            code_share = share if group != "jet" or finished or share == 0 else min(owned_bytes.get(name, 0) / size, share)
             g[3] += size * code_share
             g[4] += size
             g[5] += finished
@@ -166,8 +168,9 @@ def block():
     today = datetime.date.today().isoformat()
     out = [
         START,
-        f"Measured by code size: a finished module counts whole, a partial one by the code behind the exports "
-        f"that are already ours (`tools/progress.py`, {today}).",
+        "Measured by code size: complete modules count whole. Partial Jet modules count the code behind "
+        "our exports; executables count [verified functions](notes/TADDaemon.md#component-coverage) "
+        f"(`tools/progress.py`, {today}).",
         "",
         "```",
         line("🌍 Whole project", *total(stats)[:2]),

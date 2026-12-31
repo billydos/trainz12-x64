@@ -36,10 +36,10 @@ https://discord.gg/DmqMJGtCZ
 ## 📊 Progress
 
 <!-- progress:start -->
-Measured by code size: a finished module counts whole, a partial one by the code behind the exports that are already ours (`tools/progress.py`, 2026-12-31).
+Measured by code size: complete modules count whole. Partial Jet modules count the code behind our exports; executables count [verified functions](notes/TADDaemon.md#component-coverage) (`tools/progress.py`, 2026-12-31).
 
 ```
-🌍 Whole project      ███████░░░░░░░░░░░░░░░░░░░░░░░  23.7 %   7,123 KB left of 9,331
+🌍 Whole project      ███████░░░░░░░░░░░░░░░░░░░░░░░  23.7 %   7,122 KB left of 9,331
 
 🧩 Jet engine         ██████████████████████████████ 100.0 %       0 KB left of 2,208  19/19 modules
   🔧 Engine core      ██████████████████████████████ 100.0 %       0 KB left of   378  4/4 modules
@@ -49,7 +49,7 @@ Measured by code size: a finished module counts whole, a partial one by the code
   🐞 Debug            ██████████████████████████████ 100.0 %       0 KB left of    18  2/2 modules
 
 🚂 Game               ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░   0.0 %   5,434 KB left of 5,434  0/2 modules
-💾 TADDaemon          ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░   0.0 %   1,612 KB left of 1,612  0/1 modules
+💾 TADDaemon          ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░   0.1 %   1,611 KB left of 1,612  0/1 modules
 💤 Not seen loaded    ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░   0.0 %      76 KB left of    76  0/2 modules
 ```
 
@@ -100,7 +100,7 @@ Plan steps finished: 10 of 13 (`PORT_PLAN.md`). After the 32-bit replacement com
 | trainz.exe | 5,411 KB | 45,438 | - | ⬜ not started |
 | trainznativeinterface.dll | 23 KB | 369 | - | ⬜ not started |
 | 💾 **TADDaemon** | | | | |
-| TADDaemon.exe | 1,612 KB | 13,648 | - | ⬜ not started |
+| TADDaemon.exe | 1,612 KB | 13,648 | - | 🟡 partial |
 | 💤 **Not seen loaded** | | | | |
 | Lexer_7c | 18 KB | 233 | 0/185 | ⬜ not started |
 | DSMoviePlayer_7c | 58 KB | 728 | 0/1 | ⬜ not started |
@@ -116,8 +116,8 @@ Local exports measure ownership, not behavioral parity. The Win32 DirectX 9 and 
 - 📒 `MODLOG.md`: confirmed facts about the binaries (with addresses) and what each step did and measured.
 - 📝 `notes/`: per-module analysis (`KernelStandard.md` is the main one: units, layouts, kept bugs, test notes).
   `notes/data/*.py` and `notes/ghidra/*.java` are the scripts behind it (their data dumps are not included).
-- 💻 `src/`: our code, split like the game: `src/jet/` for the Jet engine modules, `src/trainz/` (later) for
-  trainz.exe, trainznativeinterface.dll and the asset database service.
+- `src/trainz/`: [Trainz asset-service code and Win32 tests](notes/TADDaemon.md#win32-fixture).
+  This builds the shared components, not yet a replacement game or daemon.
 - 🧩 `src/jet/`: the rewritten Jet modules and their tests (CMake), one folder per group from the table above:
   - ⚙️ `core/`: `Kernel_7c`, `KernelStandard_7c`, `KernelResource_7c`, `KernelResources_7c`.
   - 🎮 `input/`: `InputSystem_7c`, `InputWin32_7c`, `InputDirectX_7c`.
@@ -175,6 +175,9 @@ For **differential tests**, use an isolated copy of `bin` with both the renamed 
 (`Render3DCore_7c_orig.dll`) and the replacement. Run the matching test there, for example
 `diff_r3d_u9b_rem.exe . 1000`. For [in-game checks](notes/agents/cutover.md#in-game-checks-build-61388),
 use a separate copy of the complete game and its data, **without** the renamed DLL.
+
+For the TADDaemon components, configure the separate `src/trainz` project with the same
+Win32 import libraries. See the [fixture instructions](notes/TADDaemon.md#win32-fixture).
 
 Extra, not in the original game: with our `KernelStandard_7c.dll`, start the game windowed with `-borderless`
 (or put `-borderless` into `trainzoptions.txt`) to get a borderless window that covers the whole monitor.
