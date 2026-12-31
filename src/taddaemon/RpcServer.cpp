@@ -1,10 +1,13 @@
 #include "RpcServer.h"
 #include "AssetFilter.h"
 #include "AssetState.h"
+#include "AssetStore.h"
 #include "Stream.h"
 #include "Commands.h"
 
 #include <algorithm>
+#include <chrono>
+#include <optional>
 #include <cstdio>
 #include <utility>
 
@@ -28,10 +31,13 @@ struct Transaction {
 JET_LAYOUT32(sizeof(Transaction) == 0x44);
 JET_LAYOUT32(offsetof(Transaction, input) == 0x10 && offsetof(Transaction, output) == 0x28);
 
-bool Dispatch(const AssetIndex& index, Transaction& tx)
+bool Dispatch(const AssetIndex& index, AssetStore* store, Transaction& tx)
 {
     TBuffer input(tx.input), output(tx.output);
     if (IsAssetQuery(tx.command)) return DispatchAssetQuery(tx.command, index, input, output);
+    if (store && (tx.command == 5 || tx.command == 8 || (tx.command >= 50 && tx.command <= 55) ||
+                  tx.command == 103 || tx.command == 105 || tx.command == 107))
+        return store->Update(tx.command, input, output);
     const auto& archives = index.tables.archives;
     switch (tx.command) {
     case 0:  // 45C5D0: acknowledgement with no body
@@ -100,12 +106,86 @@ bool Dispatch(const AssetIndex& index, Transaction& tx)
 }
 }  // namespace
 
+RpcServer::RpcServer(AssetStore& db) : index(db.Index()), store(&db) {}
+
 struct RpcServer::Session {
     Connection socket;
     uint32_t id;
     std::mutex writes;
+    bool host = false, waiting = false, disconnected = false;
+    std::optional<bool> result;
     explicit Session(Connection s) : socket(std::move(s)) {}
 };
+
+namespace {
+// 59CD80 / 573DB0: a versioned diagnostic list precedes the validation result.
+bool HostResult(TStream& input, bool& result)
+{
+    if (input.Read32() != 0) return false;
+    const unsigned count = input.Read32();
+    if (input.Failed() || count > (input.Size() - input.Position()) / 12) return false;
+    for (unsigned i = 0; i < count; ++i) {
+        input.Read32();
+        input.ReadString();
+        if (input.Read32()) {
+            input.ReadString();
+            input.ReadString();
+        }
+        if (input.Failed()) return false;
+    }
+    uint8_t byte;
+    if (input.Read(&byte, 1) != 1 || !input.AtEnd()) return false;
+    result = byte != 0;
+    return true;
+}
+} // namespace
+
+// 476794 / 45AAD0: at most two attempts. A host connection identifies its own outstanding job.
+bool RpcServer::Validate(Pending& job, Jet::DynamicBuffer& output)
+{
+    auto& payload = job.request.payload;
+    Jet::DynamicBuffer request(payload.data(), static_cast<unsigned>(payload.size()), true);
+    TBuffer input(request), reply(output);
+    const auto package = input.ReadString();
+    const auto path = input.ReadString();
+    if (input.Failed() || !input.AtEnd() || path.empty() || path.size() >= 260 ||
+        path.front() == '\\' || path.front() == '/' || path.find(':') != path.npos ||
+        path.find("..") != path.npos || (package != "local" && package != "original" && package != "editing"))
+        return false;
+    Jet::DynamicBuffer data;
+    TBuffer body(data);
+    if (body.Write32(0) != 4 || !body.WriteString(package) || !body.WriteString(path)) return false;
+    uint8_t valid = 0;
+    std::unique_lock lock(mutex);
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        const auto it = std::find_if(sessions.begin(), sessions.end(), [&](const auto& peer) {
+            return peer->host && peer != job.session && !peer->waiting && !peer->disconnected;
+        });
+        if (it == sessions.end()) break;
+        auto peer = *it;
+        peer->waiting = true;
+        peer->result.reset();
+        lock.unlock();
+        bool sent;
+        {
+            std::lock_guard writer(peer->writes);
+            sent = peer->socket.SendNotice(1, {data.data, data.size});
+        }
+        lock.lock();
+        if (sent) hostReply.wait_for(lock, std::chrono::milliseconds(600000), [&] {
+            return peer->result || peer->disconnected || job.session->disconnected;
+        });
+        peer->waiting = false;
+        if (peer->result) {
+            valid = *peer->result;
+            break;
+        }
+        // Do not attribute a late reply to a later request.
+        peer->host = false;
+        if (job.session->disconnected) break;
+    }
+    return reply.Write(&valid, 1) == 1;
+}
 
 void RpcServer::Process(Pending& job)
 {
@@ -118,7 +198,31 @@ void RpcServer::Process(Pending& job)
         std::fprintf(stderr, "TADServerTransaction::Process> unknown commandID=%u\n", tx.command);
         return;
     }
-    if (!Dispatch(index, tx)) {
+    const auto process = [&] {
+        if (tx.command == 38) return Validate(job, tx.output);
+        if (tx.command == 140) {
+            if (!body.empty()) return false;
+            std::lock_guard lock(mutex);
+            session.host = true;
+            return true;
+        }
+        if (tx.command == 141) {
+            TBuffer input(tx.input);
+            bool result;
+            if (!HostResult(input, result)) return false;
+            std::lock_guard lock(mutex);
+            if (session.waiting && !session.result) {
+                session.result = result;
+                hostReply.notify_all();
+            }
+            return true;
+        }
+        if (!store) return Dispatch(index, nullptr, tx);
+        std::lock_guard lock(store->Mutex());
+        if (tx.command == 22) store->Touch();  // 4B6DD0 -> 44E6F0; unrelated reads do not defer saving.
+        return Dispatch(index, store, tx);
+    };
+    if (!process()) {
         std::fprintf(stderr, "TADServerTransaction::Process> clientTransactionID=%u failed (commandID=%u)\n",
                      tx.id, tx.command);
         session.socket.Shutdown();
@@ -134,12 +238,13 @@ size_t RpcServer::Serve(Connection socket)
     {
         std::lock_guard lock(mutex);
         session->id = ++nextConnection;
+        sessions.push_back(session);
     }
     Frame request;
     unsigned long started;
     while (session->socket.ReadRequest(request, &started)) {
         Pending job{session, std::move(request), started};
-        if (!session->socket.SessionFlag()) {
+        if (!session->socket.SessionFlag() || job.request.command == 141) {
             Process(job);
             continue;
         }
@@ -155,11 +260,37 @@ size_t RpcServer::Serve(Connection socket)
     // 4732F0 cancels only work not already claimed. Keep the socket object alive for in-flight workers.
     session->socket.Shutdown();
     std::lock_guard lock(mutex);
+    session->disconnected = true;
+    std::erase(sessions, session);
+    hostReply.notify_all();
     return std::erase_if(pending, [&](const Pending& job) {
         if (job.session != session) return false;
         pendingBytes -= job.request.payload.size();
         return true;
     });
+}
+
+bool RpcServer::Tick(float now, bool busy)
+{
+    if (!store) return false;
+    const bool started = store->Tick(now, busy);
+    // 46ABC0: one main-loop sender, coalescing changes for five seconds between notices.
+    if (now < lastNotice + 5.0) return started;
+    const unsigned changes = store->TakeChanges();
+    if (!changes) return started;
+    lastNotice = now;
+    std::vector<std::shared_ptr<Session>> recipients;
+    {
+        std::lock_guard lock(mutex);
+        recipients = sessions;
+    }
+    // 446FF0 -> 46AAC0. No index or queue lock while a client can block.
+    for (auto& peer : recipients) {
+        std::lock_guard lock(peer->writes);
+        if (!peer->socket.SendNotice(0, {reinterpret_cast<const uint8_t*>(&changes), sizeof(changes)}))
+            peer->socket.Shutdown();
+    }
+    return started;
 }
 
 void RpcServer::RunWorker(std::stop_token stop)

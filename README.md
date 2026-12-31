@@ -15,7 +15,7 @@ Win32 service, including periodic saves. Then we will reproduce the [freeze expe
 in source and keep the game responsive **without giving up periodic saves**. A newer SQLite
 will be tested separately, with the original database and clients.
 See the [daemon notes](notes/TADDaemon.md) for shared code, request paths, database
-formats, [read-only index and SQL tests](notes/TADDaemon.md#snapshot-checks) and recovery checks.
+formats, [snapshot checks](notes/TADDaemon.md#snapshot-checks) and [private write and recovery tests](notes/TADDaemon.md#private-profile-checks).
 
 🔒 This repository holds **only our own work**. It contains no game files, no original DLLs, no decompiled code and
 no Jet SDK files. The modules in `src/jet/` are a clean C++ rewrite made by studying the game's binaries. You need
@@ -118,7 +118,7 @@ Local exports measure ownership, not behavioral parity. The Win32 DirectX 9 and 
   `notes/data/*.py` and `notes/ghidra/*.java` are the scripts behind it (their data dumps are not included).
 - `src/common/`: shared KUID and stream codecs, command IDs and local transport (`trainz_common.lib`).
 - `src/trainz/`: game code, currently the RPC client (`trainz_client.lib`).
-- `src/taddaemon/`: read-only asset index, dependency database, filters, RPC server (`taddaemon_server.lib`) and [integration tests](notes/TADDaemon.md#win32-fixture).
+- `src/taddaemon/`: asset index, local packages, dependency database, filters, persistence and RPC (`taddaemon_server.lib`). [Win32 fixtures](notes/TADDaemon.md#win32-fixture) only, not a replacement executable.
   The game and daemon are separate processes. Neither replacement EXE is built yet.
 - 🧩 `src/jet/`: the rewritten Jet modules and their tests (CMake), one folder per group from the table above:
   - ⚙️ `core/`: `Kernel_7c`, `KernelStandard_7c`, `KernelResource_7c`, `KernelResources_7c`.

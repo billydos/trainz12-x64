@@ -248,6 +248,12 @@ int main()
         state[6] = 0;
         assert(next.Start(assets));
         assert(state[1] == GetCurrentProcessId() && state[8] == next.Port() && state[3] == 47);
+        assert(next.PendingSeconds(10) == 0);
+        state[2] = 123;
+        assert(next.PendingSeconds(11) == 0 && next.PendingSeconds(16.25f) == 5.25f);
+        state[2] = UINT32_MAX;
+        assert(next.PendingSeconds(17) == 0);
+        assert(next.Published() && state[3] == 48);
     }
     assert(state[0] == GetCurrentProcessId() && state[1] == UINT32_MAX && !state[8] && !Discover(assets));
     TestClient(path, state);

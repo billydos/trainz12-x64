@@ -4478,3 +4478,18 @@ SQLite 3.7.10 matches the embedded source ID. Tests exercise schema v2, revision
 duplicate inserts and partial failure. Failed v1 migration reports the need for a new
 database without deleting the old one. TDX fallback only selects a readable snapshot.
 No writer, package validator, standalone service or scheduling change is included.
+
+## TADDaemon U7–U9 — local packages, persistence and recovery
+
+[Win32 private fixtures](notes/TADDaemon.md#private-profile-checks) exercise local
+validation and package changes, cold and warm scans, v50 serialization, scheduling,
+publication and restart. Both the prebuilt and copied profile indexes round-tripped
+byte for byte. Stock A–C passed with the re-encoded input. On the all-retail
+Elevated Railroad run, command 22 took 1,674.7 ms during a scheduled save. The
+stock writer lock remains in place. No saving suppression or SQLite upgrade.
+
+Separate mixed-stack failures: with local RenderSystem, Render3DCore, WaterSystem
+and trainznativeinterface, Driver loading raised `0xc0000005` in `msvcr80+1500A`
+(`RenderDirectX9_7c+111A1` return) and `atioglxx+C55A4` on OpenGL. The daemon
+exited normally both times. All-retail DX9 completed the drive and shutdown.
+These runs do not isolate a particular DLL or implicate the new server library.

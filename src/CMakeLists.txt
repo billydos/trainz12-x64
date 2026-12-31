@@ -30,16 +30,20 @@ target_compile_definitions(tad_sqlite PRIVATE SQLITE_TEMP_STORE=1 SQLITE_THREADS
 add_library(taddaemon_server STATIC
     taddaemon/AssetIndex.cpp taddaemon/AssetRecord.cpp taddaemon/IndexReader.cpp
     taddaemon/IndexTables.cpp taddaemon/DependencyDatabase.cpp taddaemon/AssetState.cpp
+    taddaemon/AssetStore.cpp taddaemon/AssetUpdates.cpp taddaemon/IndexWriter.cpp
+    taddaemon/SaveScheduler.cpp taddaemon/LocalConfig.cpp taddaemon/LocalPackages.cpp taddaemon/LocalScript.cpp
     taddaemon/AssetFilter.cpp taddaemon/RpcServer.cpp)
 target_link_libraries(taddaemon_server PUBLIC trainz_common)
 target_link_libraries(taddaemon_server PRIVATE tad_sqlite)
 
-foreach(test IN ITEMS index tables dependencies state filters)
+foreach(test IN ITEMS index tables dependencies state filters config packages script writer scheduler store)
     add_executable(diff_${test} taddaemon/tests/diff_${test}.cpp)
     target_link_libraries(diff_${test} PRIVATE taddaemon_server)
 endforeach()
 target_link_libraries(diff_dependencies PRIVATE tad_sqlite)
 target_link_options(diff_index PRIVATE /LARGEADDRESSAWARE)
+target_link_options(diff_writer PRIVATE /LARGEADDRESSAWARE)
+target_link_options(diff_store PRIVATE /LARGEADDRESSAWARE)
 
 add_executable(diff_rpc taddaemon/tests/diff_rpc.cpp)
 target_link_libraries(diff_rpc PRIVATE taddaemon_server trainz_client)

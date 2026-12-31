@@ -1,4 +1,5 @@
 #include "IndexTables.h"
+#include "Acs.h"
 #include "AssetIndex.h"
 #include "Stream.h"
 
@@ -18,7 +19,7 @@ using Map = std::unordered_map<KUID, KUID, KUIDHash>;
 
 // 443DA0 / 4442C0: the wire order is resolved replacement, old ID, direct replacement.
 // 443F50 flattens earlier aliases before replacing an existing entry for the same old ID.
-bool ReadMap(TStream& in, Map& map, Map& direct)
+bool ReadMap(TStream& in, Map& map, Map& direct, std::vector<KUID>& order)
 {
     const unsigned version = in.Read32();
     // Keep the first edge for aliases already pointing through it. Later substitutions
@@ -47,7 +48,10 @@ bool ReadMap(TStream& in, Map& map, Map& direct)
         if (auto i = map.find(target); i != map.end()) target = resolve(i);
         if (target == old) return false;
         if (!map.try_emplace(old, target).second) replacements[old] = {target, next};
-        else if (target != next) direct.emplace(old, next);
+        else {
+            order.push_back(old);
+            if (target != next) direct.emplace(old, next);
+        }
     }
     for (auto i = map.begin(); i != map.end(); ++i) resolve(i);
     for (auto& entry : replacements) {
@@ -70,11 +74,9 @@ T Load(View bytes)
     return value;
 }
 
-struct Tag {
-    View name, data;
-    uint8_t type = 0;
-};
+} // namespace
 
+namespace Acs {
 // 5744C0: size excludes its own word; name length includes the terminating NUL.
 bool TakeTag(View& body, Tag& tag)
 {
@@ -119,10 +121,10 @@ void FinishTag(std::string& out, size_t start)
 
 // Validate without recursing on file-controlled depth. Only settings need the v1
 // serialization for command 100 (575F20 / 575000); keep other trees in their original form.
-bool DecodeTags(const IndexTree& tree, std::string* out = nullptr)
+static bool Decode(View data, unsigned version, std::string* out, bool keepUnknown)
 {
     std::vector<std::pair<View, size_t>> parents;
-    View body = tree.data;
+    View body = data;
     while (!body.empty() || !parents.empty()) {
         if (body.empty()) {
             if (out) FinishTag(*out, parents.back().second);
@@ -139,26 +141,32 @@ bool DecodeTags(const IndexTree& tree, std::string* out = nullptr)
             out->push_back(static_cast<char>(tag.name.size() + 1));
             out->append(tag.name);
             out->push_back(0);
-            out->push_back(static_cast<char>(tag.type <= 4 || tag.type == 13 ? tag.type : tag.type == 12 ? 4 : 5));
+            const auto type = tag.type == 12 ? 4 : keepUnknown || tag.type <= 4 || tag.type == 13 ? tag.type : 5;
+            out->push_back(static_cast<char>(type));
         }
         if (!tag.type) {
             parents.emplace_back(body, start);
             body = tag.data;
         } else if (out) {
             if (tag.type == 3) {
-                if (!AppendText(*out, tag.data, tree.version)) return false;
+                if (!AppendText(*out, tag.data, version)) return false;
             } else if (tag.type == 12) {
-                const size_t offset = tag.data.data() - tree.data.data();
+                const size_t offset = tag.data.data() - data.data();
                 const size_t padding = (16 - (offset & 15)) & 15;
                 if (padding > tag.data.size()) return false;
                 out->append(tag.data.substr(padding));
-            } else if (tag.type <= 4 || tag.type == 13) {
+            } else if (keepUnknown || tag.type <= 4 || tag.type == 13) {
                 out->append(tag.data);
             }
             FinishTag(*out, start);
         }
     }
     return true;
+}
+
+bool DecodeTags(const IndexTree& tree, std::string* out)
+{
+    return Decode(tree.data, tree.version, out, false);
 }
 
 KUID Unpack(unsigned packed, int asset)
@@ -273,6 +281,11 @@ KUID TextKUID(View text)
     return Unpack((id.author & 0x1ffffffu) | (static_cast<unsigned>(id.revision) << 25), id.asset);
 }
 
+} // namespace Acs
+
+using namespace Acs;
+
+namespace {
 Tag Setting(const IndexTables& tables, View section, View key)
 {
     const auto it = tables.sections.find(section);
@@ -321,7 +334,7 @@ struct Reader {
         const unsigned size = in.Read32();
         if (tree.version > 1 || size > INT_MAX || !Fits(size)) return false;
         tree.data.resize(size);
-        return in.Read(tree.data.data(), size) == size && DecodeTags(tree, normalized);
+        return in.Read(tree.data.data(), size) == size && Decode(tree.data, tree.version, normalized, true);
     }
 
     // 46E4D0 v1 embedded two dependency lists per asset. V2 moved them out of the index.
@@ -400,23 +413,19 @@ struct Reader {
         }
         if (version >= 38 && !Tree(tables.tree84)) return false;
         if (version >= 40 && !Tree(tables.tree88)) return false;
-        uint8_t ignored;
-        if (version >= 25 && in.Read(&ignored, 1) != 1) return false;
+        if (version >= 25 && in.Read(&tables.reservedByte, 1) != 1) return false;
         if (version >= 41) {
             if (!Tree(tables.treeC8)) return false;
         } else if (version >= 30) {
             in.Read32();
             in.Read32();
         }
-        if (version >= 31) {
-            uint64_t unused;
-            if (in.Read(&unused, 8) != 8) return false;
-        }
+        if (version >= 31 && in.Read(&tables.reservedTime, 8) != 8) return false;
         if (version >= 27) {
             IndexTree settings;
-            std::string body;
-            if (!Tree(settings, &body)) return false;
-            View root = body;
+            if (!Tree(settings, &tables.settingsRoot.data)) return false;
+            tables.settingsRoot.reserved = settings.reserved;
+            View root = tables.settingsRoot.data;
             Tag section;
             while (TakeTag(root, section)) {
                 if (!section.type) tables.sections.try_emplace(std::string(section.name), section.data);
@@ -449,9 +458,10 @@ struct Reader {
             row.word120 = in.Read32();
             unsigned assets = in.Read32();
             if (!Fits(assets, 8)) return false;
-            while (assets--) {
+            for (unsigned slot = 0; slot < assets; ++slot) {
                 const KUID id = in.ReadKUID();
                 if (id != invalid) row.assets.push_back(id);
+                else row.emptySlots.push_back(slot);
             }
             if (in.Read32() != 0x41494e65) return false;
         }
@@ -474,7 +484,7 @@ struct Reader {
             tables.downloadEntries.push_back(in.ReadString());
             if (in.Failed()) return false;
         }
-        in.Read32();
+        tables.reservedWord = in.Read32();
         tables.status = in.Read32();
         if (in.Read(&tables.statusValue, 4) != 4 || in.Read32() != 0xdeadd00d ||
             in.Read(tables.identifier, 8) != 8) return false;
@@ -505,7 +515,8 @@ bool IndexTables::InArchive(const KUID& id) const
 bool IndexTables::WriteSection(TStream& output, View section) const
 {
     const auto i = sections.find(section);
-    const View data = i == sections.end() ? View{} : View(i->second);
+    std::string data;
+    if (i != sections.end() && !Decode(i->second, 1, &data, false)) return false;
     const unsigned size = static_cast<unsigned>(data.size());
     return output.Write32(acs) == 4 && output.Write32(1) == 4 && output.Write32(0) == 4 &&
            output.Write32(size) == 4 && output.Write(data.data(), size) == size;
@@ -530,8 +541,9 @@ bool ReadIndexTables(TStream& input, unsigned version, AssetIndex& index)
     if (version < 20 || version > 50 || version == 37 || input.Failed()) return false;
     Reader reader{input, input.Size()};
     AssetIndex parsed;
-    if (!ReadMap(input, parsed.mappings, parsed.tables.directMappings) ||
-        (version >= 26 && !ReadMap(input, parsed.secondaryMappings, parsed.tables.directSecondaryMappings)) ||
+    auto& t = parsed.tables;
+    if (!ReadMap(input, parsed.mappings, t.directMappings, t.mappingOrder) ||
+        (version >= 26 && !ReadMap(input, parsed.secondaryMappings, t.directSecondaryMappings, t.secondaryMappingOrder)) ||
         !reader.Dependencies() || !reader.Metadata(version, parsed.tables) || !reader.Settings(version, parsed) ||
         !reader.Archives(parsed.tables) || !reader.Trailer(version, parsed)) return false;
     index.mappings = std::move(parsed.mappings);

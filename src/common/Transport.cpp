@@ -150,7 +150,30 @@ public:
         return publishPort;
     }
 
+    // 5702C0: a requester is pending only while this process owns the database.
+    float PendingSeconds(float now)
+    {
+        MutexLock lock(mutex_);
+        const auto& state = *static_cast<const SharedState*>(mapping_.Data());
+        if (!lock.handle || state.owner != Jet::Thread::GetProcessId() || state.requester == Nobody) {
+            pendingSince = 0;
+            return 0;
+        }
+        if (!(pendingSince > 0)) pendingSince = now;
+        return now - pendingSince;
+    }
+
+    bool Published()
+    {
+        MutexLock lock(mutex_);
+        auto& state = *static_cast<SharedState*>(mapping_.Data());
+        if (!lock.handle || state.owner != Jet::Thread::GetProcessId() || state.port != published_) return false;
+        ++state.changes;  // 570180, only after the rename
+        return true;
+    }
+
 private:
+    float pendingSince = 0;
     Jet::File::Path name_{"09731AC6-B611-4e2a-B181-578073F64F24"};
     Jet::SharedMemory mapping_{name_.text, sizeof(SharedState)};
     HANDLE mutex_ = nullptr;
@@ -165,6 +188,9 @@ uint16_t Discover(const char* assetsPath)
 
 Listener::Listener() = default;
 Listener::~Listener() = default;
+
+float Listener::PendingSeconds(float now) { return ipc_ ? ipc_->PendingSeconds(now) : 0; }
+bool Listener::Published() { return ipc_ && ipc_->Published(); }
 
 bool Listener::Start(const char* assetsPath, const char* root)
 {

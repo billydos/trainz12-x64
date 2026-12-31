@@ -66,6 +66,8 @@ public:
     bool Start(const char* assetsPath, const char* root = nullptr);
     uint16_t Port() const { return port_; }
     Connection Accept(int timeoutMs = -1);  // wait for a peer, then perform a bounded login
+    float PendingSeconds(float now);
+    bool Published();
 
 private:
     Connection socket_;

@@ -21,6 +21,7 @@ struct IndexArchive {
     std::string path, label;
     unsigned word120;
     std::vector<KUID> assets;
+    std::vector<unsigned> emptySlots;  // Null KUID positions excluded from lookups.
 };
 
 struct IndexAuthor {
@@ -45,20 +46,25 @@ struct IndexTree {
 struct IndexTables {
     // Only the exceptions: otherwise the direct and resolved replacements agree.
     std::unordered_map<KUID, KUID, KUIDHash> directMappings, directSecondaryMappings;
+    std::vector<KUID> mappingOrder, secondaryMappingOrder;
     std::vector<IndexAuthor> authors;
     std::vector<std::pair<KUID, IndexTree>> kuidData;
     unsigned messageSerial = 0;
     std::vector<IndexMessage> messages;
     uint8_t flagC4 = 0;
+    uint8_t reservedByte = 0;
+    uint64_t reservedTime = 0;
     IndexTree tree84, tree88, treeC8, globalData;
+    // Keep root order, duplicate sections and non-section values alongside the editable view.
+    IndexTree settingsRoot;
     std::map<std::string, std::string, std::less<>> sections;
     std::vector<IndexArchive> archives;
     int64_t marker = 0;
-    unsigned downloadVersion = 0;
+    unsigned downloadVersion = 3;
     std::string downloadName;
     uint64_t downloadTime = 0;
     std::vector<std::string> downloadEntries;
-    unsigned status = 0;
+    unsigned reservedWord = 0, status = 0;
     float statusValue = 0;
     uint8_t identifier[8]{};
     unsigned state = 100, build = 0;

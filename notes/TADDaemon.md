@@ -265,6 +265,7 @@ build directory and the same dependency paths as [Jet](../README.md#-building-32
 cmake -S src -B build32-all -A Win32 -DIMPLIB=<jet-import-directory>
 cmake --build build32-all --config Release --target diff_stream diff_transport diff_rpc
 cmake --build build32-all --config Release --target diff_index diff_tables diff_dependencies diff_state diff_filters
+cmake --build build32-all --config Release --target diff_config diff_script diff_packages diff_writer diff_scheduler diff_store
 ```
 
 In an isolated directory stage retail `KernelStandard_7c.dll`, `ijl10.dll` and the
@@ -370,6 +371,70 @@ u32s (command, request size, reply size), then the two payloads, with no framing
 header. Keep captures out of Git. The local listener replays each request and compares the
 entire reply. The 61388 fixture has 52 exchanges across 24 commands, including the full
 display order, ties, combined filters, positive links, typed settings and archive misses.
+
+### Private profile checks
+
+**Use a disposable, closed copy, never a real profile.** `AssetStore` is a writable,
+single-owner library. It can move a primary index on the first mutation. A BKU does
+not include the packages or SQL database. Keep an independent copy of the entire
+profile. The standalone service and Content Manager cutover are not part of this fixture.
+
+```
+diff_config.exe <private/local/hash-00>
+diff_script.exe
+diff_packages.exe "<private/local/hash-00/kuid 118606 140964>"
+diff_writer.exe <private/assets.tdx> <new-file.tdx>
+diff_scheduler.exe
+diff_store.exe <private> <prebuilt>
+```
+
+All six tests can also run without arguments on synthetic fixtures. The optional
+two-directory store test expects the specific closed 61388 fixture: 1,399 local
+and 832 original folders. It copies SQL, checks the warm scan, then starts with
+286,473 prebuilt rows, scans all packages and checks the union of 288,016 KUIDs
+before and after writing and reopening. The 784,709-row warm profile includes other
+catalog data that cannot be rebuilt from those folders. Two local copies overlay
+builtins; their builtin locations must survive the scan.
+
+**U7.** `LocalPackages` checks directory stamps (`457510`, `57F700`), updates
+dependencies, and handles import, edit, commit, revert, removal and invalidation.
+Displaced directories stay in private `.package-*` folders. Config and GS checks
+cover text and ACS, resources, dependencies, includes, class hierarchy and kind.
+Legacy integer asset numbers, empty fields and binary thumbnails occur on disk.
+Text export refuses unrepresentable fields instead of dropping them. Validation
+is not a full TET geometry/texture checker or GS bytecode compiler. System classes
+and external script libraries are only partly resolved. Commands 38/140/141 test
+delegated validation with a registered host, including wrong-client replies and
+disconnect. No external host is launched. The offline package API does not expose
+arbitrary filesystem operations to RPC clients.
+
+**U8.** Pass the writable store to `RpcServer`, call `Tick` on the main loop, stop
+readers and check `Close()` before destruction. Tests exercise updates to repair
+state, ratings and typed settings and the coalesced note 0 mask. Snapshot writes
+hold the same recursive lock as lookup; disk publication releases it. `570180`
+increments IPC only on success. A separate lock excludes rotation during publication.
+`WriteIndex` only creates a new file. Both supplied v50 files round-tripped byte
+for byte, including the 144,809,817-byte profile. This is not a general guarantee
+for different seeds, older versions or null versus empty strings.
+
+**Stock comparison.** On a disposable copy, unmodified TADDaemon accepted the
+re-encoded TDX and returned the complete KUID list in the same order. A and B
+rotated the preceding generation. In C the missing primary was recreated by the
+menu; command 5 returned 100, matching `46DAA6`. All three exited cleanly and the
+SQL hash stayed unchanged. During an all-retail Elevated Railroad run, a separate
+loopback client changed a rating (50) and timed a linked lookup (22) triggered by
+creation of `cache/assets.tdx`. The same eight bytes took 0.1 ms before, 1,674.7 ms
+during and 6.8 ms after the write. A pending `note 0` carried mask 1. This is a
+single observed client wait, not a frame-time measurement or a scheduling fix.
+The train reached 11 km/h and stopped at 34 m; exit without saving was verified.
+
+**U9.** Recovery tries temporary TDX and BKU (level 100), then prebuilt or local
+reconstruction after backup loss (150). Failed v1 SQL recreation preserves the old
+file as `cache/assets.sql.invalid`; a previous rescue copy blocks replacement.
+Tests cover corrupt and truncated input, a stopped rename, a locked target, short
+writes and size backfill failure, shutdown failure and restart. Disk exhaustion is
+simulated by a bounded output stream; the host disk was not filled. No transaction
+spans SQL, package directories and TDX. Error-path tests are not stock crash parity.
 
 ## Reconstruction units
 

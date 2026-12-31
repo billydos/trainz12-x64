@@ -1,0 +1,509 @@
+#include "LocalPackages.h"
+#include "AssetState.h"
+#include "DependencyDatabase.h"
+#include "LocalScript.h"
+
+#include <jet/KernelStandard.h>
+#include <windows.h>
+
+#include <algorithm>
+#include <bit>
+#include <charconv>
+#include <cstdio>
+#include <cstring>
+#include <fstream>
+
+namespace Trainz {
+namespace {
+namespace fs = std::filesystem;
+constexpr KUID invalid{-1, -1, 127};
+
+// 46BD25: revision is not part of the bucket. 585100 / 57F370: minus becomes '_'.
+std::string PackageName(KUID id)
+{
+    unsigned hash = unsigned(id.author) ^ unsigned(id.asset);
+    hash ^= hash >> 16;
+    hash ^= hash >> 8;
+    char name[64];
+    const bool plain = id.revision == (id.author < 0 ? 127 : 0);
+    if (plain) std::snprintf(name, sizeof(name), "hash-%02x\\kuid %d %d", hash & 255, id.author, id.asset);
+    else std::snprintf(name, sizeof(name), "hash-%02x\\kuid2 %d %d %d", hash & 255, id.author, id.asset, id.revision);
+    std::replace(name + 8, name + std::strlen(name), '-', '_');
+    return name;
+}
+
+bool PackageID(std::string name, KUID& id)
+{
+    const bool extended = name.starts_with("kuid2 ");
+    if (!extended && !name.starts_with("kuid ")) return false;
+    std::replace(name.begin(), name.end(), '_', '-');
+    const char* p = name.data() + (extended ? 6 : 5);
+    const char* end = name.data() + name.size();
+    auto number = [&](int& word) {
+        const auto result = std::from_chars(p, end, word);
+        p = result.ptr;
+        return result.ec == std::errc{};
+    };
+    if (!number(id.author) || p == end || *p++ != ' ' || !number(id.asset)) return false;
+    id.revision = id.author < 0 ? 127 : 0;
+    if (extended && (p == end || *p++ != ' ' || !number(id.revision))) return false;
+    return p == end && id != invalid && unsigned(id.revision) < 128;
+}
+
+bool SafeEdit(std::string_view name)
+{
+    // 44B8AD removes the eight-byte prefix before formatting editing:%s.
+    if (!name.starts_with("editing\\")) return false;
+    name.remove_prefix(8);
+    return !name.empty() && name.size() < 240 && name.back() != ' ' &&
+           name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 _") == name.npos;
+}
+
+// Test each ancestor before accessing the next one. symlink_status alone misses junctions.
+DWORD Attributes(const fs::path& path)
+{
+    const auto value = GetFileAttributesW(path.c_str());
+    if (value == INVALID_FILE_ATTRIBUTES) {
+        const auto error = GetLastError();
+        if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) return 0;
+        throw fs::filesystem_error("Cannot inspect package", path, std::error_code(error, std::system_category()));
+    }
+    if (value & FILE_ATTRIBUTE_REPARSE_POINT)
+        throw fs::filesystem_error("Package link", path, std::make_error_code(std::errc::invalid_argument));
+    return value;
+}
+
+bool SafePath(const fs::path& path)
+{
+    if (!path.is_absolute() || path.root_name().native().size() != 2 || !path.has_relative_path()) return false;
+    auto parent = path.root_path();
+    for (const auto& part : path.relative_path()) {
+        const auto& text = part.native();
+        if (text.empty() || text.back() == '.' || text.back() == ' ' || text.find(':') != text.npos ||
+            text.find(wchar_t{}) != text.npos) return false;
+        parent /= part;
+        if (const auto attr = Attributes(parent); attr && !(attr & FILE_ATTRIBUTE_DIRECTORY)) return false;
+    }
+    return true;
+}
+
+struct Contents {
+    uint64_t stamp = 0;
+    uint32_t size = 0;
+    uint32_t token = 0;
+    bool scripts = false;
+};
+
+// 457510 / 57F700: direct Jet entries have zero CRC; use _finddata.time_write.
+bool Walk(const fs::path& directory, Contents& files, uint32_t& token, unsigned depth)
+{
+    if (depth > 64) return false;
+    for (const auto& entry : fs::directory_iterator(directory)) {
+        WIN32_FILE_ATTRIBUTE_DATA data;
+        if (!GetFileAttributesExW(entry.path().c_str(), GetFileExInfoStandard, &data) ||
+            (data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) return false;
+        if (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+            uint32_t child = 0;
+            if (!Walk(entry.path(), files, child, depth + 1)) return false;
+            token = std::rotl(token, 6) ^ (child + 11);
+            continue;
+        }
+        if (data.nFileSizeHigh || data.nFileSizeLow > UINT32_MAX - files.size ||
+            !entry.is_regular_file() || entry.hard_link_count() != 1) return false;
+        files.size += data.nFileSizeLow;
+        const auto time = (uint64_t(data.ftLastWriteTime.dwHighDateTime) << 32) | data.ftLastWriteTime.dwLowDateTime;
+        token = std::rotl(token, 5) ^ uint32_t(time / 10000000 - 11644473600ULL);
+        // Detect same-second edits too while the daemon is running.
+        files.stamp = files.stamp * 31 + fs::hash_value(entry.path());
+        files.stamp = files.stamp * 31 + time + data.nFileSizeLow;
+        // 459C87 / 445F90 include sources in subdirectories even without a script tag.
+        const auto ext = entry.path().extension();
+        files.scripts |= !_wcsicmp(ext.c_str(), L".gs") || !_wcsicmp(ext.c_str(), L".gse");
+    }
+    if (!token) token = 1;
+    return true;
+}
+
+bool Inspect(const fs::path& directory, Contents& files)
+{
+    return SafePath(directory) && Attributes(directory) && Walk(directory, files, files.token, 0);
+}
+
+// Only move existing assets into a newly created private backup. Never recursively
+// delete a directory named by a caller, a TDX record, or an unfinished edit.
+class Change {
+public:
+    explicit Change(const fs::path& root)
+    {
+        for (auto n = Jet::Time::TimeStamp(); ; ++n) {
+            work = root / (".package-" + std::to_string(n));
+            if (fs::create_directory(work)) break;
+        }
+    }
+    ~Change()
+    {
+        std::error_code ec;
+        while (used) {
+            auto& [from, to] = moves[--used];
+            fs::rename(to, from, ec);
+        }
+        fs::remove_all(work / "incoming", ec); // only our unpublished copy, never a backup
+        fs::remove(work, ec); // succeeds only for an empty staging directory
+    }
+    void Move(const fs::path& from, const fs::path& to)
+    {
+        moves[used] = {from, to};
+        fs::rename(from, to);
+        ++used;
+    }
+    void Finish() { used = 0; }
+    fs::path work;
+private:
+    std::pair<fs::path, fs::path> moves[3];
+    unsigned used = 0;
+};
+
+bool WriteConfig(const fs::path& path, const std::string& data)
+{
+    std::ofstream file(path, std::ios::binary);
+    file.write(data.data(), data.size());
+    file.close();
+    return !file.fail();
+}
+
+bool Original(const AssetRecord& r) { return r.text64 == "original" && !r.text60.empty(); }
+} // namespace
+
+LocalPackages::LocalPackages(fs::path privateRoot, AssetIndex& index, DependencyDatabase& dependencies)
+    : root(std::move(privateRoot)), index(index), dependencies(dependencies)
+{
+}
+
+bool LocalPackages::Fail(const char* message)
+{
+    diagnostics.errors.emplace_back(message);
+    return false;
+}
+
+bool LocalPackages::Run(auto operation)
+{
+    diagnostics = {};
+    changed = false;
+    bool ok = false;
+    try {
+        if (!SafePath(root) || !Attributes(root)) return Fail("Invalid private package root");
+        index.dependencies = &dependencies; // LoadIndex may have replaced the snapshot.
+        ok = operation();
+    } catch (const fs::filesystem_error& e) {
+        Fail(e.what());
+    }
+    if (changed) {
+        // Invalidate both transitive dependency caches once per batch, including aliases and cycles.
+        for (auto& r : index.records) r.flags[5] &= 0xbb;
+        index.Rebuild();
+    }
+    return ok;
+}
+
+fs::path LocalPackages::Directory(KUID id) const
+{
+    const auto* r = index.Find(id);
+    if (!r) return {};
+    const auto name = PackageName(id);
+    fs::path path;
+    if (r->text68 == "local\\" + name) path = root / "local" / name;
+    else if (SafeEdit(r->text5c)) path = root / r->text5c;
+    else if (Original(*r) && r->text60 == name) path = root / "original" / name;
+    try {
+        if (SafePath(path) && Attributes(path)) return path;
+    } catch (const fs::filesystem_error&) { return {}; }
+    return {};
+}
+
+bool LocalPackages::Store(KUID id, AssetRecord record, std::span<const KUID> edges)
+{
+    std::vector<KUID> old;
+    if (!dependencies.Forward(id, old)) return Fail("Cannot read package dependencies");
+    if (!dependencies.Replace(id, edges)) {
+        // 474780 releases even partially successful inserts.
+        if (!dependencies.Replace(id, old)) return Fail("Dependency database needs repair");
+        return Fail("Cannot replace package dependencies");
+    }
+    if (const auto* before = index.Find(id)) index.records[before - index.records.data()] = std::move(record);
+    else index.records.push_back(std::move(record));
+    changed = true;
+    return true;
+}
+
+bool LocalPackages::Refresh(KUID id, bool local, bool original, const std::string& edit, bool force)
+{
+    const auto* before = index.Find(id);
+    const auto name = PackageName(id);
+    const auto localName = "local\\" + name;
+    const bool builtin = before && !before->text60.empty() && !Original(*before);
+    if (!edit.empty() && !SafeEdit(edit)) return Fail("Unsafe editing path");
+    if (before && ((!before->text68.empty() && before->text68 != localName) ||
+                   (Original(*before) && before->text60 != name) ||
+                   (builtin && (original || !local))))
+        return Fail("Package conflicts with an existing non-local asset");
+    if (!local && !original && edit.empty()) {
+        if (!before) return true;
+        auto r = *before;
+        r.text68.clear(); r.text60.clear(); r.text64.clear(); r.text5c.clear();
+        r.flags[4] &= 0x3f;
+        r.flags[5] = 0;
+        r.flags[12] |= 0x0c;
+        r.flags[13] = 0;
+        r.word10 = 0;
+        r.word0c = UINT32_MAX;
+        r.value30 = r.value38 = 0;
+        if (!Store(id, std::move(r), {})) return false;
+        stamps.erase(id);
+        return true;
+    }
+    const auto directory = local ? root / "local" / name : original ? root / "original" / name : root / edit;
+    Contents files;
+    if (!Inspect(directory, files)) return Fail("Unsafe or missing package directory");
+    if (!local && !original) files.token = 0;
+    if (!force && before && before->word10 == files.token && local == !before->text68.empty() && original == Original(*before) &&
+        before->text5c == edit && (before->flags[5] & 0x80) && files.size == before->word0c) {
+        const auto [it, first] = stamps.try_emplace(id, files.stamp);
+        if (first || it->second == files.stamp) return true;
+    }
+    diagnostics = {};
+    const bool parsed = ReadLocalConfig(directory, diagnostics);
+    auto& r = diagnostics.record;
+    if (r.id != id) return Fail("Package KUID does not match its directory");
+    const bool valid = parsed && ValidateLocalScript(directory, diagnostics);
+    if (before) {
+        r.text54 = before->text54;
+        r.text48 = before->text48;
+        r.rating = before->rating;
+        r.value30 = before->value30;
+        r.value40 = before->value40;
+        r.flags[4] |= before->flags[4] & 0x3b;
+    }
+    if (builtin) {
+        // A modified copy can overlay a builtin: keep the original location and download flags.
+        r.text60 = before->text60;
+        r.text64 = before->text64;
+        r.flags[4] |= before->flags[4] & 0xc0;
+    }
+    // 459B4D: modified packages have an update time; preserve the first installation date.
+    if (local) r.text68 = localName;
+    if (local || !original) r.value38 = Jet::Time::TimeStamp();
+    if (!r.value30) r.value30 = r.value38 ? r.value38 : Jet::Time::TimeStamp();
+    if (original) {
+        r.text64 = "original";
+        r.text60 = name;
+        r.flags[4] |= 0x40;
+    }
+    r.text5c = edit;
+    r.word0c = files.size;
+    r.word10 = files.token;
+    r.flags[5] = (r.flags[5] & 1) | 0x80 | (valid ? 0 : 8) | (diagnostics.warnings.empty() ? 0 : 16);
+    r.flags[13] = files.scripts;
+    if (!Store(id, r, diagnostics.dependencies)) return false;
+    stamps[id] = files.stamp;
+    return true;
+}
+
+bool LocalPackages::Scan(bool force)
+{
+    return Run([&] {
+        struct Folders { bool local = false, original = false; std::string edit; };
+        std::map<KUID, Folders, KUIDLess> found;
+        std::map<std::string, KUID> edits;
+        for (const auto& r : index.records) {
+            if (!r.text60.empty() && !Original(r)) continue;
+            if (!r.text68.empty() || Original(r) || !r.text5c.empty()) found.try_emplace(r.id);
+            if (SafeEdit(r.text5c) && !edits.emplace(r.text5c, r.id).second) return Fail("Duplicate editing path");
+        }
+        // 453400 scans hash-00..hash-FF under each of the two package roots.
+        for (bool local : {false, true}) {
+            const auto base = root / (local ? "local" : "original");
+            if (!Attributes(base)) continue;
+            for (unsigned i = 0; i < 256; ++i) {
+                char bucket[8];
+                std::snprintf(bucket, sizeof(bucket), "hash-%02x", i);
+                const auto folder = base / bucket;
+                if (!Attributes(folder)) continue;
+                for (const auto& entry : fs::directory_iterator(folder)) {
+                    if (!(Attributes(entry.path()) & FILE_ATTRIBUTE_DIRECTORY)) continue;
+                    const auto leaf = entry.path().filename().string();
+                    KUID id;
+                    if (!PackageID(leaf, id)) continue;
+                    if (PackageName(id) != std::string(bucket) + "\\" + leaf) return Fail("Wrong package bucket");
+                    auto& slots = found[id];
+                    (local ? slots.local : slots.original) = true;
+                }
+            }
+        }
+        if (Attributes(root / "editing")) {
+            for (const auto& entry : fs::directory_iterator(root / "editing")) {
+                if (!(Attributes(entry.path()) & FILE_ATTRIBUTE_DIRECTORY)) continue;
+                auto name = "editing\\" + entry.path().filename().string();
+                if (!SafeEdit(name)) continue;
+                for (auto& c : name) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+                Contents files;
+                if (!Inspect(entry.path(), files)) return Fail("Unsafe edit directory");
+                KUID id;
+                if (auto it = edits.find(name); it != edits.end()) id = it->second;
+                else {
+                    LocalConfig config;
+                    ReadLocalConfig(entry.path(), config);
+                    id = config.record.id;
+                    if (id == invalid) continue;
+                }
+                auto& slot = found[id].edit;
+                if (!slot.empty()) return Fail("Duplicate open edits");
+                slot = std::move(name);
+            }
+        }
+        for (const auto& [id, slots] : found)
+            if (!Refresh(id, slots.local, slots.original, slots.edit, force)) return false;
+        return true;
+    });
+}
+
+bool LocalPackages::Invalidate(KUID id)
+{
+    return Run([&] {
+        const auto* r = index.Find(id);
+        if (!r || !IsInstalled(*r)) return Fail("Unknown package");
+        return Refresh(id, !r->text68.empty(), Original(*r), r->text5c, true);
+    });
+}
+
+bool LocalPackages::Publish(const fs::path& source, KUID* installed)
+{
+    Contents files;
+    if (!SafePath(source) || !Attributes(source)) return Fail("Unsafe installation source");
+    for (auto parent = root; parent.has_relative_path(); parent = parent.parent_path())
+        if (fs::equivalent(source, parent)) return Fail("Installation source contains the private root");
+    if (!Walk(source, files, files.token, 0)) return Fail("Unsafe installation source");
+    if (!ReadLocalConfig(source, diagnostics)) return false;
+    const KUID id = diagnostics.record.id;
+    const auto* before = index.Find(id);
+    if (before && !before->text60.empty() && !Original(*before)) return Fail("Cannot replace a built-in package");
+    if (before && installed && !before->text5c.empty()) return Fail("Already open for edit");
+    if (!installed && (!before || !SafeEdit(before->text5c) || root / before->text5c != source))
+        return Fail("Edited KUID changed");
+    if (!ValidateLocalScript(source, diagnostics)) return false;
+    const auto path = root / "local" / PackageName(id);
+    if (!SafePath(path)) return Fail("Unsafe installation target");
+    const bool replace = before && before->text68 == "local\\" + PackageName(id);
+    if (replace != bool(Attributes(path))) return Fail("Unexpected files in package directory");
+    if (replace) {
+        Contents previous;
+        if (!Inspect(path, previous)) return Fail("Unsafe replacement target");
+        for (auto parent = source; parent.has_relative_path(); parent = parent.parent_path())
+            if (fs::equivalent(path, parent)) return Fail("Source is inside the replacement target");
+    }
+    Change change(root);
+    const auto staged = change.work / "incoming";
+    fs::copy(source, staged, fs::copy_options::recursive);
+    if (fs::exists(staged / "config.txt")) {
+        std::string bytes;
+        if (!CompileLocalConfig(staged, bytes) || !WriteConfig(staged / "config.chump", bytes))
+            return Fail("Cannot compile config.txt");
+        fs::remove(staged / "config.txt");
+    }
+    fs::create_directories(path.parent_path());
+    if (replace) change.Move(path, change.work / "previous");
+    if (!installed) change.Move(source, change.work / "edit");
+    change.Move(staged, path);
+    if (!Refresh(id, true, before && Original(*before), {}, true)) return false;
+    change.Finish();
+    if (installed) *installed = id;
+    return true;
+}
+
+bool LocalPackages::Install(const fs::path& directory, KUID& installed)
+{
+    return Run([&] { return Publish(directory, &installed); });
+}
+
+bool LocalPackages::Edit(KUID id, fs::path& directory)
+{
+    return Run([&] {
+        const auto* r = index.Find(id);
+        if (!r || !r->text5c.empty()) return Fail("Package missing or already open for edit");
+        const auto source = Directory(id);
+        Contents files;
+        if (!Inspect(source, files)) return Fail("Unsafe package directory");
+        // 46BB3C: try the first 40 bytes of the display name before the 'edit ' fallback.
+        auto leaf = (r->text54.empty() ? r->text50 : r->text54).substr(0, 40);
+        for (auto& c : leaf) {
+            if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+            if (!(c >= 'a' && c <= 'z') && !(c >= '0' && c <= '9') && c != ' ') c = '_';
+        }
+        while (!leaf.empty() && leaf.back() == ' ') leaf.pop_back();
+        const auto base = root / "editing";
+        if (!SafePath(base)) return Fail("Unsafe editing root");
+        fs::create_directory(base);
+        if (leaf.empty() || Attributes(base / leaf)) leaf = "edit " + PackageName(id).substr(8);
+        const auto target = base / leaf;
+        if (Attributes(target)) return Fail("Editing directory exists");
+        Change change(root);
+        const auto staged = change.work / "incoming";
+        fs::copy(source, staged, fs::copy_options::recursive);
+        if (!fs::exists(staged / "config.txt")) {
+            std::string text;
+            if (!ExportLocalConfig(staged, text) || !WriteConfig(staged / "config.txt", text))
+                return Fail("Cannot export config.chump");
+        }
+        fs::remove(staged / "config.chump");
+        change.Move(staged, target);
+        auto& current = index.records[r - index.records.data()];
+        current.text5c = "editing\\" + leaf;
+        if (!current.value30) current.value30 = Jet::Time::TimeStamp();
+        change.Finish();
+        directory = target;
+        changed = true;
+        return true;
+    });
+}
+
+bool LocalPackages::Commit(KUID id)
+{
+    return Run([&] {
+        const auto* r = index.Find(id);
+        if (!r || !SafeEdit(r->text5c)) return Fail("Not open for edit");
+        return Publish(root / r->text5c, nullptr);
+    });
+}
+
+bool LocalPackages::Revert(KUID id)
+{
+    return Run([&] {
+        const auto* r = index.Find(id);
+        if (!r || !SafeEdit(r->text5c)) return Fail("Not open for edit");
+        const auto path = root / r->text5c;
+        Contents files;
+        if (!Inspect(path, files)) return Fail("Unsafe editing directory");
+        Change change(root);
+        change.Move(path, change.work / "edit");
+        if (!Refresh(id, !r->text68.empty(), Original(*r), {}, false)) return false;
+        change.Finish();
+        return true;
+    });
+}
+
+bool LocalPackages::Remove(KUID id)
+{
+    return Run([&] {
+        const auto* r = index.Find(id);
+        if (!r || !r->text5c.empty()) return Fail("Package missing or open for edit");
+        const auto path = Directory(id);
+        Contents files;
+        if (!Inspect(path, files)) return Fail("Unsafe removal target");
+        Change change(root);
+        change.Move(path, change.work / "previous");
+        if (!Refresh(id, false, !r->text68.empty() && Original(*r), {}, true)) return false;
+        change.Finish();
+        return true;
+    });
+}
+
+} // namespace Trainz

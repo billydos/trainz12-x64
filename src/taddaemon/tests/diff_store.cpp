@@ -1,0 +1,277 @@
+#undef NDEBUG
+#include "../AssetStore.h"
+#include "../IndexWriter.h"
+#include "../RpcServer.h"
+#include "Stream.h"
+
+#include <windows.h>
+#include <cassert>
+#include <cstdio>
+#include <fstream>
+
+namespace {
+using namespace Trainz;
+namespace fs = std::filesystem;
+constexpr KUID asset{1, 21, 0};
+
+void Seed(const fs::path& path, const char* text)
+{
+    AssetIndex index;
+    auto& r = index.records.emplace_back();
+    r.id = asset;
+    r.text50 = text;
+    r.text60 = "hash-14\\kuid 1 21";
+    r.text64 = "builtin\\ts12a";
+    index.tables.build = 61388;
+    index.tables.state = 0;
+    assert(WriteIndex(path, index));
+}
+
+std::string Bytes(const fs::path& path)
+{
+    std::ifstream file(path, std::ios::binary);
+    assert(file);
+    return {std::istreambuf_iterator<char>(file), {}};
+}
+
+bool Change(AssetStore& store, unsigned command, auto encode)
+{
+    Jet::DynamicBuffer message, output;
+    TBuffer in(message), out(output);
+    encode(in);
+    in.Seek(0);
+    return store.Update(command, in, out);
+}
+
+void Rating(AssetStore& store, bool value)
+{
+    assert(Change(store, 50, [=](TStream& s) { s.WriteKUID(asset); s.Write(&value, 1); }));
+}
+
+void Settings(AssetStore& store, const fs::path& primary)
+{
+    RpcServer server(store);
+    auto accept = std::async(std::launch::async, [&] { return store.Endpoint().Accept(5000); });
+    auto client = Connect(primary.string().c_str(), nullptr, 0);
+    auto peer = accept.get();
+    assert(peer && client && client.SetTimeout(5000));
+    auto worker = std::async(std::launch::async, [&] { return server.Serve(std::move(peer)); });
+    unsigned serial = 0;
+    auto call = [&](unsigned command, auto encode, auto check) {
+        Jet::DynamicBuffer message;
+        TBuffer stream(message);
+        encode(stream);
+        Frame reply;
+        assert(client.SendRequest({command, ++serial, {message.data, message.data + message.size}}));
+        assert(client.ReadReply(reply) && reply.command == ReplyType && reply.id == serial);
+        Jet::DynamicBuffer data(reply.payload.data(), static_cast<unsigned>(reply.payload.size()), true);
+        TBuffer input(data);
+        check(input);
+        assert(input.AtEnd() && !input.Failed());
+    };
+    const auto empty = [](TStream&) {};
+    const auto key = [](TStream& s, const char* name) { s.WriteString("local-settings"); s.WriteString(name); };
+    call(103, [&](TStream& s) { key(s, "label"); s.WriteString("green"); }, empty);
+    call(105, [&](TStream& s) { key(s, "count"); s.Write32(0); }, empty);
+    call(107, [&](TStream& s) { key(s, "id"); s.WriteKUID(asset); }, empty);
+    assert(store.Dirty() == 0x40);
+    call(103, [&](TStream& s) { key(s, "label"); s.WriteString("blue"); }, empty);
+    call(102, [&](TStream& s) { key(s, "label"); }, [](TStream& s) { assert(s.ReadString() == "blue"); });
+    assert(!server.Tick(10));
+    Frame notice;
+    assert(client.ReadReply(notice) && notice.command == NoticeType && !notice.id);
+    assert((notice.payload == std::vector<uint8_t>{0x40, 0, 0, 0}));
+    call(105, [&](TStream& s) { key(s, "counter"); s.Write32(42); }, empty);
+    assert(!server.Tick(11));
+    call(104, [&](TStream& s) { key(s, "count"); s.Write32(999); }, [](TStream& s) { assert(!s.Read32()); });
+    assert(!server.Tick(15) && client.ReadReply(notice) && notice.command == NoticeType && !notice.id);
+    assert((notice.payload == std::vector<uint8_t>{0x40, 0, 0, 0}));
+    call(106, [&](TStream& s) { key(s, "id"); }, [](TStream& s) { assert(s.ReadKUID() == asset); });
+    call(8, [](TStream& s) { s.Write32(150); }, empty);
+    call(8, [](TStream& s) { s.Write32(100); }, empty);
+    call(5, empty, [](TStream& s) { assert(s.Read32() == 150); });
+    assert(client.Disconnect() && !worker.get());
+    assert(!Change(store, 103, [&](TStream& s) { key(s, "label"); s.Write32(8); s.Write("bad", 3); }));
+    assert(!Change(store, 50, [](TStream& s) { s.WriteKUID(asset); }));
+    assert(store.Index().settings.at({"local-settings", "label"}) == "blue");
+    assert(store.Repair(100) && store.Index().tables.state == 150);
+    assert(store.Repair(150) && !store.Index().tables.state);
+}
+
+void Exercise(const fs::path& root, const fs::path& base)
+{
+    const auto primary = root / "assets.tdx", backup = root / "cache/assets.bku", temp = root / "cache/assets.tdx";
+    Seed(base / "assets.tdx", "Prebuilt");
+    Seed(primary, "Warm");
+    DependencyDatabase db;
+    assert(db.Open((root / "assets.sql").string().c_str()));
+    db.Close();
+    auto previous = Bytes(primary);
+    // Cases A and B: save after an edit, reopen and rotate exactly the preceding generation.
+    for (bool first : {true, false}) {
+        AssetStore store(root);
+        assert(store.Open(base) && store.Source() == IndexSource::Primary && !store.Dirty());
+        AssetStore duplicate(root);
+        assert(!duplicate.Open(base));
+        assert(!store.Tick(10));
+        if (first) Settings(store, primary);
+        else {
+            assert(store.Index().settings.at({"local-settings", "label"}) == "blue");
+            assert(store.Index().tables.ReadWord("local-settings", "count", 3) == 0);
+            assert(store.Index().tables.ReadKUID("local-settings", "id") == asset);
+            assert(Change(store, 105, [](TStream& s) { s.WriteString("local-settings"); s.WriteString("count"); s.Write32(0); }));
+            assert(!store.Dirty());
+        }
+        Rating(store, first);
+        assert(!fs::exists(primary) && Bytes(backup) == previous);
+        assert(Change(store, 55, [](TStream& s) { s.WriteKUID(asset); s.Write("\6", 1); }));
+        assert(store.Index().Find(asset)->rating == (first ? 5 : 255));
+        if (first) assert(!store.Tick(30) && store.Tick(30.1f) && store.Flush() && !store.Dirty());
+        assert(store.Close() && Bytes(backup) == previous && !fs::exists(temp));
+        previous = Bytes(primary);
+    }
+    fs::remove(primary);
+    previous = Bytes(backup);
+    {
+        AssetStore store(root);
+        assert(store.Open(base) && store.Source() == IndexSource::Backup);
+        assert(Bytes(backup) == previous && fs::exists(primary) && store.Index().tables.state == 100);
+        previous = Bytes(primary);
+        Rating(store, false);
+        assert(store.Close() && Bytes(backup) == previous);
+    }
+    // Interrupted after unlink, before rename. The fully written cache wins over the older BKU.
+    fs::rename(primary, temp);
+    previous = Bytes(temp);
+    {
+        AssetStore store(root);
+        assert(store.Open(base) && store.Source() == IndexSource::Temporary);
+        assert(store.Index().tables.state == 100);
+        assert(store.Index().Find(asset)->rating == 255 && Bytes(backup) == previous && !fs::exists(temp));
+        assert(store.Close());
+    }
+    fs::resize_file(primary, 17);
+    std::ofstream(temp, std::ios::binary) << "short write";
+    {
+        AssetStore store(root);
+        assert(store.Open(base) && store.Source() == IndexSource::Backup && Bytes(backup) == previous);
+        Rating(store, true);
+        assert(fs::create_directory(temp));
+        assert(!store.Flush() && store.Dirty() && fs::is_regular_file(backup));
+        assert(fs::remove(temp));
+        // Force publication failure using a real file lock, then retry after releasing it.
+        std::ofstream(primary, std::ios::binary) << "busy";
+        HANDLE file = CreateFileW(primary.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+        assert(file != INVALID_HANDLE_VALUE);
+        assert(!store.Flush() && store.Dirty() && fs::exists(temp));
+        CloseHandle(file);
+        assert(store.Flush() && !store.Dirty() && store.Close());
+        AssetIndex reopened;
+        assert(ReadIndex(primary, reopened) && reopened.Find(asset)->rating == 5);
+    }
+    fs::remove(backup);
+    std::fstream(primary, std::ios::in | std::ios::out | std::ios::binary).put('!');
+    {
+        AssetStore store(root);
+        assert(store.Open(base) && store.Source() == IndexSource::Prebuilt);
+        assert(store.Index().tables.state == 150);
+        assert(store.Index().Find(asset)->text50 == "Prebuilt" && store.Close());
+    }
+    fs::create_hard_link(primary, backup);
+    {
+        AssetStore store(root);
+        assert(!store.Open(base) && fs::equivalent(primary, backup));
+    }
+    fs::remove(backup);
+    fs::remove(primary);
+    fs::remove(base / "assets.tdx");
+    {
+        AssetStore store(root);
+        assert(!store.Open(base) && !fs::exists(primary));
+    }
+    const auto package = root / "local/hash-14/kuid 1 21";
+    fs::create_directories(package);
+    std::ofstream(package / "config.txt") << "kuid <kuid:1:21>\nkind \"library\"\ncategory-class \"YL\"\ntrainz-build 3.3\nusername \"Rescue\"\n";
+    {
+        AssetStore store(root);
+        assert(store.Open(base) && store.Source() == IndexSource::None && store.Index().Find(asset)->text50 == "Rescue");
+        assert(store.Repair(150) && store.Close());
+    }
+    {
+        AssetStore store(root);
+        assert(store.Open(base) && !store.Dirty() && store.Index().Find(asset)->text50 == "Rescue");
+        fs::path edit;
+        assert(store.Edit(asset, edit) && store.Revert(asset) && store.Close());
+    }
+    fs::remove(root / "assets.sql");
+    {
+        AssetStore store(root);
+        assert(store.Open(base) && store.Index().tables.state == 100);
+        assert(store.Index().Find(asset)->text50 == "Rescue" && store.Close());
+    }
+    // Failure at shutdown must not acknowledge the mutation or hide the last good backup.
+    const auto rescued = Bytes(primary);
+    {
+        AssetStore store(root);
+        assert(store.Open(base));
+        Rating(store, true);
+        assert(fs::create_directory(temp) && !store.Close() && store.Dirty());
+        assert(!store.Invalidate(asset) && Bytes(backup) == rescued);
+        fs::remove(temp);
+    }
+    {
+        AssetStore store(root);
+        assert(store.Open(base) && store.Source() == IndexSource::Backup);
+        assert(store.Index().Find(asset)->text50 == "Rescue" && store.Close());
+    }
+}
+
+// A real profile is read only. Only a copied SQL file is opened for writes.
+void Scan(const fs::path& source, const fs::path& work, const fs::path& prebuilt)
+{
+    AssetIndex index;
+    assert(ReadIndex(source / "assets.tdx", index));
+    const auto sql = work / "scan.sql";
+    assert(fs::copy_file(source / "assets.sql", sql));
+    DependencyDatabase db;
+    assert(db.Open(sql.string().c_str()));
+    LocalPackages files(source, index, db);
+    const auto count = index.records.size();
+    if (!files.Scan()) {
+        for (auto& message : files.Diagnostics().errors) std::fprintf(stderr, "%s\n", message.c_str());
+        assert(false);
+    }
+    std::printf("Scan: %zu records, refreshed: %d\n", index.records.size(), files.Changed());
+    assert(index.records.size() == count && files.Scan() && !files.Changed());
+    if (prebuilt.empty()) return;
+    index = AssetIndex{};
+    assert(ReadIndex(prebuilt / "assets.tdx", index));
+    db.Close();
+    assert(fs::copy_file(prebuilt / "assets.sql", sql, fs::copy_options::overwrite_existing));
+    assert(db.Open(sql.string().c_str()));
+    if (!files.Scan(true)) {
+        for (auto& message : files.Diagnostics().errors) std::fprintf(stderr, "%s\n", message.c_str());
+        assert(false);
+    }
+    unsigned installed = 0;
+    for (const auto& row : index.records)
+        if (!row.text68.empty() || row.text64 == "original") ++installed;
+    std::printf("Cold: %u packages, %zu records\n", installed, index.records.size());
+    assert(installed == 2231 && index.records.size() == 288016 && files.Scan() && !files.Changed());
+    const auto recovered = work / "cold.tdx";
+    assert(WriteIndex(recovered, index));
+    index = AssetIndex{};
+    assert(ReadIndex(recovered, index) && files.Scan() && !files.Changed());
+}
+} // namespace
+
+int main(int argc, char** argv)
+{
+    assert(argc >= 1 && argc <= 3);
+    const auto dir = fs::temp_directory_path() / ("Trainz-store-" + std::to_string(GetCurrentProcessId()));
+    assert(fs::create_directory(dir) && fs::create_directory(dir / "private") && fs::create_directory(dir / "base"));
+    Exercise(dir / "private", dir / "base");
+    if (argc >= 2) Scan(fs::absolute(argv[1]), dir, argc == 3 ? fs::absolute(argv[2]) : fs::path{});
+    fs::remove_all(dir);
+    std::puts("Store: A/B/C, interrupted replacement, locked files, corrupt index, lost backup, rebuild and restart passed");
+}

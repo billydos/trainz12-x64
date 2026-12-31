@@ -44,6 +44,45 @@ Frame Setting(const char* section, const char* key)
 constexpr KUID invalid{-1, -1, 127}, query{12, 405, 1}, linked{7, 42, 0}, target{-2, 43, 3};
 const Bytes missing(8, 0xff);
 
+void Validation(Lab& lab, RpcServer& server)
+{
+    auto [caller, first] = lab.Pair(0);
+    auto [host, second] = lab.Pair(0);
+    auto [other, third] = lab.Pair(0);
+    auto serve = [&](Connection peer) {
+        return std::async(std::launch::async, [&server, socket = std::move(peer)]() mutable {
+            return server.Serve(std::move(socket));
+        });
+    };
+    auto a = serve(std::move(first)), b = serve(std::move(second)), c = serve(std::move(third));
+    const auto request = Encode([](TStream& s) { s.WriteString("local"); s.WriteString("hash-00\\kuid 1 2"); });
+    Bytes notification(4, 0);
+    notification.insert(notification.end(), request.begin(), request.end());
+    Frame reply;
+    assert(caller.SendRequest({38, 1, request}) && caller.ReadReply(reply) && reply.payload == Bytes{0});
+    for (auto* connection : {&host, &other}) {
+        assert(connection->SendRequest({140, 2, {}}) && connection->ReadReply(reply));
+        assert(reply.id == 2 && reply.payload.empty());
+    }
+    assert(caller.SendRequest({38, 3, request}) && host.ReadReply(reply));
+    assert(reply.command == NoticeType && reply.id == 1 && reply.payload == notification);
+    // A reply from a different registered host must not complete the first call.
+    const Bytes failed(9, 0);
+    assert(other.SendRequest({141, 4, failed}) && other.ReadReply(reply) && reply.id == 4);
+    assert(host.Disconnect() && other.ReadReply(reply) && reply.payload == notification);
+    const auto result = Encode([](TStream& s) {
+        s.Write32(0); s.Write32(1); s.Write32(2); s.WriteString("warning");
+        s.Write32(1); s.WriteString("key"); s.WriteString("value"); s.Write("\1", 1);
+    });
+    assert(other.SendRequest({141, 5, result}) && other.ReadReply(reply));
+    assert(caller.ReadReply(reply) && reply.id == 3 && reply.payload == Bytes{1});
+    assert(caller.SendRequest({38, 6, request}) && other.ReadReply(reply));
+    assert(other.SendRequest({141, 7, failed}) && other.ReadReply(reply));
+    assert(caller.ReadReply(reply) && reply.id == 6 && reply.payload == Bytes{0});
+    assert(caller.Disconnect() && other.Disconnect());
+    assert(!a.get() && !b.get() && !c.get());
+}
+
 // Read-only stock requests, captured with both session flags on the same closed-copy baseline.
 Bytes Reference(Connection socket)
 {
@@ -212,6 +251,7 @@ int main(int argc, char** argv)
     Cancellation(lab, server);
     Transactions(lab, server);
     Archives(lab, server);
+    Validation(lab, server);
     Failures(lab, server);
     ReplyGate(lab);
     std::puts("RPC replay, interleaved clients, cancellation and pending replies passed");
