@@ -29,13 +29,13 @@ https://discord.gg/DmqMJGtCZ
 Measured by code size: a finished module counts whole, a partial one by the code behind the exports that are already ours (`tools/progress.py`, 2026-12-31).
 
 ```
-🌍 Whole game         ███████░░░░░░░░░░░░░░░░░░░░░░░  23.8 %   5,883 KB left of 7,719
+🌍 Whole game         █████████░░░░░░░░░░░░░░░░░░░░░  28.4 %   5,529 KB left of 7,719
 
-🧩 Jet engine         █████████████████████████░░░░░  83.2 %     372 KB left of 2,208  15/19 modules
+🧩 Jet engine         ██████████████████████████████  99.2 %      18 KB left of 2,208  17/19 modules
   🔧 Engine core      ██████████████████████████████ 100.0 %       0 KB left of   378  4/4 modules
   🎮 Input            ██████████████████████████████ 100.0 %       0 KB left of   103  3/3 modules
   🎨 Graphics         ██████████████████████████████ 100.0 %       0 KB left of 1,355  8/8 modules
-  🪟 User interface   ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░   0.0 %     354 KB left of   354  0/2 modules
+  🪟 User interface   ██████████████████████████████ 100.0 %       0 KB left of   354  2/2 modules
   🐞 Debug            ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░   0.0 %      18 KB left of    18  0/2 modules
 
 🚂 Game               ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░   0.0 %   5,434 KB left of 5,434  0/2 modules
@@ -54,7 +54,7 @@ Jet is Auran's general engine, a set of DLLs: core services, input, graphics and
 | 🚂 Game | trainz.exe: simulation, trains, routes, Surveyor, TrainzScript, assets; TNI plugin API |
 | 💤 Not seen loaded | Jet: Lexer (nothing references it), movie player (not loaded at the menu; re-check in a session) |
 
-Plan steps finished: 9 of 11 (`PORT_PLAN.md`). After the 32-bit replacement come the x64 build and the add-on compatibility tests.
+Plan steps finished: 10 of 11 (`PORT_PLAN.md`). After the 32-bit replacement come the x64 build and the add-on compatibility tests.
 
 <details><summary>Per module</summary>
 
@@ -79,8 +79,8 @@ Plan steps finished: 9 of 11 (`PORT_PLAN.md`). After the 32-bit replacement come
 | RenderDirectX9_7c | 70 KB | 404 | 41/41 | ✅ done |
 | WaterSystem_7c | 92 KB | 714 | 490/490 | ✅ done |
 | 🪟 **User interface** | | | | |
-| InterfaceSystem_7c | 319 KB | 3,358 | 0/2022 | ⬜ not started |
-| InterfaceResources_7c | 34 KB | 345 | 0/169 | ⬜ not started |
+| InterfaceSystem_7c | 319 KB | 3,358 | 2022/2022 | ✅ done |
+| InterfaceResources_7c | 34 KB | 345 | 169/169 | ✅ done |
 | 🐞 **Debug** | | | | |
 | DebugSupport_7c | 16 KB | 201 | 0/119 | ⬜ not started |
 | DebugInterface_7c | 3 KB | 50 | 0/38 | ⬜ not started |
@@ -91,7 +91,7 @@ Plan steps finished: 9 of 11 (`PORT_PLAN.md`). After the 32-bit replacement come
 | Lexer_7c | 18 KB | 233 | 0/185 | ⬜ not started |
 | DSMoviePlayer_7c | 58 KB | 728 | 0/1 | ⬜ not started |
 
-Local exports measure ownership, not behavioral parity. The Win32 DirectX 9 and OpenGL displays ran Elevated Railroad without their original DLLs. Extension passed standalone plugin tests but was not loaded by that route. See the [graphics checks](notes/Graphics.md).
+Local exports measure ownership, not behavioral parity. The Win32 DirectX 9 and OpenGL displays ran Elevated Railroad without their original DLLs. Extension passed standalone plugin tests but was not loaded by that route. Both UI modules ran QuickDrive and Elevated Railroad without their originals. See the [graphics](notes/Graphics.md) and [interface checks](notes/Interface.md).
 
 </details>
 <!-- progress:end -->
@@ -107,14 +107,14 @@ Local exports measure ownership, not behavioral parity. The Win32 DirectX 9 and 
 - 🧩 `src/jet/`: the rewritten Jet modules and their tests (CMake), one folder per group from the table above:
   - ⚙️ `core/`: `Kernel_7c`, `KernelStandard_7c`, `KernelResource_7c`, `KernelResources_7c`.
   - 🎮 `input/`: `InputSystem_7c`, `InputWin32_7c`, `InputDirectX_7c`.
-  - 🎨 `graphics/`: `Render2DCore_7c`, `RenderSystem_7c`, `Render3DCore_7c`, `WaterSystem_7c` and
-    [four partial modules](notes/Graphics.md): `Render3DFoundation_7c`, `Render3DExtension_7c`,
-    `RenderOpenGL_7c` and `RenderDirectX9_7c`.
-    [Render3DCore standalone checks](notes/agents/cutover.md) cover portal traversal and plugin registration.
-  - `ui/`, `debug/` and `not_loaded/` appear when their first module is started.
+  - 🎨 `graphics/`: `Render2DCore_7c`, `RenderSystem_7c`, `Render3DCore_7c`, `WaterSystem_7c`,
+    `Render3DFoundation_7c`, `Render3DExtension_7c`, `RenderOpenGL_7c` and `RenderDirectX9_7c`.
+    See the [Win32 graphics checks](notes/Graphics.md).
+  - `ui/`: `InterfaceResources_7c` and `InterfaceSystem_7c`. See the [interface fixtures](notes/Interface.md).
+  - `debug/` and `not_loaded/` appear when their first module is started.
   - 📐 `include/jet/`: our declarations of the Jet classes with their binary layouts.
-  - 🧪 `tests/diff_*.cpp`: differential tests. Each loads our module and the original in one process and runs the
-    same random scenarios on both.
+  - 🧪 `tests/diff_*.cpp`: differential tests. Registry-dependent tests compare separate processes so the
+    two plugin sets do not share a registry.
 - 🔍 `probe/`: PowerShell scripts that start the game and check the menu, real input and the Launcher.
 - 🛠️ `tools/`: export / import dumps, `.def` and import-library generation, thunk checks, the SSE lifter,
   screenshots through desktop duplication, census.
@@ -134,11 +134,14 @@ Pass local paths to CMake on the first configure with `-DNAME=path`. Set `EXPORT
 directories generated from your game files by `tools/dump_exports.py` and `tools/gen_implib.py`, and `VCPKG_X86`
 to the installed `x86-windows-static-md` directory. Set `ORIG_KS`, `ORIG_IS` and `ORIG_RS` to the original
 `KernelStandard_7c.dll`, `InputSystem_7c.dll` and `RenderSystem_7c.dll` files used for build-time tables.
+For `ui/`, include both UI export tables. `ORIG_UI` defaults to `InterfaceSystem_7c.dll` alongside
+`ORIG_KS`; the build extracts the 8a font into the build directory. The Win32 controls use x86 MASM.
 For the new graphics targets, include export tables for `Render3DFoundation_7c`,
 `Render3DExtension_7c` and `RenderDirectX9_7c`. For Win32 OpenGL also generate `cg.lib` and `cgGL.lib`
 with `tools/gen_implib.py` from the export tables of the game's `cg.dll` and `cgGL.dll`. The
 corresponding 32-bit DLLs must be in the test fixture. Keep game files and generated tables out of Git.
-See the [graphics fixture](notes/Graphics.md#win32-fixture) before testing a partial DLL.
+See the [graphics fixture](notes/Graphics.md#win32-fixture) and [UI fixture](notes/Interface.md#win32-fixture)
+for the required dependencies and DLL names.
 
 Once per build 61388 fixture, extract `animatedLit` and the shadow, haze and water programs
 from your unmodified DLLs into the same private directory as the export tables.

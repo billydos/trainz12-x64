@@ -14,8 +14,8 @@ Render3DExtension_7c	186	26334
 RenderOpenGL_7c	51	8029
 RenderDirectX9_7c	41	8032
 WaterSystem_7c	490	72982
-InterfaceSystem_7c	2022	0
-InterfaceResources_7c	169	0
+InterfaceSystem_7c	2022	225940
+InterfaceResources_7c	169	20657
 DebugSupport_7c	119	0
 DebugInterface_7c	38	0
 Lexer_7c	185	0

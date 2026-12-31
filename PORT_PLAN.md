@@ -81,6 +81,10 @@ at every step and catches mistakes while they are small.
   passed Elevated Railroad driving and shutdown. Extension was exercised through the
   plugin registry and differential fixtures, not loaded by that route. This is Win32
   build 61388 evidence, not coverage of all assets or an x64 result.
+- Phase 2, [interface](notes/Interface.md): Win32 standalone. InterfaceResources (169 exports)
+  and InterfaceSystem (2,022) passed paired menu, QuickDrive and Elevated Railroad checks.
+  The integrated Jet run also reached Driver and exited without saving. Five private tables
+  have different owners; the exported table checks do not cover that difference.
 
 ## Next steps
 Read `MODLOG.md` first. Refresh the README with `python -I tools/progress.py --write`.
@@ -109,7 +113,7 @@ When export ownership changes, also pass `--exports DIR` with the full set of Je
     classes) and U14b (the foundation cut-over: Alloc, PackedHeap(MP), PoolBlockAlloc, ReferenceCount,
     PString/PStringCache, KernelStandardInit and every data export). U14b reached 1761/1762 exports;
     U16 moved `HardwareException::GetCallStack` locally, bringing the count to 1762/1762.
-8. Render stack (RenderSystem, Render3D*, RenderOpenGL), then InterfaceSystem, WaterSystem.
+8. ~~Render stack, WaterSystem and both interface modules.~~ Win32 cutover complete; see the ABI audit below.
    8a. ~~RenderSystem_7c: inventory, unit order, U0 forwarding proxy in game.~~ Done 2026-10-26: 2687 exports in
        units U1-U9 (`notes/RenderSystem.md`); every other render module and trainz.exe stand on it.
    8b. ~~RenderSystem_7c U1 (value types, vertex formats) and U4 (modifiers).~~ Done 2026-10-26: U1 939 exports,
@@ -225,7 +229,7 @@ When export ownership changes, also pass `--exports DIR` with the full set of Je
             NullRender, OpenGL and DirectX 9, then passes an offline driving session
             and clean shutdown. Build-time parser tables and vertex recipes still
             use a pristine DLL; removing that input is a separate build milestone.
-    8e. Render3DCore, Render3DFoundation, Render3DExtension, RenderOpenGL, then InterfaceSystem, WaterSystem.
+    8e. Render3DCore, Render3DFoundation, Render3DExtension, RenderOpenGL and WaterSystem.
         Render3DCore: [Win32 game checks](notes/agents/cutover.md#in-game-checks-build-61388)
         passed without the renamed original on build 61388: driving and shutdown on retail DX9
         and OpenGL, plus a stationary Moscow-Ramenskoe run on DX9. Final DX9 exits used the TNI
@@ -250,6 +254,9 @@ When export ownership changes, also pass `--exports DIR` with the full set of Je
        from 0x10001000..0x10005c50, including the original's kept quirks (the scan-code table's static
        initializer, the zero axis mask in device enumeration, the property 10..12 fall-through). A real
        joystick/wheel and force feedback still need a hardware check.
+   8h. ~~InterfaceResources_7c, then InterfaceSystem_7c.~~ Done 2026-12-31.
+       Keep the [registry, live dispatch and scroll checks](notes/Interface.md) separate from
+       the static export scan. Replace the x86-only control tail adapters before a native x64 build.
 9. trainz.exe subsystems through the loader DLL: asset DB, GS compiler/VM, physics, world.
 
 ## Win32 ABI audit before further cutover

@@ -4368,3 +4368,18 @@ numbered audit checklists.
   require runtime checks. Fixed folded defaults, NullMaterial calling conventions,
   light and primitive dispatch, missing MultiPass overrides and Water factories.
   The eight graphics modules own all 7,124 exports. This is not x64 or visual parity.
+
+## 2026-12-31 — Win32 interface cutover
+
+- [InterfaceResources and InterfaceSystem](notes/Interface.md): 169 and 2,022 local exports,
+  no forwarders or renamed UI dependencies. The system imports 32 resource symbols. The
+  retail registration paths at RVAs `9360` and `27040` define the factories, not `plugins.ini`.
+- Restored the desktop task, state and control dispatch, including four complete objects
+  whose VC8 virtual base lies eight bytes beyond the current compiler's layout. The 94
+  exported tables (3,663 slots) and 36 exported virtual base tables matched. Five private
+  tables now live in the dependencies. All 32 region factories passed live dispatch and release.
+- The 23 UI probes passed in two dependency configurations (27 processes each). The paired
+  retail and replacement UI runs passed QuickDrive and Elevated Railroad. A third run used
+  local Jet services and graphics for Elevated Railroad. Each exited without saving, with
+  Trainz and TADDaemon returning zero. The initial mixed graphics control failed separately.
+  Briefing scroll distance varied even within one process; fixed-update paging matched.

@@ -192,7 +192,8 @@ def block():
         "Local exports measure ownership, not behavioral parity. The Win32 DirectX 9 and OpenGL "
         "displays ran Elevated Railroad without their original DLLs. Extension passed standalone "
         "plugin tests but was not loaded by that route. "
-        "See the [graphics checks](notes/Graphics.md).",
+        "Both UI modules ran QuickDrive and Elevated Railroad without their originals. "
+        "See the [graphics](notes/Graphics.md) and [interface checks](notes/Interface.md).",
         "",
         "</details>",
         END,
