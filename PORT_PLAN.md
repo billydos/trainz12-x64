@@ -24,7 +24,8 @@ each process against build 61388 before moving it to x64.
 ## Phase 2: replace module by module (still 32-bit, still playable)
 - Order: smallest, best-named Jet modules first (Kernel, Lexer, KernelResources, Render2DCore, Input*),
   then Render*, Interface, Water, then the trainz.exe asset client and TADDaemon together,
-  followed by the GS compiler/VM, train physics and world.
+  followed by [TrainzNativeInterface](#11-rebuild-trainznativeinterface), the GS compiler/VM,
+  train physics and world.
 - Each rebuilt Jet module is a drop-in DLL with the **same exports**, so the original exe loads it unchanged.
 - trainz.exe functions are replaced in place through a loader DLL that patches calls to the new code.
 - Verification per module: game starts, a fixed test route loads, the same JetLog output, the same frame
@@ -134,8 +135,9 @@ When export ownership changes, also pass `--exports DIR` with the full set of Je
 6. ~~Decide the menu engine replacement and the Cg path.~~ Done 2026-10-21: Mozilla only serves the online
    web dialog (the add-on HTML is the game's own renderer), so WebView2 behind an IWebBrowser adapter; Cg 3.1 x64
    runtime (MODLOG "Step 6/7 decisions").
-7. ~~SpeedTree.~~ Done 2026-10-21: not in trainz.exe; it is the TNI plugin plugins\TNISpeedTree.dll (SpeedTree 5,
-   524 .srt trees in the user's content). Keep it 32-bit in a helper process behind a TNI bridge.
+7. ~~Choose the SpeedTree architecture.~~ Decided 2026-10-21: `plugins/TNISpeedTree.dll`
+   (SpeedTree 5, 524 `.srt` trees in the test profile) stays 32-bit. The
+   [TNI bridge](#11-rebuild-trainznativeinterface) is planned, not implemented.
 7b. ~~KernelStandard_7c units U6-U14 (needed before x64).~~ Done 2026-10-26: U6-U13 (2026-10-21..26), U14a (the string
     classes) and U14b (the foundation cut-over: Alloc, PackedHeap(MP), PoolBlockAlloc, ReferenceCount,
     PString/PStringCache, KernelStandardInit and every data export). U14b reached 1761/1762 exports;
@@ -296,7 +298,11 @@ When export ownership changes, also pass `--exports DIR` with the full set of Je
    Never write to a live profile.
 10. [U12](notes/TADDaemon.md#u12-periodic-persistence) separates snapshot capture,
     durable publication and SQLite qualification. Keep the 3.7.10 control reproducible.
-11. Continue trainz.exe subsystems through the loader DLL: GS compiler/VM, physics, world.
+    [U13](#u13-standalone-release-qualification) qualifies a relocatable Win32
+    tester build separately from the guarded lab executable.
+11. [Rebuild TrainzNativeInterface](#11-rebuild-trainznativeinterface) as a standalone
+    Win32 DLL. Qualify the x64 bridge separately in Phase 3.
+12. Continue trainz.exe subsystems through the loader DLL: GS compiler/VM, physics, world.
 
 ## TADDaemon and the game client
 
@@ -383,6 +389,60 @@ A future writer could pin immutable blocks and let the first edit to a pinned
 block allocate a replacement. Decide separately whether lower capture latency
 justifies extra ownership, address-space pressure and worst-case allocation.
 Do not change the v50 file format or the recovery contract for this experiment.
+
+### U13. Standalone release qualification
+
+1. Keep one server implementation. Build `TADDaemon` for independent offline
+   copies and `TADDaemonLab` for the guarded fixture. Require the expected
+   executable name, game build 61388 and local, non-linked profile paths.
+2. Verify startup without the repository, launcher environment or a fixed
+   installation name. Exercise local paths with spaces and Cyrillic characters,
+   missing and wrong clients, renamed executables and retained logs after PID reuse.
+3. Upgrade a disposable profile from the preceding build. Reopen on independent
+   copies, check the catalogue and repeat launches. Run retail Trainz, Elevated
+   Railroad and Content Manager, including shared sessions. Reject mixed lab
+   and release runs. Record stock TNI shutdown separately from daemon results.
+4. Build the [tester ZIP](notes/TADDaemon.md#offline-service-checks) from the
+   Release executable and separate Russian and English instructions. Verify
+   the extracted files and run the extracted executable. This does not authorize
+   production profiles or certify untested Windows locales and user content.
+
+## 11. Rebuild TrainzNativeInterface
+
+**Planned, after TADDaemon U13.** Replace `bin/trainznativeinterface.dll` from
+source, not the plugins that use it. The [shutdown patch](MODLOG.md#trainznativeinterface-keep-the-static-sentinel-on-the-vc80-heap)
+is a control, not a reconstruction. Keep pristine build 61388 as the behavior
+reference and record the allocator correction as an intentional difference.
+
+1. **Inventory.** Classify the 369 identified functions. Trace initialization,
+   plugin registration, callbacks and unload from the game and its plugins.
+2. **ABI.** Record all 94 exports by name and ordinal, calling conventions,
+   argument and return layouts, ownership, failure results and callback lifetimes.
+   Map the [37 imports used by SpeedTree](MODLOG.md#step-67-decisions-mozilla-cg-speedtree-2026-10-21)
+   to live callers. Export counts alone are not coverage.
+3. **Runtime.** Reconstruct allocation, strings, arrays, streams and object
+   lifetimes. Compare Win32 Release operations, errors and reference counts
+   against stock in isolated processes, including allocator replacement.
+4. **Engine integration.** Reconstruct scene boundaries, command streams,
+   view, lighting, fog, wind and game time. Compare emitted commands and
+   observable state with the same camera, assets and time.
+5. **Shutdown.** Keep the global tree sentinel paired with its allocating heap.
+   Run `src/jet/tests/tni_allocator_probe.cpp` on stock and patched DLLs only:
+   it reads fixed RVAs. For the rebuild, test allocation ownership through
+   the public callbacks without assuming those addresses. Require no sentinel
+   free through the replacement callback, balanced ordinary allocations and
+   clean repeated load/unload.
+6. **Plugin acceptance.** Load the original `TNISpeedTree.dll` on Win32.
+   Verify actual plugin calls and visible `.srt` trees on a known scene,
+   not just menu startup. Compare DX9 and OpenGL, including exit.
+7. **Win32 cutover.** Apply the [dispatch audit](#win32-abi-audit-before-further-cutover).
+   Check imports, thunks and live dispatch. With no original or patched TNI
+   available, require clean menu, Driver and shared-client shutdown in both
+   exit orders. Check `trainz.exe` and `TADDaemon.exe` exit codes separately.
+8. **Phase 3 bridge.** Run the original x86 plugin in a Win32 helper with a
+   compatible TNI endpoint. Exchange values and command streams with the x64
+   game through shared memory, never process-local pointers. Compare the same
+   traces and scene with Win32, including helper loss and orderly shutdown.
 
 ## Win32 ABI audit before further cutover
 
