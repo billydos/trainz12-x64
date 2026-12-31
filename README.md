@@ -116,8 +116,10 @@ Local exports measure ownership, not behavioral parity. The Win32 DirectX 9 and 
 - 📒 `MODLOG.md`: confirmed facts about the binaries (with addresses) and what each step did and measured.
 - 📝 `notes/`: per-module analysis (`KernelStandard.md` is the main one: units, layouts, kept bugs, test notes).
   `notes/data/*.py` and `notes/ghidra/*.java` are the scripts behind it (their data dumps are not included).
-- `src/trainz/`: [Trainz asset-service code and Win32 tests](notes/TADDaemon.md#win32-fixture).
-  This builds the shared components, not yet a replacement game or daemon.
+- `src/common/`: shared KUID and stream codecs, command IDs and local transport (`trainz_common.lib`).
+- `src/trainz/`: game code, currently the RPC client (`trainz_client.lib`).
+- `src/taddaemon/`: asset index, RPC server (`taddaemon_server.lib`) and [integration tests](notes/TADDaemon.md#win32-fixture).
+  The game and daemon are separate processes. Neither replacement EXE is built yet.
 - 🧩 `src/jet/`: the rewritten Jet modules and their tests (CMake), one folder per group from the table above:
   - ⚙️ `core/`: `Kernel_7c`, `KernelStandard_7c`, `KernelResource_7c`, `KernelResources_7c`.
   - 🎮 `input/`: `InputSystem_7c`, `InputWin32_7c`, `InputDirectX_7c`.
@@ -176,8 +178,10 @@ For **differential tests**, use an isolated copy of `bin` with both the renamed 
 `diff_r3d_u9b_rem.exe . 1000`. For [in-game checks](notes/agents/cutover.md#in-game-checks-build-61388),
 use a separate copy of the complete game and its data, **without** the renamed DLL.
 
-For the TADDaemon components, configure the separate `src/trainz` project with the same
-Win32 import libraries. See the [fixture instructions](notes/TADDaemon.md#win32-fixture).
+For a combined Win32 build configure `cmake -S src -B build32-all -A Win32` with the same
+Jet dependency paths, then `cmake --build build32-all --config Release`. Use a fresh build
+directory, not the existing Jet-only or old `src/trainz` cache. To build just the client,
+server and shared tests, follow the [fixture instructions](notes/TADDaemon.md#win32-fixture).
 
 Extra, not in the original game: with our `KernelStandard_7c.dll`, start the game windowed with `-borderless`
 (or put `-borderless` into `trainzoptions.txt`) to get a borderless window that covers the whole monitor.
@@ -191,6 +195,7 @@ configure a separate compilation database from the six paths in the working Win3
 ```powershell
 $paths = Get-Content build32/CMakeCache.txt | Where-Object { $_ -match '^(EXPORTS|IMPLIB|VCPKG_X86|ORIG_KS|ORIG_IS|ORIG_RS):' } | ForEach-Object { "-D$_" }
 cmake -S src/jet -B build32-clangd -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON @paths
+cmake -S src -B build32-all-clangd -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON @paths
 $inputs = ninja -C build32-clangd -t targets all | Where-Object { $_ -match '^(generated/.*\.h|[^:]+_forwards\.cpp): CUSTOM_COMMAND$' } | ForEach-Object { $_.Split(':')[0] }
 if ($inputs) { ninja -C build32-clangd @inputs }
 ```

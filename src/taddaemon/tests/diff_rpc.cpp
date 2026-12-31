@@ -1,6 +1,8 @@
 // Optional live comparison: supply the isolated daemon's exact assets.tdx spelling and verified port.
 #undef NDEBUG
-#include "../Rpc.h"
+#include "../RpcServer.h"
+#include "RpcClient.h"
+#include "Stream.h"
 
 #include <windows.h>
 #include <cassert>

@@ -1,0 +1,5 @@
+If:
+  PathExclude: jet/.*
+CompileFlags:
+  CompilationDatabase: ../build32-all-clangd
+  Add: [--target=i686-pc-windows-msvc]

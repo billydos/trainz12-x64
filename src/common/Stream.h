@@ -1,20 +1,13 @@
 #pragma once
 
+#include "KUID.h"
+
 #include <jet/KernelStandard.h>
 
 #include <string>
 #include <string_view>
 
 namespace Trainz {
-
-struct KUID {
-    int author;
-    int asset;
-    int revision;
-
-    bool operator==(const KUID&) const = default;
-};
-static_assert(sizeof(KUID) == 12);
 
 // 61388: TStream 5CBBD4, TBuffer 5DC64C. The physical cursor includes the unread cache.
 class TStream {

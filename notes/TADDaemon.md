@@ -257,12 +257,13 @@ lossless recovery of every record. No missing or corrupt files were tested on a 
 
 ## Win32 fixture
 
-The [source](../src/trainz) is a component library for U1–U3. It does not replace a
-running service. Use the same `IMPLIB` as [Jet](../README.md#-building-32-bit-drop-in-modules).
+The [game client](../src/trainz) and [daemon server](../src/taddaemon) each link the
+[shared code](../src/common) statically. Only the RPC test links both sides. Use a fresh
+build directory and the same dependency paths as [Jet](../README.md#-building-32-bit-drop-in-modules).
 
 ```
-cmake -S src/trainz -B build-trainz32 -A Win32 -DIMPLIB=<jet-import-directory>
-cmake --build build-trainz32 --config Release
+cmake -S src -B build32-all -A Win32 -DIMPLIB=<jet-import-directory>
+cmake --build build32-all --config Release --target diff_stream diff_transport diff_rpc
 ```
 
 In an isolated directory stage retail `KernelStandard_7c.dll`, `ijl10.dll` and the
@@ -301,7 +302,7 @@ and manager copies before testing them separately.
   Bind only on loopback instead of the stock wildcard address. Bound each frame and
   the pending queue to 64 MiB apiece and cap the queue at 4096 jobs. These are local
   safety limits, not recovered wire constants.
-- [Commands.h](../src/trainz/Commands.h) classifies the 148 IDs by observed role or
+- [Commands.h](../src/common/Commands.h) classifies the 148 IDs by observed role or
   payload shape. Only 0 (acknowledgement), 22 and 102 dispatch here. An unimplemented
   registered command fails explicitly; an unknown ID receives no response. Command
   roles are not implementation credit. The caller supplies immutable record links,
