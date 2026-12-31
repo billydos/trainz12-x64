@@ -9,10 +9,9 @@ namespace Trainz {
 
 class SaveScheduler {
 public:
-    // Operations report errors by returning false. Only rotate and writeTemp hold Mutex().
-    // publish must not enter the index: a mutation can be waiting to rotate the new primary.
+    // One writer at a time. No operation runs under the reader lock.
     using Operation = std::function<bool()>;
-    SaveScheduler(Operation rotate, Operation writeTemp, Operation publish);
+    SaveScheduler(Operation writeTemp, Operation rotate, Operation publish);
     ~SaveScheduler();
 
     std::recursive_mutex& Mutex() { return index; }
@@ -24,21 +23,19 @@ public:
     // Call outside Mutex(). Tick returns true only when it starts a worker.
     bool Tick(float now, float ipcElapsed = 0, bool busy = false);
     bool Wait();
-    bool Flush(bool owner = true, bool stopping = false);
+    bool Flush();
     bool Close();  // Join and save remaining changes inline. Destruction only joins.
 
 private:
-    bool SetDirty(unsigned mask, float now);
     bool Write();
-    void Start();
+    bool Start();
     bool Join();
 
-    Operation rotate, writeTemp, publish;
+    Operation writeTemp, rotate, publish;
     std::recursive_mutex index;
-    std::mutex publication;
-    unsigned dirty = 0, changes = 0;
-    float activity = 0, lastWrite = -1;
-    bool shutdown = false, closed = false;
+    unsigned dirty = 0, saving = 0, changes = 0;
+    float activity = 0, oldest = 0, retryAt = 0;
+    bool closed = false;
     std::atomic<float> clock{0};
 
     std::mutex control;

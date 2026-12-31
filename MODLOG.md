@@ -4518,3 +4518,18 @@ These runs do not isolate a particular DLL or implicate the new server library.
 - Both KernelStandard fixtures passed 20 targets and 52 captured responses;
   the live service matched 91 more in each session mode and 16 file statuses.
   This remains a private offline build. No change to periodic saves or SQLite.
+
+## TADDaemon U12 — periodic saves and SQLite
+
+- Kept timed saves. Capture changed batches outside the reader lock after
+  copying each batch; publish complete v50 images with a recoverable backup.
+  Continuous edits no longer restart capture indefinitely. Verified full
+  disk, interrupted write and rotation, client loss and repeated edits.
+- [Elevated Railroad](notes/TADDaemon.md#u12-driver-measurements): worst
+  independent lookup in two save windows was 0.288 ms versus 354.516 ms
+  for U11 and 1,603.520 ms for stock. Long frames remain outside saves.
+- Measured the change on 3.7.10 before moving to pinned 3.55.0. Both Win32
+  fixtures, both shared-client exit orders, stock reopen and the x64
+  [storage checks](notes/TADDaemon.md#u12-compatibility-and-recovery) passed.
+  No full x64 service or copy-on-write. The [independent audit](notes/TADDaemon.md#independent-audit-open-issues)
+  identifies outstanding client and package risks. Keep profiles disposable.

@@ -41,6 +41,7 @@ private:
         unsigned long started;
     };
     void Process(Pending& job);
+    bool ServeIndependentRead(const Session& editor);
     bool Validate(Pending& job, Jet::DynamicBuffer& output);
     bool HostCall(unsigned caller, Jet::DynamicBuffer& request, Jet::DynamicBuffer& reply, bool skipDiagnostics);
     struct Tasks;

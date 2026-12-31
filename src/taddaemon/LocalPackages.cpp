@@ -251,7 +251,7 @@ bool LocalPackages::Store(KUID id, AssetRecord record, std::span<const KUID> edg
     return true;
 }
 
-bool LocalPackages::Refresh(KUID id, bool local, bool original, const std::string& edit, bool force)
+bool LocalPackages::Refresh(KUID id, bool local, bool original, const std::string& edit, bool force, bool publishing)
 {
     const auto* before = index.Find(id);
     const auto name = PackageName(id);
@@ -289,16 +289,27 @@ bool LocalPackages::Refresh(KUID id, bool local, bool original, const std::strin
     diagnostics = {};
     const bool parsed = ReadLocalConfig(directory, diagnostics);
     auto& r = diagnostics.record;
-    // 4BCBBA: a newly created edit can have no initial config at all.
+    // Keep an incomplete draft bound to its registered KUID across restarts.
     if (!local && !original && !parsed &&
-        !Attributes(directory / "config.txt") && !Attributes(directory / "config.chump")) {
+        ((before && before->text5c == edit && r.id == invalid) ||
+         (!Attributes(directory / "config.txt") && !Attributes(directory / "config.chump")))) {
+        r = {};
+        diagnostics.dependencies.clear();
         r.id = id;
         r.flags[12] = 0x0c;
         r.text50 = before ? before->text50 : edit.substr(8);
         r.BuildSearchText();
     }
     if (r.id != id) return Fail("Package KUID does not match its directory");
-    const bool valid = parsed && ValidateLocalScript(directory, diagnostics, root);
+    bool valid = parsed && ValidateLocalScript(directory, diagnostics, root);
+    // Reject publication, but keep an existing bad package editable without poisoning every save.
+    for (auto* field : {&r.text50, &r.text4c, &r.text6c, &r.text70, &r.text74}) {
+        if (field->size() <= 0xfffe && field->find('\0') == field->npos) continue;
+        if (publishing) return Fail("Invalid TDX package text");
+        diagnostics.errors.emplace_back("Invalid TDX package text");
+        field->clear();
+        valid = false;
+    }
     if (before) {
         r.text54 = before->text54;
         r.text48 = before->text48;
@@ -456,7 +467,8 @@ bool LocalPackages::Publish(const fs::path& source, KUID* installed, bool keepEd
     if (replace) change.Move(path, change.work / "previous");
     if (!installed && !keepEdit) change.Move(source, change.work / "edit");
     change.Move(staged, path);
-    if (!Refresh(id, true, before && Original(*before), keepEdit ? before->text5c : std::string{}, true)) return false;
+    if (!Refresh(id, true, before && Original(*before), keepEdit ? before->text5c : std::string{}, true, true))
+        return false;
     change.Finish();
     if (installed) *installed = id;
     return true;

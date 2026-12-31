@@ -1,6 +1,10 @@
 #include "AssetIndex.h"
 #include "AssetState.h"
+#if defined(_WIN64)
+#include <cstdlib>
+#else
 #include "../jet/core/KernelStandard_7c/Crt80.h"
+#endif
 
 #include <algorithm>
 #include <numeric>
@@ -46,9 +50,15 @@ void AssetIndex::Rebuild()
         record.BuildSearchText();
         displayOrder.push_back(&record);
     }
+#if defined(_WIN64)
+    // The display permutation is not serialized. Only Win32 reproduces VC80 ties.
+    using std::qsort;
+#else
     // 447C20: use the same CRT because ties are not stable.
+    using Jet::Crt80::qsort;
+#endif
     if (displayOrder.size() > 1)
-        Jet::Crt80::qsort(displayOrder.data(), displayOrder.size(), sizeof(displayOrder[0]), CompareNames);
+        qsort(displayOrder.data(), displayOrder.size(), sizeof(displayOrder[0]), CompareNames);
 
     aliases.clear();
     aliases.reserve(secondaryMappings.size());

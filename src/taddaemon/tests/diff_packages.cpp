@@ -53,6 +53,12 @@ void Exercise(const fs::path& root, const fs::path& source)
     assert(packages.Scan() && !packages.Changed());
 
     KUID installed{};
+    Config(source, std::string(65534, 'x').c_str());
+    assert(packages.Install(source, installed) && index.Find(parent)->text50.size() == 65534);
+    Config(source, std::string(65535, 'y').c_str(), true);
+    assert(!packages.Install(source, installed) && !packages.Changed());
+    assert(index.Find(parent)->text50 == std::string(65534, 'x'));
+    assert(packages.Scan(true) && index.Find(parent)->text50 == std::string(65534, 'x'));
     Config(source, "My Asset", true);
     assert(!packages.Install(root / ".." / source.filename(), installed));
     assert(!LocalPackages(root / "..", index, db).Install(source, installed));
@@ -127,6 +133,21 @@ void Exercise(const fs::path& root, const fs::path& source)
     assert(packages.Scan() && index.Find(parent)->text50 == "Overlay");
     assert(index.Find(parent)->text64 == "builtin\\ts12h" && packages.Directory(parent) == overlay);
     assert(IsInstalled(*index.Find(builtin.id)) && fs::exists(source / "config.txt"));
+
+    const auto draft = root / "editing/draft";
+    fs::create_directory(draft);
+    constexpr KUID pending{4, 19, 0};
+    assert(packages.AdoptEdit(pending, "editing\\draft"));
+    std::ofstream(draft / "config.txt") << "kuid <kuid:4:";
+    // IsFaulty only reports installed local versions, not an editing-only draft.
+    assert(packages.Scan() && packages.Directory(pending) == draft && !packages.Diagnostics().errors.empty());
+    assert((index.Find(pending)->flags[5] & 0x88) == 0x88 && !packages.Commit(pending));
+    std::ofstream(draft / "config.txt") << "kuid <kuid:4:19>\nkind \"library\"\ncategory-class \"YL\"\n"
+        << "trainz-build 3.3\nusername \"" << std::string(65535, 'x') << "\"\n";
+    assert(packages.Scan() && !packages.Diagnostics().errors.empty() && index.Find(pending)->text50.empty());
+    assert((index.Find(pending)->flags[5] & 0x88) == 0x88 && packages.Directory(pending) == draft);
+    assert(!packages.Commit(pending) && fs::file_size(draft / "config.txt") > 65535);
+    assert(packages.Revert(pending));
 
     // Hard links do not require the symlink privilege on NTFS.
     fs::create_hard_link(source / "config.txt", source / "another.txt");

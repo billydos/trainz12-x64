@@ -54,6 +54,8 @@ private:
 };
 JET_LAYOUT32(sizeof(TStream) == 0x1010);
 
+// The Jet dynamic-buffer adapter is only used by the Win32 transport.
+#if !defined(_WIN64)
 class TBuffer : public TStream {
 public:
     explicit TBuffer(Jet::DynamicBuffer& bytes) : TBuffer(&bytes, false) {}
@@ -74,5 +76,6 @@ private:
     bool owned;                  // +1014
 };
 JET_LAYOUT32(sizeof(TBuffer) == 0x1018);
+#endif
 
 }  // namespace Trainz

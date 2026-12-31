@@ -244,7 +244,7 @@ bool RunHost(const ArchiveTasks::Host& host, unsigned connection, unsigned op, u
 struct ArchiveTasks::Edit {
     unsigned connection;
     AssetStore* store;
-    IndexArchive before;
+    unsigned handle;
 };
 
 ArchiveTasks::ArchiveTasks() = default;
@@ -254,12 +254,10 @@ void ArchiveTasks::Disconnect(unsigned connection)
 {
     std::erase_if(edits, [&](Edit& edit) {
         if (edit.connection != connection) return false;
-        auto& rows = edit.store->MutableIndex().tables.archives;
-        auto row = Find(rows, edit.before.word120);
-        if (row != rows.end()) {
-            *row = std::move(edit.before);
-            edit.store->MarkDirty(1);
-        }
+        auto& tables = edit.store->MutableIndex().tables;
+        auto row = Find(tables.archives, edit.handle);
+        if (row != tables.archives.end()) *row = std::move(tables.archiveOriginals.at(edit.handle));
+        tables.archiveOriginals.erase(edit.handle);
         return true;
     });
 }
@@ -268,6 +266,7 @@ bool ArchiveTasks::Dispatch(unsigned cmd, unsigned connection, AssetStore& store
 {
     auto& index = store.MutableIndex();
     auto& rows = index.tables.archives;
+    auto& originals = index.tables.archiveOriginals;
     std::string text;
     if (cmd == 192) {
         if (input.Failed() || !input.AtEnd()) return false;
@@ -309,7 +308,7 @@ bool ArchiveTasks::Dispatch(unsigned cmd, unsigned connection, AssetStore& store
     auto row = Find(rows, handle);
     const bool found = row != rows.end();
     auto edit = std::find_if(edits.begin(), edits.end(), [&](const auto& e) {
-        return e.store == &store && e.before.word120 == handle;
+        return e.store == &store && e.handle == handle;
     });
     const bool owned = edit != edits.end() && edit->connection == connection;
     const bool writable = found && (!row->flag || owned);
@@ -322,8 +321,11 @@ bool ArchiveTasks::Dispatch(unsigned cmd, unsigned connection, AssetStore& store
     case 196:
         if (!found) return true;
         if (!writable || !store.MarkDirty(1)) return false;
-        for (const auto key : owned ? edit->before.assets : row->assets) Membership(index, key, false);
-        if (owned) edits.erase(edit);
+        for (const auto key : owned ? originals.at(handle).assets : row->assets) Membership(index, key, false);
+        if (owned) {
+            originals.erase(handle);
+            edits.erase(edit);
+        }
         rows.erase(row);
         return true;
     case 197:
@@ -362,7 +364,8 @@ bool ArchiveTasks::Dispatch(unsigned cmd, unsigned connection, AssetStore& store
     case 208:
         if (!found) return true;
         if (row->flag) return Flag(output, false);
-        edits.push_back({connection, &store, *row});
+        originals.emplace(handle, *row);
+        edits.push_back({connection, &store, handle});
         row->flag = 1;
         return Flag(output, true);
     case 209:
@@ -370,7 +373,8 @@ bool ArchiveTasks::Dispatch(unsigned cmd, unsigned connection, AssetStore& store
         if (!found) return true;
         if (!writable || !store.MarkDirty(1)) return false;
         if (owned) {
-            for (const auto key : edit->before.assets) Membership(index, key, false);
+            for (const auto key : originals.at(handle).assets) Membership(index, key, false);
+            originals.erase(handle);
             for (const auto key : row->assets) Membership(index, key, true);
             row->flag = 0;
             edits.erase(edit);

@@ -5,7 +5,7 @@
 namespace Trainz {
 struct AssetIndex;
 
-enum class IndexSource { None, Primary, Temporary, Backup, Prebuilt };
+enum class IndexSource { None, Primary, Temporary, Backup, Prebuilt, Unavailable };
 
 // On failure leave the current snapshot intact. Never rename or repair source files.
 bool ReadIndex(const std::filesystem::path& path, AssetIndex& index);

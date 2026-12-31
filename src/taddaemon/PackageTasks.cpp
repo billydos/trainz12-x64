@@ -617,11 +617,13 @@ bool PackageTasks::Dispatch(unsigned cmd, unsigned connection, AssetStore& store
         if (!row) return true;
         auto& record = store.MutableIndex().records[row - store.Index().records.data()];
         if (cmd == 41) {
-            if (record.word0c == UINT32_MAX) record.word0c = word;
-            return store.MarkDirty(2);
+            if (record.word0c != UINT32_MAX || word == UINT32_MAX) return true;
+            record.word0c = word;
+        } else {
+            if (record.flags[5] & 8) return true;
+            record.flags[5] |= 8;
         }
-        record.flags[5] |= 8;
-        return store.MarkDirty(2);
+        return store.MarkRowDirty(record, 2);
     }
     if (cmd != 39 && cmd != 40 && cmd != 61 && cmd != 63 && cmd != 64 && cmd != 65) return false;
     std::string mount, name;

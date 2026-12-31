@@ -103,6 +103,7 @@ bool TStream::WriteString(std::string_view text)
     return Write32(n + 1) == 4 && Write(text.data(), n) == n && Write("", 1) == 1;
 }
 
+#if !defined(_WIN64)
 TBuffer::~TBuffer()
 {
     if (owned && buffer) {
@@ -142,5 +143,6 @@ void TBuffer::SeekRaw(int offset, Origin from)
     if (from == Origin::End) target = buffer->size - target;
     buffer->Seek(target);
 }
+#endif
 
 }  // namespace Trainz

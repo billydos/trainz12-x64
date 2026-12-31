@@ -315,11 +315,14 @@ and manager copies before testing them separately.
 
 ### Snapshot checks
 
-The Win32 server builds the [SQLite 3.7.10 amalgamation](https://www.sqlite.org/sqlite-amalgamation-3071000.zip)
-with `SQLITE_THREADSAFE=1` and `SQLITE_TEMP_STORE=1`. For offline configuration add
-`-DFETCHCONTENT_SOURCE_DIR_SQLITE3071000=<absolute-directory-containing-sqlite3.c-and-sqlite3.h>`.
-Verify the archive SHA-256 `e7b1f8f98bbcd6d1fcc8a61a630d6aa6371afad1cbb37ce0d1f888cf13e05cef`
-before extracting it. Use this legacy engine only on trusted, disposable fixtures.
+The default is [SQLite 3.55.0](https://sqlite.org/releaselog/3_55_0.html).
+For the [3.7.10 reference](https://sqlite.org/releaselog/3_7_10.html) configure
+`-DTAD_REFERENCE_SQLITE=ON`. Both builds set `SQLITE_THREADSAFE=1` and
+`SQLITE_TEMP_STORE=1`. For offline builds use `-DFETCHCONTENT_SOURCE_DIR_SQLITE3550000=`
+or `-DFETCHCONTENT_SOURCE_DIR_SQLITE3071000=` with an absolute path to the matching
+amalgamation directory. Overrides bypass the download hash check; verify the ZIP
+against the SHA-256 pin in [CMake](../src/CMakeLists.txt) before extraction.
+Use the legacy engine only on trusted, disposable fixtures.
 
 ```
 diff_index.exe
@@ -376,8 +379,8 @@ display order, ties, combined filters, positive links, typed settings and archiv
 ### Private profile checks
 
 **Use a disposable, closed copy, never a real profile.** `AssetStore` is a writable,
-single-owner library. It can move a primary index on the first mutation. A BKU does
-not include the packages or SQL database. Keep an independent copy of the entire
+single-owner library. It rotates the primary index when publishing a save. A BKU
+does not include packages or SQL. Keep an independent copy of the entire
 profile. The standalone service and Content Manager cutover are not part of this fixture.
 
 ```
@@ -411,9 +414,9 @@ the parser and compiler interface; the lab service uses the retail compiler belo
 
 **U8.** Pass the writable store to `RpcServer`, call `Tick` on the main loop, stop
 readers and check `Close()` before destruction. Tests exercise updates to repair
-state, ratings and typed settings and the coalesced note 0 mask. Snapshot writes
-hold the same recursive lock as lookup; disk publication releases it. `570180`
-increments IPC only on success. A separate lock excludes rotation during publication.
+state, ratings and typed settings and the coalesced note 0 mask. U8 held the
+lookup lock for serialization. [U12](#u12-periodic-persistence) replaces this
+behavior. `570180` increments IPC only on success.
 `WriteIndex` only creates a new file. Both supplied v50 files round-tripped byte
 for byte, including the 144,809,817-byte profile. This is not a general guarantee
 for different seeds, older versions or null versus empty strings.
@@ -433,9 +436,10 @@ The train reached 11 km/h and stopped at 34 m; exit without saving was verified.
 reconstruction after backup loss (150). Failed v1 SQL recreation preserves the old
 file as `cache/assets.sql.invalid`; a previous rescue copy blocks replacement.
 Tests cover corrupt and truncated input, a stopped rename, a locked target, short
-writes and size backfill failure, shutdown failure and restart. Disk exhaustion is
-simulated by a bounded output stream; the host disk was not filled. No transaction
-spans SQL, package directories and TDX. Error-path tests are not stock crash parity.
+writes and size backfill failure, shutdown failure and restart. U9 used a bounded
+output stream; [U12](#u12-periodic-persistence) also exhausted a disposable volume.
+No transaction spans SQL, package directories and TDX. Error-path tests are not
+stock crash parity.
 
 ### Offline service checks
 
@@ -521,6 +525,188 @@ profile (784,711 rows including the two test assets) and resolved the imported
 package. These are isolated offline checks, not coverage of arbitrary third-party
 content, network transfers, accounts or external TNI services.
 
+## U12: periodic persistence
+
+The timer is not disabled. Idle service can save eligible work after five seconds
+without IPC. Under load the first unsaved edit sets a separate 120-second deadline;
+later edits, busy work and reads cannot reset it. This bounds eligibility, not
+disk completion or recovery time. The main loop must run and the previous writer
+must finish. A failed operation retains its dirty bits for retry after five seconds.
+Explicit flush waits, and shutdown makes a final synchronous attempt and reports
+failure. The in-flight bits and edits arriving during the write are distinct even
+when the same bit is set again.
+
+The writer copies at most 256 records under the index lock, then encodes them
+outside it. Under that same lock, edits mark affected blocks stale; structural
+changes invalidate the whole record cache. Once all blocks are current together,
+the writer captures the trailer and defers mutations until both replacement
+maps are encoded. Under continuous invalidation the writer stops admitting edits
+after twice the **initial** block count, then finishes the remaining blocks.
+Readers keep using the live index. An edit waiting at this gate releases the
+index lock; the RPC worker can serve independent lookup requests without
+passing an earlier edit on the same connection. Disk I/O holds neither lock.
+One writer owns the reusable encoded bytes. This is **not copy-on-write**.
+
+The v50 body contains variable-length rows, absolute-position-dependent encoding,
+and trailing tables. A new string can move every following byte. Batch dirty work
+in memory, but publish a complete file: writing sparse patches to the live TDX
+would expose a mixed generation. Flush and commit `cache/assets.tdx`, close it,
+then replace `cache/assets.bku` with the old primary and rename the new file to
+`assets.tdx` with write-through moves. Never remove the backup to make room.
+Startup prefers primary, complete temporary, backup, then prebuilt. Missing or
+structurally rejected images allow fallback; an access or allocation failure
+stops recovery instead of publishing a smaller image over a potentially good
+one. `cache/assets.sql.rebuild` requests another forced package scan if rebuilding
+SQL did not finish. An edit held open by 208 is visible to the editor, but the
+writer uses the last committed archive row until 209. There is no atomic
+transaction across TDX, SQL and package contents.
+
+For comparison run `diff_dependencies --write <new-file.sql>` in each build,
+then `--reopen <other-build-file.sql>` in the other. The test reopens a copy.
+Use `diff_store --full <drive-root>` only on a new disposable NTFS volume labelled
+`TrainzTest`, capacity at most 96 MiB and at least 8 MiB free. It deliberately fills
+that volume. Never use a system or game drive.
+
+### U12 compatibility and recovery
+
+- Both Win32 Release KernelStandard fixtures passed the 20 component targets,
+  52 captured replies and byte-identical rewrites of both v50 images. Warm
+  profile: 784,709 rows. Cold scan: 2,231 packages. The live service matched
+  another 91 replies in **each** session mode and 16 file statuses. These are
+  separate sets, not a count of distinct commands.
+- `diff_store` exercises two queued clients: 47 waits for capture while
+  22, 27 and 70 complete. The resolved KUID changes only after gate release.
+  The tests also cover recovery with an unreadable primary, restoration of
+  missing SQL edges on retry, and a real full 80 MiB NTFS test disk. A failed
+  save retained the old image; retry and reopen succeeded. Archive edits,
+  incomplete drafts, 65,534/65,535-byte package fields, deleted duplicate ACS
+  sections and the 259-byte Jet path rejection have separate regression cases.
+- Two private fault builds exited after 1,048,592 bytes of a write and after
+  moving primary to backup but before publication. The launcher rejected
+  both exits (85 and 86). The regular service read the old rating from primary
+  in the first case and the new rating from the complete temporary file in
+  the second. Dropping the last client without 270 saved on idle shutdown.
+  Changing the same rating while the temporary file was growing produced
+  two generations: 255 in backup, 5 in primary. These are process failures,
+  not power-loss tests. Unpublished changes can be lost.
+- SQLite 3.7.10 and 3.55.0 read each other's test files and a copy of the
+  private dependency database, including ordered queries, WAL busy handling
+  and a subsequent 8/8-frame checkpoint. The schema remains v2. Retail
+  TADDaemon also reopened a profile written with 3.55.0, resolving a local
+  and built-in asset and the captured dependency query.
+- After the final Driver run, Trainz and retail Content Manager reopened the
+  same profile without a reset. Both shared one daemon. In each exit order
+  the remaining client stayed connected and a probe on that daemon still saw
+  the expected 784,709 rows, rating, paths and dependencies. Both clients
+  and the daemon exited zero. The stock daemon then reopened that same copy.
+- For the x64 storage check configure `-S src -A x64` in a separate build
+  directory and build `diff_scheduler`, `diff_dependencies` and `diff_writer`.
+  Run the first two as above; use `diff_writer --write <new.tdx>` on each
+  architecture and `diff_writer <other.tdx> <new-output.tdx>` on the other.
+  Both directions and the 144,809,817- and 62,655,571-byte private inputs
+  matched byte for byte. This does **not** qualify the x64 service, RPC,
+  retail client or ordering of equal display names outside Win32.
+
+### U12 Driver measurements
+
+Elevated Railroad, retail DX9, U11 TNI correction, disposable physical clone.
+Accelerate briefly, stop, remain in Driver, then exit without saving the session.
+Sample command 23 on an independent loopback client and change a rating with
+50 about every 20 seconds. PresentMon measures intervals between D3D9 presents,
+not the time spent in the daemon. One run per row; the stock sample covers
+four 62-second slices, U11 covers 62 + 193 seconds, the others 256 seconds
+each. Percentiles use only the sampled intervals, not startup or shutdown.
+
+| Service | RPC p95 / p99 / max (ms) | Frame p95 / p99 / max (ms) | Worst RPC in each save (ms) | Worst frame in each save (ms) | Frames >100 ms outside saves |
+|---|---|---|---|---|---:|
+| Stock | 16.198 / 16.624 / 1603.520 | 78.220 / 117.898 / 912.476 | 1589.432 / 1603.520 | 912.476 / 856.644 | 130 |
+| U11 | 0.293 / 0.330 / 354.516 | 57.344 / 86.294 / 371.929 | 351.676 / 354.516 | 371.929 / 123.595 | 37 |
+| U11 timer suppressed | 0.282 / 0.341 / 169.432 | 100.589 / 144.257 / 987.170 | none | none | 304 |
+| U12 batches, 3.7.10 | 0.283 / 0.319 / 16.467 | 57.647 / 86.837 / 562.585 | 1.073 / 0.304 | 51.784 / 61.894 | 51 |
+| Same code, 3.55.0 | 0.281 / 0.321 / 16.233 | 56.793 / 84.986 / 225.986 | 0.297 / 0.347 | 55.110 / 58.432 | 31 |
+| U12 after review, 3.55.0 | 0.284 / 0.314 / 15.555 | 101.097 / 141.351 / 970.258 | 0.288 / 0.266 | 92.730 / 151.100 | 320 |
+
+Save windows span observed creation through disappearance of the temporary
+file, padded by 18 ms on both sides and by the longest logged capture on the
+left (5 ms if unavailable). Count any request or frame overlapping a window.
+The source-only diagnostic skipped the scheduled launch, not shutdown. Its
+last change was visible to clients but absent on disk until exit. No such
+switch ships. The matched SQLite pair predates the audit corrections: the
+large reduction in request stalls was already present **before** the upgrade.
+
+The final run reached 9 km/h, stopped at 12 m and sampled 8,207 lookups and
+6,042 frames. Two in-session publications started near 121 and 241 seconds.
+Each wrote 144,809,847 bytes. Capture took 51.14 / 51.11 ms, writing took
+249.22 / 238.59 ms and backup moves took 8.409 / 7.211 ms. The separate first
+capture cost 399.55 ms. Five probes completed in the 151.1 ms frame, each
+under 0.22 ms. The worst frame was at 24.7 seconds, well outside publication.
+This shows continued lookup service, not that every Trainz thread avoided
+waiting, or that overall frame times improved. The run-to-run variation and
+long frames even with the timer suppressed preclude that conclusion.
+
+### Independent audit: open issues
+
+Three source reviews covered storage, clients and local packages, including
+pre-U12 behavior. The cases below are static findings, not failures observed
+in the successful Driver runs. Paths are relative to `src/taddaemon` unless
+otherwise noted. Keep the service on disposable offline profiles.
+
+**Must fix before wider use**
+
+1. `../common/Transport.cpp:244`, `RpcServer.cpp:541`: a client that stops
+   reading a large reply can hold the per-session write lock indefinitely.
+   The next broadcast can stall the main loop, including saves and shutdown.
+   Bound sends separately from idle reads and disconnect only the stalled peer.
+2. `PackageTasks.cpp:315`, `LocalPackages.cpp:265`: if a later member of a
+   content package fails, removal of earlier members neither checks its result
+   nor restores the old records. Restore rows and edges, remove newly introduced
+   KUIDs, and report rollback failures. Test a conflict on the second member.
+3. `LocalPackages.cpp:304`: a failed second validation (e.g. GS compilation
+   after staging) can still publish a faulty row and close the working edit.
+   Reject failed final validation before `Store` on publication, while allowing
+   repair scans to represent existing faulty packages.
+4. `AssetUpdates.cpp:126`, `LocalPackages.cpp:313`: 54 followed by 37 can lose
+   custom keywords. Preserve user overrides when revalidating unchanged content;
+   verify 21 immediately and after reopening.
+5. `AssetState.cpp:103`, `IndexTasks.cpp:282`, `PackageTasks.cpp:624`: 47/74
+   or 62 can leave a cached parent dependency result valid after the graph
+   changes. Invalidate affected parents and their snapshot blocks; compare
+   filter 2 and path 23 before and after the edit.
+6. `AssetState.cpp:110`: a failed SQL lookup can look like an empty dependency
+   list. Propagate lookup failure instead of returning a verified path. Test
+   an uncached parent with a disconnected dependency database.
+7. `LocalConfig.cpp:107,280`: binary keys starting with `#` or `//` become
+   comments on text export and disappear on recompile. Reject unrepresentable
+   names before opening a lossy editable copy.
+
+**Should fix or qualify**
+
+8. `ServiceTasks.cpp:160,171`: 250/251/256 alone do not schedule persistence.
+   Confirm the intended lifetime and separate write scheduling from notices.
+   Reopen after each command alone, not after a subsequent 254.
+9. `AssetUpdates.cpp:125`, `AssetIndex.cpp:47`: 53 updates search text but not
+   display order. Refresh the permutation when the effective sort name changes.
+10. `AssetUpdates.cpp:71`: setting `kuid-generator/base-kuid` through 103 can
+    leave the generator author stale. Derive it from the stored value on every
+    setter, then compare 106 and 59 before and after restart.
+11. `InfoQueries.cpp:410`: 230/232 may check an editing path but return the
+    original path or no directory. Build the result from the checked location.
+12. `LocalConfig.cpp:531`, `LocalPackages.cpp:509`: valid installed texture
+    pairs can become duplicate errors when the config is exported to text.
+    Distinguish derived files when staging an edit; test unchanged recommit.
+13. `PackageTasks.cpp:364`, `LocalPackages.cpp:202`: imports rebuild and sort
+    the entire index per member; forced repair repeats it per batch. Maintain
+    KUID lookup incrementally and rebuild display order once per operation.
+14. `RpcServer.cpp:478`, `Main.cpp:127`: disconnected language-only clients
+    can wait on the entire cold scan for task cleanup. Skip cleanup for sessions
+    that could not acquire task resources.
+15. `RpcServer.cpp:490`: flag-zero helper sessions can keep the daemon alive
+    after the last counted client exits. Match the session-count rule above
+    and test the ten-second idle interval with a helper still connected.
+16. `ServiceTasks.cpp:150`, `RpcServer.cpp:254`: 220 stores a mode, but both
+    values lead to the same next host launch. Compare 220 followed by 38 against
+    stock before changing routing; the getter test does not prove behavior.
+
 ## Reconstruction units
 
 U0 ends at evidence and reference cases. Each next unit uses Win32 Release and the original
@@ -539,4 +725,4 @@ client/service as an oracle. Do not count registration labels as implemented com
 | U9 | Repair and error handling | Compare corrupt/truncated index, backup loss, interrupted replacement, disk full and restart. |
 | U10 | Remaining tasks and queues | Cover outstanding dispatch entries and offline download/commit lifecycle without live accounts. |
 | U11 | Standalone service cutover | No stock executable dependency. Game and retail Content Manager independently and together; reopen both ways. |
-| U12 | Intentional changes, only after parity | Separate source-only suppression experiment, durable scheduling fix, SQLite qualification and x64 checks per [plan](../PORT_PLAN.md#taddaemon-and-the-game-client). |
+| U12 | [Periodic persistence](#u12-periodic-persistence) | Win32 lab qualification, independent SQLite control and x64 storage checks. [Open audit findings](#independent-audit-open-issues) limit use. |

@@ -130,10 +130,11 @@ DependencyDatabase::OpenError DependencyDatabase::Initialize(const char* path)
     static constexpr const char* sql[Count] = {
         "DELETE FROM Dependencies WHERE Parent = $PARENT",
         "INSERT INTO Dependencies (Parent, Dependency, DependencyBase) VALUES ($PARENT, $DEPENDENCY, $DEPENDENCYBASE)",
-        "SELECT Dependency FROM Dependencies WHERE Parent = $PARENT",
-        "SELECT Parent FROM Dependencies WHERE Dependency = $DEPENDENCY",
+        // firstOnly must see the first matching stock row, not a planner-dependent KUID.
+        "SELECT Dependency FROM Dependencies WHERE Parent = $PARENT ORDER BY rowid",
+        "SELECT Parent FROM Dependencies WHERE Dependency = $DEPENDENCY ORDER BY rowid",
         "SELECT Parent FROM Dependencies WHERE (DependencyBase = $DEPENDENCYBASE) "
-        "AND ((Dependency >> 57) >= $MINVERSION) AND ((Dependency >> 57) <= $MAXVERSION)"
+        "AND ((Dependency >> 57) >= $MINVERSION) AND ((Dependency >> 57) <= $MAXVERSION) ORDER BY rowid"
     };
     for (int i = 0; i < Count; ++i) {
         if (sqlite3_prepare_v2(db, sql[i], -1, &statements[i], nullptr) != SQLITE_OK) return OpenError::Statement;

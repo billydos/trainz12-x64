@@ -292,8 +292,10 @@ When export ownership changes, also pass `--exports DIR` with the full set of Je
    read-only TDX, SQL dependencies, settings and asset queries. [U7–U9](notes/TADDaemon.md#private-profile-checks)
    exercise local packages, writing and recovery in isolation. Keep validator coverage and
    failure-path comparisons separate from [U10](notes/TADDaemon.md#reconstruction-units) queues.
-   No replacement service or live-profile writes yet.
-10. Remove database stalls in source after parity. Qualify a newer SQLite separately.
+   [U11](notes/TADDaemon.md#u10u11-evidence-and-limits) covers the standalone lab service.
+   Never write to a live profile.
+10. [U12](notes/TADDaemon.md#u12-periodic-persistence) separates snapshot capture,
+    durable publication and SQLite qualification. Keep the 3.7.10 control reproducible.
 11. Continue trainz.exe subsystems through the loader DLL: GS compiler/VM, physics, world.
 
 ## TADDaemon and the game client
@@ -340,6 +342,13 @@ Trace the index critical section and the client's receive gate before changing s
 
 ### 10. Fix stalls in source, then evaluate SQLite independently
 
+**U12: isolated Win32 checks passed; not a production cutover.** Keep the
+[measurement and recovery checks](notes/TADDaemon.md#u12-periodic-persistence)
+below as regression criteria. The 3.7.10 control is opt-in; the default is
+3.55.0. Only the storage tests have been qualified for x64. Resolve the
+[independent audit findings](notes/TADDaemon.md#independent-audit-open-issues)
+before expanding beyond disposable profiles.
+
 - **Reproduce the patch in source only after step 9.** In a controlled comparison, suppress
   only the scheduled call, not explicit saves or shutdown. Check whether stalls disappear
   and measure the unsaved work. Do not ship this experiment or patch executable bytes.
@@ -367,6 +376,13 @@ Trace the index critical section and the client's receive gate before changing s
   disk-full errors, clean exit, client loss and daemon interruption during write or rotation.
   Reopen each copy and verify the last successful save, recovery from backup and asset
   visibility in the game and retail Content Manager. Never use a real profile.
+
+**Deferred decision, not a U12 requirement:** consider copy-on-write only after
+measuring the cost of the [current batches](notes/TADDaemon.md#u12-periodic-persistence).
+A future writer could pin immutable blocks and let the first edit to a pinned
+block allocate a replacement. Decide separately whether lower capture latency
+justifies extra ownership, address-space pressure and worst-case allocation.
+Do not change the v50 file format or the recovery contract for this experiment.
 
 ## Win32 ABI audit before further cutover
 

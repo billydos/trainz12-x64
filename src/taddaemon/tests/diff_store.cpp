@@ -8,6 +8,7 @@
 #include <cassert>
 #include <cstdio>
 #include <fstream>
+#include <future>
 
 namespace {
 using namespace Trainz;
@@ -46,6 +47,45 @@ bool Change(AssetStore& store, unsigned command, auto encode)
 void Rating(AssetStore& store, bool value)
 {
     assert(Change(store, 50, [=](TStream& s) { s.WriteKUID(asset); s.Write(&value, 1); }));
+}
+
+void QueuedRead(AssetStore& store, const fs::path& primary)
+{
+    RpcServer server(store);
+    auto connect = [&] {
+        auto accept = std::async(std::launch::async, [&] { return store.Endpoint().Accept(5000); });
+        auto client = Connect(primary.string().c_str(), nullptr, 1);
+        auto peer = accept.get();
+        assert(peer && client && client.SetTimeout(5000));
+        return std::pair(std::move(client), std::async(std::launch::async,
+            [&, peer = std::move(peer)]() mutable { return server.Serve(std::move(peer)); }));
+    };
+    auto [editor, a] = connect();
+    auto [reader, b] = connect();
+    // A main-queue acknowledgement proves the edit is already ahead of the read.
+    const std::vector<uint8_t> from{22, 0, 0, 0, 1, 0, 0, 0}, to{21, 0, 0, 0, 1, 0, 0, 0};
+    auto mapping = from;
+    mapping.insert(mapping.end(), to.begin(), to.end());
+    assert(editor.SendRequest({47, 1, mapping}) && editor.SendRequest({0, 2, {}}));
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    while (!server.PumpMain()) {
+        assert(std::chrono::steady_clock::now() < deadline);
+        std::this_thread::yield();
+    }
+    Frame reply;
+    assert(editor.ReadReply(reply) && reply.id == 2);
+    std::unique_lock capture(store.EditGate());
+    std::jthread worker([&](std::stop_token token) { server.RunWorker(token); });
+    const std::vector<uint8_t> missing(8, 255);
+    assert(reader.SendRequest({22, 3, missing}));
+    assert(reader.ReadReply(reply) && reply.id == 3 && reply.payload == missing);
+    assert(reader.SendRequest({27, 4, from}) && reader.ReadReply(reply) && reply.id == 4 && reply.payload == from);
+    assert(reader.SendRequest({70, 5, std::vector<uint8_t>(8)}) && reader.ReadReply(reply) &&
+           reply.id == 5 && reply.payload.empty());
+    capture.unlock();
+    assert(editor.ReadReply(reply) && reply.id == 1 && reply.payload.empty());
+    assert(reader.SendRequest({27, 6, from}) && reader.ReadReply(reply) && reply.id == 6 && reply.payload == to);
+    assert(editor.Disconnect() && reader.Disconnect() && !a.get() && !b.get());
 }
 
 void Settings(AssetStore& store, const fs::path& primary)
@@ -117,6 +157,15 @@ void Exercise(const fs::path& root, const fs::path& base)
     assert(db.Open((root / "assets.sql").string().c_str()));
     db.Close();
     auto previous = Bytes(primary);
+    {
+        // A valid but inaccessible primary must not be replaced by prebuilt data.
+        HANDLE file = CreateFileW(primary.c_str(), GENERIC_READ, FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+        assert(file != INVALID_HANDLE_VALUE);
+        AssetStore store(root);
+        assert(!store.Open(base));
+        CloseHandle(file);
+        assert(Bytes(primary) == previous && !fs::exists(backup));
+    }
     // Cases A and B: save after an edit, reopen and rotate exactly the preceding generation.
     for (bool first : {true, false}) {
         AssetStore store(root);
@@ -143,7 +192,7 @@ void Exercise(const fs::path& root, const fs::path& base)
             assert(!store.Dirty());
         }
         Rating(store, first);
-        assert(!fs::exists(primary) && Bytes(backup) == previous);
+        assert(Bytes(primary) == previous && !fs::exists(temp));
         assert(Change(store, 55, [](TStream& s) { s.WriteKUID(asset); s.Write("\6", 1); }));
         assert(store.Index().Find(asset)->rating == (first ? 5 : 255));
         if (first) assert(!store.Tick(30) && store.Tick(30.1f) && store.Flush() && !store.Dirty());
@@ -180,10 +229,9 @@ void Exercise(const fs::path& root, const fs::path& base)
         assert(!store.Flush() && store.Dirty() && fs::is_regular_file(backup));
         assert(fs::remove(temp));
         // Force publication failure using a real file lock, then retry after releasing it.
-        std::ofstream(primary, std::ios::binary) << "busy";
         HANDLE file = CreateFileW(primary.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
         assert(file != INVALID_HANDLE_VALUE);
-        assert(!store.Flush() && store.Dirty() && fs::exists(temp));
+        assert(!store.Flush() && store.Dirty() && fs::exists(temp) && Bytes(backup) == previous);
         CloseHandle(file);
         assert(store.Flush() && !store.Dirty() && store.Close());
         AssetIndex reopened;
@@ -211,7 +259,8 @@ void Exercise(const fs::path& root, const fs::path& base)
     }
     const auto package = root / "local/hash-14/kuid 1 21";
     fs::create_directories(package);
-    std::ofstream(package / "config.txt") << "kuid <kuid:1:21>\nkind \"library\"\ncategory-class \"YL\"\ntrainz-build 3.3\nusername \"Rescue\"\n";
+    std::ofstream(package / "config.txt") << "kuid <kuid:1:21>\nkind \"library\"\ncategory-class \"YL\"\n"
+        "trainz-build 3.3\nusername \"Rescue\"\nkuid-table\n{\n  part <kuid:1:23>\n}\n";
     {
         AssetStore store(root);
         assert(store.Open(base) && store.Source() == IndexSource::None && store.Index().Find(asset)->text50 == "Rescue");
@@ -224,27 +273,84 @@ void Exercise(const fs::path& root, const fs::path& base)
         assert(store.Edit(asset, edit) && store.Revert(asset) && store.Close());
     }
     fs::remove(root / "assets.sql");
+    const auto failed = root / "local/hash-17/kuid 1 22";
+    fs::create_directories(failed);
+    std::ofstream(failed / "config.txt") << "kuid <kuid:1:23>\n";
+    {
+        AssetStore store(root);
+        assert(!store.Open(base) && fs::exists(root / "assets.sql") && fs::exists(root / "cache/assets.sql.rebuild"));
+    }
+    // Force an incomplete schema-v2 database regardless of directory iteration order.
+    assert(db.Open((root / "assets.sql").string().c_str()) && db.Replace(asset, {}));
+    db.Close();
+    fs::remove_all(failed);
     {
         AssetStore store(root);
         assert(store.Open(base) && store.Index().tables.state == 100);
+        assert(!fs::exists(root / "cache/assets.sql.rebuild"));
+        std::vector<KUID> edges;
+        assert(store.Index().dependencies->Forward(asset, edges) && (edges == std::vector<KUID>{{1, 23, 0}}));
         assert(store.Index().Find(asset)->text50 == "Rescue" && store.Close());
     }
-    // Failure at shutdown must not acknowledge the mutation or hide the last good backup.
+    // Failure at shutdown must not acknowledge the mutation or hide the last good primary.
     const auto rescued = Bytes(primary);
     {
         AssetStore store(root);
         assert(store.Open(base));
         Rating(store, true);
         assert(fs::create_directory(temp) && !store.Close() && store.Dirty());
-        assert(!store.Invalidate(asset) && Bytes(backup) == rescued);
+        assert(!store.Invalidate(asset) && Bytes(primary) == rescued);
         fs::remove(temp);
     }
     {
         AssetStore store(root);
-        assert(store.Open(base) && store.Source() == IndexSource::Backup);
+        assert(store.Open(base) && store.Source() == IndexSource::Primary);
+        QueuedRead(store, primary);
         assert(store.Index().Find(asset)->text50 == "Rescue" && store.Close());
     }
 }
+// Optional real ENOSPC run. Only use an empty disposable volume smaller than the image.
+void DiskFull(const fs::path& volume)
+{
+    wchar_t label[MAX_PATH + 1];
+    assert(volume == volume.root_path() &&
+           GetVolumeInformationW(volume.c_str(), label, MAX_PATH + 1, nullptr, nullptr, nullptr, nullptr, 0) &&
+           std::wstring_view(label) == L"TrainzTest");
+    const auto space = fs::space(volume);
+    const auto free = space.available;
+    assert(free >= 8 * 1024 * 1024 && space.capacity <= 96 * 1024 * 1024);
+    const auto root = volume / ("full-" + std::to_string(GetCurrentProcessId()));
+    assert(fs::create_directory(root));
+    const auto primary = root / "assets.tdx";
+    Seed(primary, "Before");
+    DependencyDatabase db;
+    assert(db.Open((root / "assets.sql").string().c_str()));
+    db.Close();
+    const auto before = Bytes(primary);
+    {
+        AssetStore store(root);
+        assert(store.Open(root));
+        auto& rows = store.MutableIndex().records;
+        const auto count = free / 60000 + 32;
+        for (size_t i = 0; i < count; ++i) {
+            auto& row = rows.emplace_back();
+            row.id = {22, int(i), 0};
+            row.text50.assign(60000, 'x');
+        }
+        assert(store.MarkDirty(1));
+        assert(!store.Flush() && store.Dirty() && Bytes(primary) == before);
+        assert(!fs::exists(root / "cache/assets.tdx"));
+        rows.resize(1);
+        Rating(store, true);
+        assert(store.Flush() && !store.Dirty() && store.Close());
+    }
+    AssetIndex recovered;
+    assert(ReadIndex(primary, recovered) && recovered.Find(asset)->rating == 5);
+    assert(Bytes(root / "cache/assets.bku") == before);
+    fs::remove_all(root);
+    std::puts("Disk full: previous image retained, retry and reopen passed");
+}
+
 
 // A real profile is read only. Only a copied SQL file is opened for writes.
 void Scan(const fs::path& source, const fs::path& work, const fs::path& prebuilt)
@@ -288,6 +394,10 @@ void Scan(const fs::path& source, const fs::path& work, const fs::path& prebuilt
 int main(int argc, char** argv)
 {
     assert(argc >= 1 && argc <= 3);
+    if (argc == 3 && std::string_view(argv[1]) == "--full") {
+        DiskFull(fs::absolute(argv[2]));
+        return 0;
+    }
     const auto dir = fs::temp_directory_path() / ("Trainz-store-" + std::to_string(GetCurrentProcessId()));
     assert(fs::create_directory(dir) && fs::create_directory(dir / "private") && fs::create_directory(dir / "base"));
     Exercise(dir / "private", dir / "base");

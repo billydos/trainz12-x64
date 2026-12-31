@@ -178,7 +178,7 @@ bool KuidData(AssetStore& store, unsigned cmd, TStream& input, TStream& output)
     auto it = std::find_if(rows.begin(), rows.end(), [&](const auto& entry) { return entry.first == id; });
     if (cmd == 120) return Flag(output, it != rows.end());
     if (cmd == 123) {
-        if (!store.MarkDirty(1)) return false;
+        if (!store.MarkTablesDirty(1)) return false;
         if (it != rows.end()) rows.erase(it);
         return true;
     }
@@ -193,7 +193,7 @@ bool KuidData(AssetStore& store, unsigned cmd, TStream& input, TStream& output)
     const bool marked = Acs::TagWord(Field(tree.data, flag), 0) != 0;
     // The read and write paths have opposite tests at 48D8CD and 48DB98.
     const bool clear = marked && (cmd == 121 ? modified : !modified);
-    if (cmd == 122 && !store.MarkDirty(1)) return false;
+    if (cmd == 122 && !store.MarkTablesDirty(1)) return false;
     if (clear) tree.data.clear();
     if (cmd == 122) {
         std::string fields(Child(tree.data, data));
@@ -288,7 +288,10 @@ bool Mappings(AssetStore& store, bool batch, TStream& input, TStream& output)
                         if (count > 1 || target == from) secondary.emplace(target, key);
                 }
                 Redirect(index.mappings, tables.directMappings, secondary, from, to, ResolveSecondary(index, to));
-                if (auto* alias = const_cast<AssetRecord*>(index.Find(from))) alias->flags[8] = 0;
+                if (auto* alias = const_cast<AssetRecord*>(index.Find(from)); alias && alias->flags[8]) {
+                    alias->flags[8] = 0;
+                    if (!store.MarkRowDirty(*alias, 2)) return false;
+                }
             }
             changed = true;
         }
@@ -300,10 +303,10 @@ bool Mappings(AssetStore& store, bool batch, TStream& input, TStream& output)
         ++requested;
         if (record && record->word0c == UINT32_MAX) {
             record->word0c = size;
-            changed = true;
+            if (!store.MarkRowDirty(*record, 2)) return false;
         }
     }
-    if (changed && !store.MarkDirty(2)) return false;
+    if (changed && !store.MarkTablesDirty(2)) return false;
     if (batch) {
         const auto end = output.Position();
         output.Seek(static_cast<int>(start));
@@ -451,7 +454,7 @@ bool IndexTasks::Dispatch(unsigned cmd, unsigned, AssetStore& store, TStream& in
         if (!Done(input)) return false;
         if (tables.marker == -1) return true;
         // 448190 takes the signed maximum even when the argument is -1.
-        if (!store.MarkDirty(9)) return false;
+        if (!store.MarkTablesDirty(9)) return false;
         if (tables.marker < -1) tables.marker = -1;
         return true;
     case 131: case 132: case 133:

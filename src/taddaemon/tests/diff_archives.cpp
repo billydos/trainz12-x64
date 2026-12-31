@@ -205,6 +205,12 @@ unsigned Exercise(const fs::path& root, const fs::path& base)
     assert(two.Byte(208, handle));
     assert(two.Request(197, handle, "Abandoned") && two.Request(203, handle, a));
     assert(two.Word(205, handle) == 1);
+    assert(store.Flush());
+    AssetIndex checkpoint;
+    assert(ReadIndex(root / "assets.tdx", checkpoint));
+    const auto& saved = checkpoint.tables.archives.at(0);
+    assert(!saved.flag && saved.label == "Local" && (saved.assets == std::vector<KUID>{a, b}));
+    assert(rows[0].flag && rows[0].label == "Abandoned");
     tasks.Disconnect(2);
     assert(rows[0].label == "Local" && !rows[0].flag);
     assert(one.Word(204, handle) == 2 && one.result.ReadKUID() == a && one.result.ReadKUID() == b);

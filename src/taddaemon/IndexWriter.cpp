@@ -7,6 +7,7 @@
 #include <bit>
 #include <climits>
 #include <cstdio>
+#include <io.h>
 #include <stdexcept>
 
 namespace Trainz {
@@ -47,15 +48,16 @@ private:
 // on a 61388 profile, gives a stable representation independent of write boundaries.
 class Body final : public TStream {
 public:
-    explicit Body(TStream& output) : file(output) {}
-    bool IsOpen() const override { return file.IsOpen(); }
-    unsigned Position() const override { return file.Position() + used; }
+    explicit Body(TStream& output) : file(&output) {}
+    explicit Body(std::string& bytes) : raw(&bytes) { bytes.clear(); }
+    bool IsOpen() const override { return raw || file->IsOpen(); }
+    unsigned Position() const override { return raw ? static_cast<unsigned>(raw->size()) : file->Position() + used; }
     unsigned Size() override { return Position(); }
     bool AtEnd() const override { return true; }
 
     bool Flush()
     {
-        if (Failed() || file.Write(buffer, used) != used || file.Failed()) {
+        if (Failed() || file->Write(buffer, used) != used || file->Failed()) {
             Fail(2);
             return false;
         }
@@ -84,7 +86,8 @@ public:
     }
 
 private:
-    TStream& file;
+    TStream* file = nullptr;
+    std::string* raw = nullptr;
     uint8_t buffer[16384];
     unsigned used = 0;
 
@@ -94,6 +97,10 @@ private:
     {
         if (Failed()) return 0;
         if (count > INT_MAX - Position()) { Fail(3); return 0; }
+        if (raw) {
+            raw->append(static_cast<const char*>(src), count);
+            return count;
+        }
         const auto* data = static_cast<const uint8_t*>(src);
         unsigned written = 0;
         while (written < count) {
@@ -112,8 +119,8 @@ private:
 // 4588C0: the first 26 booleans precede the scalars; +25 bit zero is the v50 suffix.
 bool Record(Body& out, const AssetRecord& r)
 {
-    constexpr size_t pathSize = sizeof(Jet::File::Path::text);
-    if (r.text5c.size() >= pathSize || r.text60.size() >= pathSize || r.text68.size() >= pathSize) return false;
+    // Jet::File::Path rejects 259 bytes despite its 260-byte storage.
+    if (r.text5c.size() > 0x102 || r.text60.size() > 0x102 || r.text68.size() > 0x102) return false;
     out.Id(r.id);
     out.Text(r.text6c); out.Text(r.text50); out.Text(r.text70); out.Text(r.text74);
     out.Text(r.text4c); out.Text(r.text5c); out.Text(r.text60); out.Text(r.text64); out.Text(r.text68);
@@ -191,9 +198,11 @@ bool Settings(Body& out, const IndexTables& t)
         Acs::Tag tag;
         const auto before = root;
         if (!Acs::TakeTag(root, tag)) return false;
+        const auto section = t.sections.find(tag.name);
+        if (!tag.type && section == t.sections.end()) continue;
         if (tag.type || !seen.insert(tag.name).second) {
             data.append(before.substr(0, before.size() - root.size()));
-        } else if (auto i = t.sections.find(tag.name); i != t.sections.end() && !append(tag.name, i->second)) return false;
+        } else if (!append(tag.name, section->second)) return false;
     }
     for (const auto& [name, body] : t.sections)
         if (!seen.contains(name) && !append(name, body)) return false;
@@ -224,12 +233,17 @@ bool Archive(Body& out, const IndexArchive& row)
     return !out.Failed();
 }
 
-// 44AC20: dependencies are external in format 2. The remaining tables have their own versions.
-bool Tables(Body& out, const AssetIndex& index)
+bool Maps(Body& out, const AssetIndex& index)
 {
     const auto& t = index.tables;
-    if (!Map(out, index.mappings, t.directMappings, t.mappingOrder) ||
-        !Map(out, index.secondaryMappings, t.directSecondaryMappings, t.secondaryMappingOrder)) return false;
+    return Map(out, index.mappings, t.directMappings, t.mappingOrder) &&
+           Map(out, index.secondaryMappings, t.directSecondaryMappings, t.secondaryMappingOrder);
+}
+
+// 44AC20: dependencies are external in format 2. The remaining tables have their own versions.
+bool Metadata(Body& out, const AssetIndex& index)
+{
+    const auto& t = index.tables;
     out.Write("\2", 2);
     out.Write32(0);
     out.Count(t.authors.size());
@@ -261,7 +275,10 @@ bool Tables(Body& out, const AssetIndex& index)
     if (!Settings(out, t) || !out.Tree(t.globalData)) return false;
     out.Write32(0);
     out.Count(t.archives.size());
-    for (const auto& row : t.archives) if (!Archive(out, row)) return false;
+    for (const auto& row : t.archives) {
+        const auto original = t.archiveOriginals.find(row.word120);
+        if (!Archive(out, original == t.archiveOriginals.end() ? row : original->second)) return false;
+    }
     if (t.marker < INT_MIN || t.marker > INT_MAX || t.downloadVersion < 1 || t.downloadVersion > 3) return false;
     out.Write32(static_cast<unsigned>(t.marker));
     out.Write32(t.downloadVersion);
@@ -277,19 +294,17 @@ bool Tables(Body& out, const AssetIndex& index)
     for (const auto& id : listed) out.Id(id);
     return !out.Failed();
 }
-} // namespace
 
-bool WriteIndex(TStream& output, const AssetIndex& index)
+bool Encode(TStream& output, size_t count, auto emit)
 {
     if (!output.IsOpen() || output.Failed() || output.Position() || output.Size() || output.Failed() ||
-        index.records.empty() || index.records.size() > INT_MAX / 102) return false;
+        !count || count > INT_MAX / 102) return false;
     const unsigned header[] = {0xceeba2db, 50, 0, 0};
     if (output.Write(header, sizeof(header)) != sizeof(header) || output.Failed()) return false;
     Body body(output);
-    body.Count(index.records.size());
+    body.Count(count);
     try {
-        for (const auto& record : index.records) if (!Record(body, record)) return false;
-        if (!Tables(body, index) || !body.Flush()) return false;
+        if (!emit(body) || !body.Flush()) return false;
     } catch (const std::bad_alloc&) {
         return false;
     } catch (const std::length_error&) {
@@ -302,16 +317,106 @@ bool WriteIndex(TStream& output, const AssetIndex& index)
     return !output.Failed() && output.Position() == size;
 }
 
-bool WriteIndex(const std::filesystem::path& output, const AssetIndex& index)
+bool WriteFileImage(const std::filesystem::path& output, auto encode)
 {
     if (output.empty() || output.native().find(L'\0') != std::wstring::npos) return false;
     FILE* file = nullptr;
     if (_wfopen_s(&file, output.c_str(), L"wbx")) return false;
     IndexFile stream(file);
-    const bool success = WriteIndex(stream, index);
+    const bool success = encode(stream) && !std::fflush(file) && !_commit(_fileno(file));
     if (std::fclose(file) == 0 && success) return true;
     _wremove(output.c_str());
     return false;
+}
+} // namespace
+
+bool WriteIndex(TStream& output, const AssetIndex& index)
+{
+    return Encode(output, index.records.size(), [&](Body& body) {
+        for (const auto& record : index.records) if (!Record(body, record)) return false;
+        return Maps(body, index) && Metadata(body, index);
+    });
+}
+
+bool WriteIndex(const std::filesystem::path& output, const AssetIndex& index)
+{
+    return WriteFileImage(output, [&](TStream& file) { return WriteIndex(file, index); });
+}
+
+void IndexSnapshot::Invalidate()
+{
+    std::fill(stale.begin(), stale.end(), static_cast<unsigned char>(1));
+    next = 0;
+}
+
+void IndexSnapshot::Invalidate(size_t row)
+{
+    const size_t block = row / batch;
+    if (block < stale.size()) stale[block] = 1;
+    next = std::min(next, block);
+}
+
+bool IndexSnapshot::Capture(const AssetIndex& index, std::recursive_mutex& mutex)
+{
+    std::vector<AssetRecord> batchRows;
+    size_t previous = SIZE_MAX;
+    constexpr unsigned char encoding = 2;
+    size_t remaining = 0;
+    std::unique_lock settle(edits, std::defer_lock);
+    for (;;) {
+        std::unique_lock lock(mutex);
+        const auto size = index.records.size();
+        if (!size || size > INT_MAX / 102) return false;
+        const size_t blocks = (size + batch - 1) / batch;
+        // A stream of structural mutations can otherwise restart the scan forever.
+        // After two passes defer edits for one capture, but never stop readers.
+        if (!settle) {
+            if (!remaining) remaining = 2 * blocks + 1;
+            if (!--remaining) settle.lock();
+        }
+        if (count != size) {
+            records.resize(blocks);
+            stale.resize(blocks);
+            Invalidate();
+            count = static_cast<unsigned>(size);
+        } else if (previous < blocks && stale[previous] == encoding) {
+            // Invalidation during encoding changes this back to 1, forcing a recapture.
+            stale[previous] = 0;
+        }
+        while (next < blocks && !stale[next]) ++next;
+        if (next == blocks) {
+            // All batches represent this instant. Protect the two replacement maps
+            // until encoded, without holding the index lock or blocking queued reads.
+            Body tail(metadata);
+            if (!Metadata(tail, index)) return false;
+            if (!settle) settle.lock();
+            lock.unlock();
+            Body aliases(maps);
+            return Maps(aliases, index);
+        }
+        const auto end = std::min(size, (next + 1) * batch);
+        // Win32 can hand a critical section straight back to the writer, starving
+        // readers for the whole scan. Do real work between acquisitions.
+        batchRows.assign(index.records.begin() + next * batch, index.records.begin() + end);
+        previous = next;
+        stale[previous] = encoding;
+        lock.unlock();
+        Body block(records[previous]);
+        for (const auto& row : batchRows) if (!Record(block, row)) return false;
+    }
+}
+
+bool IndexSnapshot::Write(const std::filesystem::path& output) const
+{
+    return WriteFileImage(output, [&](TStream& file) {
+        return Encode(file, count, [&](Body& body) {
+            auto append = [&](const std::string& bytes) {
+                return body.Write(bytes.data(), static_cast<unsigned>(bytes.size())) == bytes.size();
+            };
+            for (const auto& block : records) if (!append(block)) return false;
+            return append(maps) && append(metadata);
+        });
+    });
 }
 
 } // namespace Trainz

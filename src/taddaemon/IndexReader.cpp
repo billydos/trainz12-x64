@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <bit>
 #include <fstream>
+#include <stdexcept>
 
 namespace Trainz {
 namespace {
@@ -13,13 +14,15 @@ public:
     explicit IndexStream(const std::filesystem::path& path) : file(path, std::ios::binary | std::ios::ate)
     {
         const std::streamoff size = file.tellg();
-        if (size < 12 || size > INT_MAX) return;
+        if (size > INT_MAX) throw std::length_error("TDX exceeds the supported stream size");
+        if (size < 12) return;
         length = static_cast<unsigned>(size);
         file.seekg(0);
         unsigned header[3];
         if (!file.read(reinterpret_cast<char*>(header), 12) || header[0] != 0xceeba2db || header[2] != length) return;
         offset = 12;
         if (header[1] > 33) {
+            if (length < 16) return;
             if (!file.read(reinterpret_cast<char*>(&seed), 4)) return;
             offset += 4;
         }
@@ -27,6 +30,7 @@ public:
     }
 
     bool IsOpen() const override { return version != 0; }
+    bool ReadError() const { return file.fail(); }
     unsigned Position() const override { return offset - unread; }
     unsigned Size() override { return length; }
     bool AtEnd() const override { return Position() == length; }
@@ -64,38 +68,54 @@ private:
         else offset = static_cast<unsigned>(pos);
     }
 };
-}  // namespace
 
-bool ReadIndex(const std::filesystem::path& path, AssetIndex& index)
+bool Decode(IndexStream& in, AssetIndex& index)
 {
-    IndexStream in(path);
     if (!in.IsOpen()) return false;
     const unsigned count = in.Read32();
     // Even v20 has two KUIDs, eleven string lengths, 17 flags and 25 scalar bytes.
     if (in.Failed() || !count || count > (in.Size() - in.Position()) / 102) return false;
     AssetIndex staged;
-    if (count > staged.records.max_size()) return false;
-    try {
-        staged.records.resize(count);
-        for (auto& r : staged.records) if (!ReadAssetRecord(in, in.version, r)) return false;
-        if (!ReadIndexTables(in, in.version, staged)) return false;
-        const auto generator = staged.tables.ReadKUID("kuid-generator", "base-kuid");
-        if (generator != KUID{-1, -1, 127}) staged.generatorAuthor = generator.author;
-        staged.Rebuild();
-    } catch (const std::bad_alloc&) {
-        return false;
-    }
+    staged.records.resize(count);
+    for (auto& r : staged.records) if (!ReadAssetRecord(in, in.version, r)) return false;
+    if (!ReadIndexTables(in, in.version, staged)) return false;
+    const auto generator = staged.tables.ReadKUID("kuid-generator", "base-kuid");
+    if (generator != KUID{-1, -1, 127}) staged.generatorAuthor = generator.author;
+    staged.Rebuild();
     index = std::move(staged);
     return true;
 }
 
+// Only absence or a structural rejection permits replacing a candidate with a fallback.
+IndexSource Candidate(const std::filesystem::path& path, AssetIndex& index, IndexSource source)
+{
+    try {
+        IndexStream in(path);
+        if (Decode(in, index)) return source;
+        if (!in.ReadError()) return IndexSource::None;
+        std::error_code ec;
+        if (!std::filesystem::exists(path, ec) && !ec) return IndexSource::None;
+    } catch (const std::bad_alloc&) {
+        return IndexSource::Unavailable;
+    } catch (const std::length_error&) {
+        return IndexSource::Unavailable;
+    }
+    return IndexSource::Unavailable;
+}
+}  // namespace
+
+bool ReadIndex(const std::filesystem::path& path, AssetIndex& index)
+{
+    return Candidate(path, index, IndexSource::Primary) == IndexSource::Primary;
+}
+
 IndexSource LoadIndex(const std::filesystem::path& userData, const std::filesystem::path& prebuilt, AssetIndex& index)
 {
-    if (ReadIndex(userData / "assets.tdx", index)) return IndexSource::Primary;
-    if (ReadIndex(userData / "cache/assets.tdx", index)) return IndexSource::Temporary;
-    if (ReadIndex(userData / "cache/assets.bku", index)) return IndexSource::Backup;
-    if (ReadIndex(prebuilt / "assets.tdx", index)) return IndexSource::Prebuilt;
-    return IndexSource::None;
+    auto result = Candidate(userData / "assets.tdx", index, IndexSource::Primary);
+    if (result == IndexSource::None) result = Candidate(userData / "cache/assets.tdx", index, IndexSource::Temporary);
+    if (result == IndexSource::None) result = Candidate(userData / "cache/assets.bku", index, IndexSource::Backup);
+    if (result == IndexSource::None) result = Candidate(prebuilt / "assets.tdx", index, IndexSource::Prebuilt);
+    return result;
 }
 
 }  // namespace Trainz

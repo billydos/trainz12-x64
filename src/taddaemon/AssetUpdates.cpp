@@ -129,6 +129,7 @@ bool AssetStore::Update(unsigned command, TStream& input, TStream& output)
         row->rating = byte;
         break;
     }
+    snapshot.Invalidate(row - index.records.data());
     return scheduler.MarkDirty(command == 50 ? 1 : 2, clock);
 }
 

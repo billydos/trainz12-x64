@@ -17,11 +17,18 @@
 #include <fstream>
 #include <optional>
 #include <cstdio>
+#include <unordered_set>
 #include <utility>
 
 namespace Trainz {
 
 namespace {
+bool SnapshotReader(unsigned cmd)
+{
+    return IsAssetQuery(cmd) || cmd == 0 || cmd == 2 || (cmd >= 20 && cmd <= 23) ||
+           cmd == 70 || cmd == 100 || cmd == 102 || cmd == 104 || cmd == 106;
+}
+
 // 472FB0. The containing pending request owns the input bytes until dispatch returns.
 struct Transaction {
     bool queued;
@@ -313,6 +320,25 @@ bool RpcServer::HostCall(unsigned caller, Jet::DynamicBuffer& data, Jet::Dynamic
     return false;
 }
 
+// A queued edit waiting for capture must not monopolize the sole RPC worker.
+// Only bypass it for independent reads, never overtake a request on the same connection.
+bool RpcServer::ServeIndependentRead(const Session& editor)
+{
+    std::unique_lock lock(mutex);
+    std::unordered_set<const Session*> blocked;
+    auto it = std::find_if(pending.begin(), pending.end(), [&](const Pending& p) {
+        return p.session.get() != &editor && blocked.insert(p.session.get()).second &&
+               SnapshotReader(p.request.command);
+    });
+    if (it == pending.end()) return false;
+    Pending read = std::move(*it);
+    pending.erase(it);
+    pendingBytes -= read.request.payload.size();
+    lock.unlock();
+    Process(read);
+    return true;
+}
+
 void RpcServer::Process(Pending& job)
 {
     auto& session = *job.session;
@@ -350,7 +376,20 @@ void RpcServer::Process(Pending& job)
             std::lock_guard settings(store->SettingsMutex());
             return Dispatch(index, store, tx);
         }
-        std::lock_guard lock(store->Mutex());
+        std::unique_lock lock(store->Mutex());
+        if (!SnapshotReader(tx.command)) {
+            std::unique_lock gate(store->EditGate(), std::defer_lock);
+            while (!gate.try_lock()) {
+                lock.unlock();
+                if (!tx.queued) gate.lock();
+                else while (!gate.try_lock()) {
+                    if (!ServeIndependentRead(session) && gate.try_lock_for(std::chrono::milliseconds(1))) break;
+                }
+                gate.unlock();
+                lock.lock();
+            }
+            // Capture starts under the index lock. No gate needed during callbacks or host RPC.
+        }
         if (tx.command == 22) store->Touch();  // 4B6DD0 -> 44E6F0; unrelated reads do not defer saving.
         if (session.disconnected || !tasks->Run(*store, tx)) return false;
         if (tx.command == 220) {
@@ -481,8 +520,11 @@ bool RpcServer::Tick(float now, bool busy)
     }
     if (!store) return false;
     if (std::unique_lock lock(store->Mutex(), std::try_to_lock); lock) {
-        tasks->packages.Tick(*store);
-        tasks->downloads.Tick(*store);
+        if (std::unique_lock gate(store->EditGate(), std::try_to_lock); gate) {
+            gate.unlock();
+            tasks->packages.Tick(*store);
+            tasks->downloads.Tick(*store);
+        }
     }
     const bool started = store->Tick(now, busy);
     // 46ABC0: one main-loop sender, coalescing changes for five seconds between notices.

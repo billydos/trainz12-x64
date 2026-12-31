@@ -48,7 +48,7 @@ private:
     bool Run(auto operation);
     bool Fail(const char* message);
     bool Publish(const std::filesystem::path& source, KUID* installed, bool keepEdit);
-    bool Refresh(KUID id, bool local, bool original, const std::string& edit, bool force);
+    bool Refresh(KUID id, bool local, bool original, const std::string& edit, bool force, bool publishing = false);
     bool Store(KUID id, AssetRecord record, std::span<const KUID> edges);
 };
 

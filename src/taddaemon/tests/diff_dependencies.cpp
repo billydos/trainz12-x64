@@ -1,4 +1,4 @@
-// Optional argument: a closed private assets.sql snapshot. Only the test's own copy is opened.
+// Optional closed snapshot, or --write / --reopen FILE for cross-engine qualification.
 #undef NDEBUG
 #include "../DependencyDatabase.h"
 
@@ -23,7 +23,7 @@ std::string Utf8(const fs::path& path)
     return {reinterpret_cast<const char*>(text.data()), text.size()};
 }
 
-// Read independently of the wrapper, using the stock engine on a closed test database.
+// Read independently of the wrapper, using the linked engine on a private database.
 KUID Decode(sqlite3_int64 key)
 {
     const auto bits = static_cast<sqlite3_uint64>(key);
@@ -124,6 +124,54 @@ void Writes(const std::string& path)
     assert(db.Forward(parent, out) && (out == Ids{edges[0], edges[2]}));
 }
 
+void Wal(const std::string& path)
+{
+    DependencyDatabase db;
+    const KUID edges[]{{0, 9, 0}};
+    assert(db.Open(path.c_str()) && db.Replace({0, 7, 0}, edges));
+    {
+        Direct other(path);
+        assert(sqlite3_exec(other.db, "SELECT * FROM Dependencies", nullptr, nullptr, nullptr) == SQLITE_BUSY);
+        DependencyDatabase blocked;
+        Error error;
+        assert(!blocked.Open(path.c_str(), &error) && error == Error::Statement);
+    }
+    db.Close();
+
+    Direct writer(path), reader(path);
+    reader.Exec("BEGIN");
+    assert(reader.Scalar("SELECT COUNT(*) FROM Dependencies") == 2);
+    // The existing WAL can be read, but EXCLUSIVE cannot upgrade to a writer.
+    assert(db.Open(path.c_str()));
+    assert(!db.Replace({0, 7, 0}, {}));
+    db.Close();
+    // Keep an old snapshot pinned while committing rows out of KUID order.
+    writer.Exec("INSERT INTO Dependencies VALUES(7,1,1); INSERT INTO Dependencies VALUES(2,9,9)");
+    assert(reader.Scalar("SELECT COUNT(*) FROM Dependencies") == 2);
+    int frames, copied;
+    assert(sqlite3_wal_checkpoint_v2(writer.db, "main", SQLITE_CHECKPOINT_FULL, &frames, &copied) == SQLITE_BUSY);
+    assert(frames > copied && copied >= 0);
+    reader.Exec("COMMIT");
+    assert(sqlite3_wal_checkpoint_v2(writer.db, "main", SQLITE_CHECKPOINT_FULL, &frames, &copied) == SQLITE_OK);
+    assert(frames > 0 && frames == copied);
+    assert(reader.Scalar("SELECT COUNT(*) FROM Dependencies") == 4);
+    std::printf("WAL: busy, then checkpointed %d/%d frames\n", copied, frames);
+}
+
+void Reopen(const std::string& path)
+{
+    constexpr KUID first{0, 7, 0}, second{0, 2, 0}, nine{0, 9, 0}, one{0, 1, 0};
+    DependencyDatabase db;
+    Ids out;
+    assert(db.Open(path.c_str()));
+    assert(db.Forward(first, out, true) && out == Ids{nine});
+    assert(db.Forward(first, out) && (out == Ids{one, nine}));
+    assert(db.Reverse(nine, out, true) && out == Ids{first});
+    assert(db.Reverse(nine, out) && (out == Ids{second, first}));
+    assert(db.ReverseRange(nine, {0, 9, 1}, out, true) && out == Ids{first});
+    assert(db.ReverseRange(nine, {0, 9, 1}, out) && (out == Ids{second, first}));
+}
+
 void Migration(const fs::path& root)
 {
     const auto path = Utf8(root / "legacy.sql");
@@ -175,10 +223,10 @@ void Snapshot(const fs::path& source, const fs::path& target)
     Ids children, parents, range;
     {
         Direct raw(path);
-        parent = raw.Scalar("SELECT (SELECT Parent FROM Dependencies LIMIT 1)");
-        dependency = raw.Scalar("SELECT (SELECT Dependency FROM Dependencies LIMIT 1)");
+        parent = raw.Scalar("SELECT (SELECT Parent FROM Dependencies ORDER BY rowid LIMIT 1)");
+        dependency = raw.Scalar("SELECT (SELECT Dependency FROM Dependencies ORDER BY rowid LIMIT 1)");
         base = raw.Scalar("SELECT (SELECT DependencyBase FROM Dependencies WHERE "
-                          "DependencyBase >= 0 AND DependencyBase < 72057594037927936 LIMIT 1)");
+                          "DependencyBase >= 0 AND DependencyBase < 72057594037927936 ORDER BY rowid LIMIT 1)");
         children = raw.Rows("SELECT DISTINCT Dependency FROM Dependencies WHERE Parent=?", parent);
         parents = raw.Rows("SELECT DISTINCT Parent FROM Dependencies WHERE Dependency=?", dependency);
         range = raw.Rows("SELECT DISTINCT Parent FROM Dependencies WHERE DependencyBase=? AND Dependency>=0", base);
@@ -197,9 +245,16 @@ void Snapshot(const fs::path& source, const fs::path& target)
 
 int main(int argc, char** argv)
 {
-    assert(argc <= 2);
-    assert(sqlite3_libversion_number() == 3007010);
-    assert(std::strcmp(sqlite3_sourceid(), "2012-01-16 13:28:40 ebd01a8deffb5024a5d7494eef800d2366d97204") == 0);
+    const bool write = argc == 3 && std::strcmp(argv[1], "--write") == 0;
+    const bool reopen = argc == 3 && std::strcmp(argv[1], "--reopen") == 0;
+    assert(argc <= 2 || write || reopen);
+    static_assert(SQLITE_VERSION_NUMBER == 3007010 || SQLITE_VERSION_NUMBER == 3055000);
+    const char* source = SQLITE_VERSION_NUMBER == 3007010
+        ? "2012-01-16 13:28:40 ebd01a8deffb5024a5d7494eef800d2366d97204"
+        : "2026-12-07 14:18:39 c63252be05c68d554991a6c822b67595ea358916c16f2c27d1c611000e56a985";
+    assert(sqlite3_libversion_number() == SQLITE_VERSION_NUMBER);
+    assert(std::strcmp(sqlite3_sourceid(), source) == 0);
+    std::printf("SQLite %s: %s\n", SQLITE_VERSION, source);
     assert(sqlite3_compileoption_used("TEMP_STORE=1") && sqlite3_threadsafe() == 1);
     Queries();
     const auto serial = std::chrono::steady_clock::now().time_since_epoch().count();
@@ -207,6 +262,15 @@ int main(int argc, char** argv)
     assert(fs::create_directory(root));
     Writes(Utf8(root / "new.sql"));
     Migration(root);
+    const auto wal = root / "wal.sql";
+    Wal(Utf8(wal));
+    Reopen(Utf8(wal));
+    if (write) assert(fs::copy_file(wal, argv[2]));
+    if (reopen) {
+        const auto copy = root / "reopen.sql";
+        assert(fs::copy_file(argv[2], copy));
+        Reopen(Utf8(copy));
+    }
     if (argc == 2) Snapshot(argv[1], root / "copy.sql");
     fs::remove_all(root);
     std::puts("Dependency database: OK");

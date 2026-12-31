@@ -2,8 +2,32 @@ cmake_minimum_required(VERSION 3.28)
 project(trainz12 CXX)
 
 add_subdirectory(jet)
-if(NOT CMAKE_SIZEOF_VOID_P EQUAL 4)
-    return()  # Only Jet has x64 targets so far.
+enable_language(C)
+include(FetchContent)
+option(TAD_REFERENCE_SQLITE "Use build 61388's SQLite 3.7.10 for comparisons" OFF)
+if(TAD_REFERENCE_SQLITE)
+    FetchContent_Declare(sqlite3071000
+        URL https://www.sqlite.org/sqlite-amalgamation-3071000.zip
+        URL_HASH SHA256=e7b1f8f98bbcd6d1fcc8a61a630d6aa6371afad1cbb37ce0d1f888cf13e05cef)
+    FetchContent_MakeAvailable(sqlite3071000)
+    set(tad_sqlite_source "${sqlite3071000_SOURCE_DIR}")
+else()
+    FetchContent_Declare(sqlite3550000
+        URL https://sqlite.org/2026/sqlite-amalgamation-3550000.zip
+        URL_HASH SHA256=c3408626159420e3096ff78825648787eb92e3e1250ecbae1ea096cfeb1fd782)
+    FetchContent_MakeAvailable(sqlite3550000)
+    set(tad_sqlite_source "${sqlite3550000_SOURCE_DIR}")
+endif()
+add_library(tad_sqlite STATIC "${tad_sqlite_source}/sqlite3.c")
+target_include_directories(tad_sqlite PUBLIC "${tad_sqlite_source}")
+target_compile_definitions(tad_sqlite PRIVATE SQLITE_TEMP_STORE=1 SQLITE_THREADSAFE=1)
+
+if(CMAKE_SIZEOF_VOID_P EQUAL 8)
+    include(taddaemon/x64.cmake)
+    add_executable(diff_scheduler taddaemon/tests/diff_scheduler.cpp taddaemon/SaveScheduler.cpp)
+    target_compile_features(diff_scheduler PRIVATE cxx_std_20)
+    target_compile_options(diff_scheduler PRIVATE /W4 /EHsc)
+    return()
 endif()
 
 add_library(trainz_common STATIC common/Stream.cpp common/KUID.cpp common/Transport.cpp)
@@ -16,16 +40,6 @@ target_link_libraries(trainz_common PUBLIC "${IMPLIB}/KernelStandard_7c.lib" ws2
 add_library(trainz_client STATIC trainz/RpcClient.cpp)
 target_include_directories(trainz_client PUBLIC trainz)
 target_link_libraries(trainz_client PUBLIC trainz_common)
-
-enable_language(C)
-include(FetchContent)
-FetchContent_Declare(sqlite3071000
-    URL https://www.sqlite.org/sqlite-amalgamation-3071000.zip
-    URL_HASH SHA256=e7b1f8f98bbcd6d1fcc8a61a630d6aa6371afad1cbb37ce0d1f888cf13e05cef)
-FetchContent_MakeAvailable(sqlite3071000)
-add_library(tad_sqlite STATIC "${sqlite3071000_SOURCE_DIR}/sqlite3.c")
-target_include_directories(tad_sqlite PUBLIC "${sqlite3071000_SOURCE_DIR}")
-target_compile_definitions(tad_sqlite PRIVATE SQLITE_TEMP_STORE=1 SQLITE_THREADSAFE=1)
 
 add_library(taddaemon_server STATIC
     taddaemon/AssetIndex.cpp taddaemon/AssetRecord.cpp taddaemon/IndexReader.cpp

@@ -258,10 +258,14 @@ void Exercise(const fs::path& root)
     assert(!a.Result()); // already built
     a.in.WriteString({}); a.in.WriteString("source"); a.Send(64);
     assert(a.Result());
+    assert(store.Flush() && !store.Dirty());
     a.in.WriteKUID(asset); a.in.Write32(1); a.Send(41);
-    assert(store.Index().Find(asset)->word0c != 1);
+    assert(store.Index().Find(asset)->word0c != 1 && !store.Dirty());
     a.in.WriteKUID(asset); a.Send(62);
     assert(IsFaulty(store.Index(), *store.Index().Find(asset)));
+    assert(store.Flush());
+    a.in.WriteKUID(asset); a.Send(62);
+    assert(!store.Dirty());
     a.in.WriteKUID(asset); a.Send(37);
     assert(a.Result() && !IsFaulty(store.Index(), *store.Index().Find(asset)));
     a.in.WriteKUID(asset); a.in.Write32(0); a.Send(49);

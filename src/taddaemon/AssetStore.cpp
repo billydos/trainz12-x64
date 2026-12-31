@@ -1,8 +1,9 @@
 #include "AssetStore.h"
-#include "IndexWriter.h"
 
 #include <windows.h>
 #include <algorithm>
+#include <chrono>
+#include <cstdio>
 
 namespace Trainz {
 namespace fs = std::filesystem;
@@ -33,13 +34,18 @@ bool Move(const fs::path& from, const fs::path& to)
     return MoveFileW(from.c_str(), to.c_str()) != 0;
 }
 
+bool Replace(const fs::path& from, const fs::path& to)
+{
+    return MoveFileExW(from.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+}
+
 bool Exists(const fs::path& path) { return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES; }
 } // namespace
 
 AssetStore::AssetStore(fs::path privateRoot)
     : root(fs::absolute(privateRoot).lexically_normal()), primary(root / "assets.tdx"),
       temp(root / "cache/assets.tdx"), backup(root / "cache/assets.bku"), packages(root, index, database),
-      scheduler([this] { return Rotate(); }, [this] { return WriteTemp(); }, [this] { return Publish(); }) {}
+      scheduler([this] { return WriteTemp(); }, [this] { return Rotate(); }, [this] { return Publish(); }) {}
 
 bool AssetStore::PrivatePath(std::string_view input, fs::path& result) const
 {
@@ -89,20 +95,28 @@ bool AssetStore::OpenSql(const fs::path& prebuilt, bool& rebuild)
 {
     const auto path = root / "assets.sql";
     const auto stock = prebuilt / "assets.sql";
+    const auto marker = root / "cache/assets.sql.rebuild";
+    if (!PrivateFile(marker)) return false;
     const auto name = path.u8string();
     DependencyDatabase::OpenError error;
     const auto open = [&] { return database.Open(reinterpret_cast<const char*>(name.c_str()), &error); };
     for (auto file : {"assets.sql", "assets.sql-wal", "assets.sql-shm", "assets.sql-journal"})
         if (!PrivateFile(root / file)) return false;
     const auto seed = [&] {
+        // A v2 schema alone does not mean every package has been scanned.
+        if (!Exists(marker)) {
+            FILE* file = nullptr;
+            if (_wfopen_s(&file, marker.c_str(), L"wbx") || std::fclose(file)) return false;
+        }
         for (auto file : {"assets.sql-wal", "assets.sql-shm", "assets.sql-journal"})
             if (Exists(root / file)) return false;
         if (!Exists(stock)) return true;
         std::error_code ec;
         return fs::copy_file(stock, path, ec);
     };
-    rebuild = !Exists(path);
-    if (rebuild && !seed()) return false;
+    const bool missing = !Exists(path);
+    rebuild = missing || Exists(marker);
+    if (missing && !seed()) return false;
     if (open()) return true;
     // 475260 recreates an incompatible schema. Keep the failed input, never replace a prior rescue copy.
     if (error != DependencyDatabase::OpenError::RecreateRequired) return false;
@@ -130,12 +144,13 @@ bool AssetStore::Open(const fs::path& prebuilt, const std::function<void()>& bef
     }
     if (name.size() >= MAX_PATH || !listener.Start(name.c_str())) return false;
     source = LoadIndex(root, prebuilt, index);
+    if (source == IndexSource::Unavailable) return false;
     havePrimary = source == IndexSource::Primary;
     bool rebuild = false;
     if (!OpenSql(prebuilt, rebuild)) return false;
     index.dependencies = &database;
     // 46D800: never discard the only readable index while generating its replacement.
-    if (source == IndexSource::Temporary && (!Unlink(backup) || !Move(temp, backup))) return false;
+    if (source == IndexSource::Temporary && !Replace(temp, backup)) return false;
     const bool recovered = !havePrimary;
     if (recovered || rebuild) {
         // 46D885 and 46DAA6 request normal repair. Only a failed BKU reaches 46DB8C.
@@ -147,6 +162,7 @@ bool AssetStore::Open(const fs::path& prebuilt, const std::function<void()>& bef
         if (beforeScan) beforeScan();
         if (!packages.Scan(rebuild) || index.records.empty()) return false;
     }
+    if (rebuild && !Unlink(cache / "assets.sql.rebuild")) return false;
     if (!recovered && !rebuild && !packages.Changed()) {
         active = true;
         return true;
@@ -159,28 +175,40 @@ bool AssetStore::Open(const fs::path& prebuilt, const std::function<void()>& bef
     return true;
 }
 
-// 46AD00: rotate the primary once on the first dirty transition, not on every edit.
+// The old primary remains readable until a complete, flushed successor exists.
 bool AssetStore::Rotate()
 {
     if (!havePrimary) return true;
     if (!PlainDirectory(root / "cache") || !PrivateFile(primary) || !Exists(primary) ||
         !PrivateFile(backup) || !PrivateFile(temp)) return false;
-    if (!Unlink(temp) || !Unlink(backup) || !Move(primary, backup)) return false;
+    const auto start = std::chrono::steady_clock::now();
+    if (!Replace(primary, backup)) return false;
+    std::fprintf(stderr, "backup us=%lld\n", std::chrono::duration_cast<std::chrono::microseconds>(
+        std::chrono::steady_clock::now() - start).count());
     havePrimary = false;
     return true;
 }
 
 bool AssetStore::WriteTemp()
 {
-    return PlainDirectory(root / "cache") && PrivateFile(temp) && Unlink(temp) && WriteIndex(temp, index);
+    if (!PlainDirectory(root / "cache") || !PrivateFile(temp)) return false;
+    const auto start = std::chrono::steady_clock::now();
+    if (!snapshot.Capture(index, Mutex())) return false;
+    const auto captured = std::chrono::steady_clock::now();
+    if (!Unlink(temp) || !snapshot.Write(temp)) return false;
+    std::error_code ec;
+    const auto bytes = fs::file_size(temp, ec);
+    if (ec) return false;
+    using Ms = std::chrono::duration<double, std::milli>;
+    std::fprintf(stderr, "snapshot ms=%.2f write ms=%.2f bytes=%llu\n", Ms(captured - start).count(),
+                 Ms(std::chrono::steady_clock::now() - captured).count(), bytes);
+    return true;
 }
 
 // 46B64E: disk publication is outside the index lock. A failed rename never bumps IPC.
 bool AssetStore::Publish()
 {
-    if (!PrivateFile(primary) || !Unlink(primary)) return false;
-    havePrimary = false;
-    if (!Move(temp, primary)) return false;
+    if (!PrivateFile(primary) || !PrivateFile(temp) || !Replace(temp, primary)) return false;
     havePrimary = true;
     return listener.Published();
 }
@@ -205,9 +233,32 @@ bool AssetStore::Close()
     return saved;
 }
 
+bool AssetStore::MarkDirty(unsigned mask)
+{
+    std::lock_guard lock(Mutex());
+    if (!active) return false;
+    if (mask & 3) snapshot.Invalidate();
+    return scheduler.MarkDirty(mask, clock);
+}
+
+bool AssetStore::MarkTablesDirty(unsigned mask)
+{
+    std::lock_guard lock(Mutex());
+    if (!active) return false;
+    return scheduler.MarkDirty(mask, clock);
+}
+
+bool AssetStore::MarkRowDirty(const AssetRecord& row, unsigned mask)
+{
+    std::lock_guard lock(Mutex());
+    if (!active) return false;
+    snapshot.Invalidate(&row - index.records.data());
+    return scheduler.MarkDirty(mask, clock);
+}
+
 bool AssetStore::PackageResult(bool success)
 {
-    if (packages.Changed() && !scheduler.MarkDirty(1, clock)) return false;
+    if (packages.Changed() && !MarkDirty(1)) return false;
     return success;
 }
 

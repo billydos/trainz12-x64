@@ -3,6 +3,7 @@
 #include "AssetIndex.h"
 #include "DependencyDatabase.h"
 #include "IndexReader.h"
+#include "IndexWriter.h"
 #include "LocalPackages.h"
 #include "SaveScheduler.h"
 #include "Transport.h"
@@ -25,6 +26,7 @@ public:
 
     // Hold this lock across queries; never hold it across a worker join or network I/O.
     std::recursive_mutex& Mutex() { return scheduler.Mutex(); }
+    std::timed_mutex& EditGate() { return snapshot.EditGate(); }
     // TrainzUtil requests a string setting even during compilation under the package lock.
     std::mutex& SettingsMutex() { return settingsMutex; }
     const AssetIndex& Index() const { return index; }
@@ -34,7 +36,9 @@ public:
     bool PrivatePath(std::string_view input, std::filesystem::path& result) const;
     bool SetKUID(std::string_view section, std::string_view key, KUID id);
     std::filesystem::path Directory(KUID id) const { return packages.Directory(id); }
-    bool MarkDirty(unsigned mask) { return active && scheduler.MarkDirty(mask, clock); }
+    bool MarkDirty(unsigned mask);
+    bool MarkTablesDirty(unsigned mask);
+    bool MarkRowDirty(const AssetRecord& row, unsigned mask);
     bool RepairStep(LocalPackages::RepairScan& scan, bool force)
     {
         return active && PackageResult(packages.Step(scan, force));
@@ -71,6 +75,7 @@ private:
     std::atomic<float> clock{0};
     bool active = false;
     bool havePrimary = false;
+    IndexSnapshot snapshot;
     SaveScheduler scheduler;
 };
 

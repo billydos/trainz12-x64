@@ -59,6 +59,7 @@ struct IndexTables {
     IndexTree settingsRoot;
     std::map<std::string, std::string, std::less<>> sections;
     std::vector<IndexArchive> archives;
+    std::map<unsigned, IndexArchive> archiveOriginals;  // Live edits are visible to clients, not to the writer.
     int64_t marker = 0;
     unsigned downloadVersion = 3;
     std::string downloadName;

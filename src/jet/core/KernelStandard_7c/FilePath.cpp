@@ -608,6 +608,14 @@ void File::Path::Make(const char* dir, const char* name)
 // "." dropped, ".." folds the previous directory (kept at the root), separators made '/'
 void File::Path::Normalize()
 {
+#if defined(_WIN64)
+    // Split the same nonempty runs without the Win32 AnsiString allocator.
+    char rest[sizeof(text)];
+    std::strcpy(rest, text);
+    std::strcpy(text, IsSep(*rest) ? "/" : "");
+    char* context = nullptr;
+    for (char* t = strtok_s(rest, "\\/", &context); t; t = strtok_s(nullptr, "\\/", &context)) {
+#else
     AnsiString rest(text);
     text[0] = 0;
     const char* const first = rest;
@@ -616,6 +624,7 @@ void File::Path::Normalize()
         AnsiString token = rest.Token("\\/");
         const char* const t = token;
         if (!t) continue;
+#endif
         if (std::strcmp(t, "..") == 0) {
             const char* r = std::strchr(text, ':');
             r = r ? r + 1 : text;
