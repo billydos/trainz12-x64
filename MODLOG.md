@@ -4545,3 +4545,24 @@ These runs do not isolate a particular DLL or implicate the new server library.
   after the fixes. Two saves completed in 256 seconds. Peak lookup latency
   in the save windows was 0.312 ms. The longest frame (643.524 ms) fell
   outside both windows; one run does not establish a frame-time improvement.
+
+## TADDaemon — U13 Win32 tester build
+
+- [TADDaemon and TADDaemonLab](notes/TADDaemon.md#offline-service-checks) share
+  the server. Release checks its name and the sibling game version before
+  opening UserData. Lab retains the fixture guard. Logs include the process
+  creation time to distinguish reused PIDs. Shared checks require matching modes.
+- `TADDaemonZip` packages the portable EXE with separate English and Russian
+  instructions. Keep the x86 runtime and stock game files outside the ZIP.
+- In the initial portable trial without the lab variable, the build passed 91 replies in each mode,
+  16 URL statuses and standalone Content Manager. With stock TNI, Trainz reached
+  the menu but returned `0xC0000005` on exit; the daemon saved and exited zero.
+  With the TNI correction both exited zero. No TNI is bundled.
+- U13 reopened a 784,709-record disposable profile after the preceding portable
+  build in a local path with spaces and Cyrillic letters. A retained log with
+  the same PID survived the next launch. Both session modes matched 91 replies
+  each and all 16 file statuses matched in the isolated service replay.
+- On a second copy, retail DLLs and clients passed the menu, standalone Content
+  Manager and an Elevated Railroad drive without saving the session. Both
+  processes exited zero after two database rotations. This does not resolve
+  the intermittent stock TNI shutdown fault.

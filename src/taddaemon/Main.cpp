@@ -6,25 +6,53 @@
 #include <cstdio>
 #include <future>
 #include <fstream>
+#include <vector>
 
 namespace {
 using namespace Trainz;
 namespace fs = std::filesystem;
 
-// Only the explicit, disposable lab tree may become a writable database owner.
-bool LabRoot(fs::path& game)
+#ifdef TAD_PORTABLE
+bool SupportedGame(const fs::path& exe)
 {
-    wchar_t image[MAX_PATH], expected[MAX_PATH];
+    if (GetFileAttributesW(exe.c_str()) & FILE_ATTRIBUTE_REPARSE_POINT) return false;
+    const DWORD size = GetFileVersionInfoSizeW(exe.c_str(), nullptr);
+    if (!size) return false;
+    std::vector<BYTE> data(size);
+    void* root = nullptr;
+    UINT bytes = 0;
+    if (!GetFileVersionInfoW(exe.c_str(), 0, size, data.data()) ||
+        !VerQueryValueW(data.data(), L"\\", &root, &bytes) || bytes < sizeof(VS_FIXEDFILEINFO)) return false;
+    const auto& version = *static_cast<const VS_FIXEDFILEINFO*>(root);
+    return version.dwSignature == VS_FFI_SIGNATURE && version.dwFileVersionMS == MAKELONG(5, 1) &&
+           version.dwFileVersionLS == MAKELONG(61388, 0);
+}
+#endif
+
+bool GameRoot(fs::path& game)
+{
+    wchar_t image[MAX_PATH];
     const DWORD size = GetModuleFileNameW(nullptr, image, MAX_PATH);
+    if (!size || size >= MAX_PATH) return false;
+    const fs::path executable(image);
+    if (_wcsicmp(executable.filename().c_str(), L"TADDaemon.exe")) return false;
+    const auto bin = executable.parent_path();
+    game = bin.parent_path();
+    if (!game.is_absolute() || game.root_name().native().size() != 2 || _wcsicmp(bin.filename().c_str(), L"bin"))
+        return false;
+    for (auto p = executable; p != p.root_path(); p = p.parent_path())
+        if (GetFileAttributesW(p.c_str()) & FILE_ATTRIBUTE_REPARSE_POINT) return false;
+#ifdef TAD_PORTABLE
+    if (!SupportedGame(bin / "trainz.exe")) return false;
+#else
+    wchar_t expected[MAX_PATH];
     const DWORD length = GetEnvironmentVariableW(L"TRAINZ_TAD_LAB", expected, MAX_PATH);
-    if (!size || size >= MAX_PATH || !length || length >= MAX_PATH) return false;
-    game = fs::path(image).parent_path().parent_path();
-    if (!game.is_absolute() || game.root_name().native().size() != 2 || _wcsicmp(expected, game.c_str()) ||
+    if (!length || length >= MAX_PATH || _wcsicmp(expected, game.c_str()) ||
         game.filename() != "game" || game.parent_path().filename() != "game61388" ||
         game.parent_path().parent_path().filename() != ".scratch") return false;
-    for (fs::path p = image; p != p.root_path(); p = p.parent_path())
-        if (GetFileAttributesW(p.c_str()) & FILE_ATTRIBUTE_REPARSE_POINT) return false;
-    return !(GetFileAttributesW((game / "prebuilt").c_str()) & FILE_ATTRIBUTE_REPARSE_POINT);
+#endif
+    const auto flags = GetFileAttributesW((game / "prebuilt").c_str());
+    return (flags & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) == FILE_ATTRIBUTE_DIRECTORY;
 }
 
 HANDLE StartUtil(const fs::path& game, std::wstring arguments, const fs::path& cwd, int hostShow = -1)
@@ -162,8 +190,13 @@ void Serve(AssetStore& store, RpcServer& server)
 int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
 {
     fs::path game;
-    if (!LabRoot(game)) return 2;
-    const auto log = game / "bin" / ("tad-" + std::to_string(GetCurrentProcessId()) + ".log");
+    if (!GameRoot(game)) return 2;
+    // PIDs are reused. Keep exclusive creation and identify this run to the lab.
+    FILETIME created, exited, kernel, user;
+    if (!GetProcessTimes(GetCurrentProcess(), &created, &exited, &kernel, &user)) return 3;
+    const auto start = (uint64_t(created.dwHighDateTime) << 32) | created.dwLowDateTime;
+    const auto log = game / "bin" / ("tad-" + std::to_string(GetCurrentProcessId()) +
+                                     "-" + std::to_string(start) + ".log");
     FILE* file;
     if (_wfreopen_s(&file, log.c_str(), L"wx", stderr)) return 3;
     std::setvbuf(file, nullptr, _IONBF, 0);

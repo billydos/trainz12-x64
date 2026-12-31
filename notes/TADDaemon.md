@@ -266,7 +266,7 @@ cmake -S src -B build32-all -A Win32 -DIMPLIB=<jet-import-directory>
 cmake --build build32-all --config Release --target diff_stream diff_transport diff_rpc
 cmake --build build32-all --config Release --target diff_index diff_tables diff_dependencies diff_state diff_filters
 cmake --build build32-all --config Release --target diff_config diff_script diff_packages diff_writer diff_scheduler diff_store
-cmake --build build32-all --config Release --target diff_info diff_index_tasks diff_tasks diff_downloads diff_archives diff_services TADDaemon
+cmake --build build32-all --config Release --target diff_info diff_index_tasks diff_tasks diff_downloads diff_archives diff_services TADDaemonLab
 ```
 
 In an isolated directory stage retail `KernelStandard_7c.dll`, `ijl10.dll` and the
@@ -443,6 +443,29 @@ stock crash parity.
 
 ### Offline service checks
 
+**U13 — Win32 builds.** With the default SQLite configuration, run
+`cmake --build build32-all --config Release --target TADDaemonZip TADDaemonLab`.
+Both executables share the same server:
+
+- `Release/TADDaemon.exe` checks its own name, `bin` and the adjacent `trainz.exe`
+  file version (1.5.0.61388). It requires neither the lab path nor its environment.
+  `Release/TADDaemon-61388-Win32-Release.zip` contains only that EXE and separate
+  Russian and English README and Markdown files. Use `-Portable -DaemonHash $hash`
+  for this build in the lab, on **both** clients of a shared run.
+- `lab/Release/TADDaemon.exe` requires `TRAINZ_TAD_LAB` matching its own
+  `.scratch/game61388/game` root. Use `-DaemonHash $hash` without `-Portable`.
+  The launcher records the mode and rejects mismatched `-JoinRun` requests.
+
+On a tester's machine, install the current Microsoft Visual C++ Redistributable
+**x86**, even on x64 Windows. Close all Trainz processes, back up the original
+EXE outside a **disposable offline copy**, replace only `bin/TADDaemon.exe`
+there and launch the copy's Trainz or Content Manager from the game root.
+Keep the matching game DLLs, TrainzUtil, prebuilt data and private UserData.
+Use a short local path representable in the Windows ANSI code page. Both `bin`
+and `UserData` must be writable. Each launch creates `bin/tad-<PID>-<creation FILETIME>.log`.
+No repository, PowerShell or debugger is needed. The version check cannot tell
+a copy from a live installation. Never use a real profile or copy test data back.
+
 Run the six additional `diff_*` programs above with no arguments in the same isolated
 Win32 fixture. `diff_downloads` uses a local gzip listing and a synthetic CDP, not an
 account. Export one self-authored, script-free library containing `config.txt`
@@ -455,15 +478,14 @@ product-key operations (131–133). Command 271 checks the shipped precompiled
 Use the [lab runbook](agents/cutover.md#repeatable-game-checks), including the **newly
 built** window helper. Park the old lab files outside `game`, stage a disposable full
 profile and the new Win32 `bin/TADDaemon.exe`, and pass the SHA-256 of the **build
-output** to the launcher. Never stage it in the installed game. The executable requires
-`TRAINZ_TAD_LAB` matching its own `.scratch/game61388/game` root. The launcher sets this
-only in the hash-checked mode. Its log contains command metadata, not request payloads.
+output** to the launcher. Never stage it in the installed game. The examples below
+use the guarded build. Its log contains command metadata, not request payloads.
 Keep the hash-checked build 61388 `bin/TrainzUtil.exe` in place. The service uses
 it for `tadcommandhost` and `compile`, not as a substitute database server. For
 shutdown checks use retail DX9 with the [local TNI allocator correction](../MODLOG.md#trainznativeinterface-keep-the-static-sentinel-on-the-vc80-heap).
 
 ```powershell
-$hash = (Get-FileHash build32-all/Release/TADDaemon.exe).Hash
+$hash = (Get-FileHash build32-all/lab/Release/TADDaemon.exe).Hash
 ./tools/trainz_lab.ps1 -Run game-only -DaemonHash $hash
 ./tools/trainz_lab.ps1 -Run manager-only -DaemonHash $hash -Manager
 ./tools/trainz_lab.ps1 -Run shared-game -DaemonHash $hash
@@ -735,3 +757,4 @@ client/service as an oracle. Do not count registration labels as implemented com
 | U10 | Remaining tasks and queues | Cover outstanding dispatch entries and offline download/commit lifecycle without live accounts. |
 | U11 | Standalone service cutover | No stock executable dependency. Game and retail Content Manager independently and together; reopen both ways. |
 | U12 | [Periodic persistence](#u12-periodic-persistence) | Win32 lab qualification, independent SQLite control, x64 storage checks and [audit fixes](#independent-audit-fixes-and-verification). |
+| U13 | [Standalone release qualification](../PORT_PLAN.md#u13-standalone-release-qualification) | Separate Release and Lab, relocation, repeated startup, upgrade, shared clients, Driver and packaged Win32 checks. |

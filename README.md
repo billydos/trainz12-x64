@@ -11,9 +11,9 @@ and the original 32-bit Content Manager must agree on installed assets, dependen
 validation results, even after a database repair or an interrupted save.
 
 The [daemon roadmap](PORT_PLAN.md#taddaemon-and-the-game-client) starts with the **unmodified**
-Win32 service, including periodic saves. Then we will reproduce the [freeze experiment](notes/REPORT_TADDaemon_patch_EN.md)
-in source and keep the game responsive **without giving up periodic saves**. A newer SQLite
-will be tested separately, with the original database and clients.
+Win32 service. The experimental replacement keeps periodic saves and uses SQLite 3.55.0.
+The [Win32 tester ZIP](notes/TADDaemon.md#offline-service-checks) needs the x86 Visual C++
+Redistributable and a disposable copy of build 61388, not the lab launcher.
 See the [daemon notes](notes/TADDaemon.md) for shared code, request paths, database
 formats, [snapshot checks](notes/TADDaemon.md#snapshot-checks) and [private write and recovery tests](notes/TADDaemon.md#private-profile-checks).
 
@@ -118,8 +118,7 @@ Local exports measure ownership, not behavioral parity. The Win32 DirectX 9 and 
   `notes/data/*.py` and `notes/ghidra/*.java` are the scripts behind it (their data dumps are not included).
 - `src/common/`: shared KUID and stream codecs, command IDs and local transport (`trainz_common.lib`).
 - `src/trainz/`: game code, currently the RPC client (`trainz_client.lib`).
-- `src/taddaemon/`: asset index, local packages, dependency database, filters, persistence and RPC (`taddaemon_server.lib`). [Win32 fixtures](notes/TADDaemon.md#win32-fixture) only, not a replacement executable.
-  The game and daemon are separate processes. Neither replacement EXE is built yet.
+- `src/taddaemon/`: asset index, local packages, dependency database, filters, persistence and RPC (`taddaemon_server.lib`). The experimental Win32 service runs separately from the original game. See [offline builds](notes/TADDaemon.md#offline-service-checks).
 - 🧩 `src/jet/`: the rewritten Jet modules and their tests (CMake), one folder per group from the table above:
   - ⚙️ `core/`: `Kernel_7c`, `KernelStandard_7c`, `KernelResource_7c`, `KernelResources_7c`.
   - 🎮 `input/`: `InputSystem_7c`, `InputWin32_7c`, `InputDirectX_7c`.
@@ -147,7 +146,7 @@ with `pefile`, and an installed Trainz 2012 (build 61388). `KernelStandard_7c` n
 `x86-windows-static-md`. The combined Win32 build (`-S src`) also needs zlib (`zs.lib`) from
 that triplet and fetches the pinned SQLite 3.55.0 amalgamation. For the 3.7.10 control
 use `-DTAD_REFERENCE_SQLITE=ON`; see [offline configuration](notes/TADDaemon.md#snapshot-checks). The experimental
-[TADDaemon executable](notes/TADDaemon.md#offline-service-checks) is for disposable lab copies only.
+[TADDaemon executables](notes/TADDaemon.md#offline-service-checks) are for disposable copies only.
 
 Pass local paths to CMake on the first configure with `-DNAME=path`. Set `EXPORTS` and `IMPLIB` to the
 directories generated from your game files by `tools/dump_exports.py` and `tools/gen_implib.py`, and `VCPKG_X86`

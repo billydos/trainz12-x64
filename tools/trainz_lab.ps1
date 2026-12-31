@@ -11,6 +11,7 @@ param(
     [Parameter(ParameterSetName='Start')][string]$PresentMon,
     [Parameter(ParameterSetName='Start')][switch]$Manager,
     [Parameter(ParameterSetName='Start')][switch]$ProbeDaemon,
+    [Parameter(ParameterSetName='Start')][switch]$Portable,
     [Parameter(ParameterSetName='Start')][ValidatePattern('^[a-zA-Z0-9_-]{1,60}$')][string]$JoinRun,
     [Parameter(ParameterSetName='Start')][ValidatePattern('^[0-9a-fA-F]{64}$')][string]$DaemonHash,
     [Parameter(Mandatory, ParameterSetName='Frame')]
@@ -66,12 +67,22 @@ if ($PSCmdlet.ParameterSetName -in 'Frame','Close') {
     return
 }
 
+if ($Portable -and !$DaemonHash) { throw 'Portable checks require -DaemonHash' }
+if ($ProbeDaemon -and (!$DaemonHash -or $Manager -or $JoinRun -or $PresentMon)) {
+    throw 'ProbeDaemon requires Run and DaemonHash without Manager, JoinRun or PresentMon'
+}
+
+function Get-DaemonLog($Process) {
+    return "$bin\tad-$($Process.Id)-$($Process.StartTime.ToFileTimeUtc()).log"
+}
+
 function Assert-Idle {
-    $running = @(Get-Process trainz,TADDaemon,Launcher,CMP,ContentManager,TrainzUtil -ErrorAction SilentlyContinue)
+    $running = @(Get-Process trainz,TADDaemon,Launcher,CMP,ContentManager,TrainzUtil,XCrashReport -ErrorAction SilentlyContinue)
     if ($JoinRun) {
         if (!$Manager -or !$DaemonHash) { throw 'JoinRun requires Manager and DaemonHash' }
         Assert-Local "$lab\run-$JoinRun"
         $other = Get-Content -LiteralPath "$lab\run-$JoinRun\start.json" -Raw | ConvertFrom-Json
+        if ($other.portable -ne [bool]$Portable) { throw 'JoinRun requires the same daemon mode' }
         $client = Get-Process -Id $other.pid
         $db = Get-Process TADDaemon
         if ($running.Count -ne 2 -or $client.Path -ne "$bin\trainz.exe" -or
@@ -242,19 +253,22 @@ if (!(Test-Path $ps32)) { throw 'Expected Win32 PowerShell for module inspection
 if ($PresentMon) { $PresentMon = (Get-Item -LiteralPath $PresentMon).FullName }
 $arguments = @('-windowed','-Width=1280','-Height=800')
 if ($Backend -eq 'DirectX9') { $arguments += '-Render=DirectX9' }
-New-Item -ItemType Directory -Path $out | Out-Null
 Assert-Idle
+New-Item -ItemType Directory -Path $out | Out-Null
 $started = [DateTime]::UtcNow
-if ($DaemonHash) { $env:TRAINZ_TAD_LAB = $game }
+if ($Portable) {
+    $env:TRAINZ_TAD_LAB = $null
+} elseif ($DaemonHash) {
+    $env:TRAINZ_TAD_LAB = $game
+}
 if ($ProbeDaemon) {
-    if (!$DaemonHash -or $Manager -or $JoinRun -or $PresentMon) { throw 'ProbeDaemon requires only Run and DaemonHash' }
     $service = "$bin\TADDaemon.exe"
     $daemon = Start-Process $service -WorkingDirectory $bin -PassThru
+    $log = Get-DaemonLog $daemon
     try {
         "TADDaemon PID=$($daemon.Id)"
         $modules = Save-Modules $daemon $sharedModules
         $daemon.WaitForExit()
-        $log = "$bin\tad-$($daemon.Id).log"
         Assert-Local $log
         Copy-Item $log "$out\TADDaemon.log"
         if (!$modules -or $daemon.ExitCode -ne 0 -or (Get-Content $log -Tail 1) -ne 'database closed') {
@@ -273,6 +287,7 @@ if ($Manager) {
 $record = [ordered]@{
     pid = $trainz.Id; created = $trainz.StartTime.ToFileTimeUtc().ToString()
     manager = [bool]$Manager
+    portable = [bool]$Portable
     startedUtc = $started.ToString('o'); arguments = $arguments; expectedBackend = $Backend
     presentMon = $PresentMon; sha256 = $hashes
 }
@@ -294,6 +309,7 @@ try {
             $daemon = Get-Process TADDaemon -ErrorAction SilentlyContinue | Where-Object Path -eq "$bin\TADDaemon.exe" | Select-Object -First 1
             if ($daemon) {
                 [void]$daemon.Handle
+                if ($DaemonHash) { $log = Get-DaemonLog $daemon }
                 "TADDaemon PID=$($daemon.Id)"
             }
         }
@@ -332,7 +348,6 @@ if ($daemon) {
     $daemon.WaitForExit()
     $result.daemonExit = $daemon.ExitCode
     if ($DaemonHash) {
-        $log = "$bin\tad-$($daemon.Id).log"
         Assert-Local $log
         Copy-Item -LiteralPath $log -Destination "$out\TADDaemon.log"
         $result.daemonEnd = [bool](Select-String -Path $log -Pattern '^ready port=\d+ records=[1-9]\d*$' -Quiet) -and

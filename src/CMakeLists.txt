@@ -54,8 +54,23 @@ target_link_libraries(taddaemon_server PUBLIC trainz_common)
 target_link_libraries(taddaemon_server PRIVATE tad_sqlite "${VCPKG_X86}/lib/zs.lib")
 
 add_executable(TADDaemon WIN32 taddaemon/Main.cpp)
-target_link_libraries(TADDaemon PRIVATE taddaemon_server)
-target_link_options(TADDaemon PRIVATE /LARGEADDRESSAWARE)
+target_compile_definitions(TADDaemon PRIVATE TAD_PORTABLE)
+target_link_libraries(TADDaemon PRIVATE version)
+add_executable(TADDaemonLab WIN32 EXCLUDE_FROM_ALL taddaemon/Main.cpp)
+set_target_properties(TADDaemonLab PROPERTIES OUTPUT_NAME TADDaemon
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/lab")
+foreach(daemon IN ITEMS TADDaemon TADDaemonLab)
+    target_link_libraries(${daemon} PRIVATE taddaemon_server)
+    target_link_options(${daemon} PRIVATE /LARGEADDRESSAWARE)
+endforeach()
+
+if(NOT TAD_REFERENCE_SQLITE)
+    add_custom_target(TADDaemonZip
+        COMMAND python -I "${CMAKE_CURRENT_SOURCE_DIR}/../tools/package_taddaemon.py"
+            "$<TARGET_FILE:TADDaemon>" "$<CONFIG>"
+        DEPENDS TADDaemon
+        VERBATIM)
+endif()
 
 foreach(test IN ITEMS index tables dependencies state filters config packages script writer scheduler store
                       info index_tasks archives tasks downloads services)
