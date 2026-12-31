@@ -72,8 +72,9 @@ at 200% a 3840 × 2160 window should lay out the UI at 1920 × 1080 without redu
 ## Status (2026-12-31)
 - Phase 0: done. Phase 1: trainz.exe 65.6% of functions named, 850 TrainzScript natives mapped, Jet SDK 1.0
   headers available as a naming reference.
-- Phase 1, [TADDaemon inventory](MODLOG.md#taddaemon-build-61388-inventory): 13,599 non-thunk
-  functions, 240 RTTI names and 746 imports. No implementation credit for analysis or the patch.
+- Phase 1, [TADDaemon U0](notes/TADDaemon.md): 13,648 non-thunk functions including
+  49 recovered callbacks, 148 registered commands and three stock reference cases.
+  No implementation credit for analysis or the patch.
 - Phase 2, Kernel_7c: **done, 256/256 exports ours**, verified by differential probes and in game (Version,
   UId, FastDynamicArray, plugin system, LZSS/BlowFish, main loop, EditItem block). The game reaches the menu
   with the original Kernel_7c removed, JetLog identical to the baseline.
@@ -287,6 +288,8 @@ When export ownership changes, also pass `--exports DIR` with the full set of Je
        Preserve shared data imports and the separate-process [controller tests](notes/Debug.md).
 9. Reconstruct the [Win32 asset service and game client](#taddaemon-and-the-game-client)
    against **unmodified** build 61388. Include periodic writes and recovery.
+   Follow the [reconstruction units](notes/TADDaemon.md#reconstruction-units), starting
+   with the shared stream and KUID codec (U1).
 10. Remove database stalls in source after parity. Qualify a newer SQLite separately.
 11. Continue trainz.exe subsystems through the loader DLL: GS compiler/VM, physics, world.
 
@@ -298,6 +301,8 @@ The [English investigation report](notes/REPORT_TADDaemon_patch_EN.md) describes
 periodic writes eliminated gaps over 600 ms in one nine-minute run, but left unsaved
 metadata at risk until shutdown. The [lab daemon](notes/agents/cutover.md#in-game-checks-build-61388)
 has that patch. It is a diagnostic control, not the reference or the proposed fix.
+The original [writer already runs on a worker](notes/TADDaemon.md#write-scheduling-and-contention).
+Trace the index critical section and the client's receive gate before changing scheduling.
 
 ### 9. Rebuild the service before changing it
 

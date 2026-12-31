@@ -5,11 +5,10 @@
 > The [reconstruction plan](../PORT_PLAN.md#taddaemon-and-the-game-client) starts
 > with the unmodified executable. Never patch an installation or use a real profile.
 >
-> The timings below belong to the original investigation. The proposed RPC wait,
-> attribution of `.tdx` writes to SQLite and crash guarantees are hypotheses to test.
-> In our isolated copy, `UserData/assets.sql` has a SQLite header; `UserData/assets.tdx`
-> and `UserData/cache/assets.bku` share a different header. Do not assume that a SQL
-> transaction protects those files. See the [build inventory](../MODLOG.md#taddaemon-build-61388-inventory).
+> The timings below belong to the original investigation. [Stock-code analysis](TADDaemon.md#write-scheduling-and-contention)
+> found a separate binary TDX writer on a worker thread, not a SQLite transaction.
+> Shutdown can use the patched worker too; a separate dirty-close path still writes.
+> The RPC wait and crash guarantees below are not established by the experiment.
 
 **Target version:** Trainz Simulator 12, build **61388** (the last official one)
 **Patched file:** `bin\TADDaemon.exe` (2,269,184 bytes)

@@ -14,6 +14,8 @@ The [daemon roadmap](PORT_PLAN.md#taddaemon-and-the-game-client) starts with the
 Win32 service, including periodic saves. Then we will reproduce the [freeze experiment](notes/REPORT_TADDaemon_patch_EN.md)
 in source and keep the game responsive **without giving up periodic saves**. A newer SQLite
 will be tested separately, with the original database and clients.
+See the [U0 architecture map](notes/TADDaemon.md) for the shared code, request paths,
+database formats, stock recovery checks and next reconstruction units.
 
 🔒 This repository holds **only our own work**. It contains no game files, no original DLLs, no decompiled code and
 no Jet SDK files. The modules in `src/jet/` are a clean C++ rewrite made by studying the game's binaries. You need
@@ -37,7 +39,7 @@ https://discord.gg/DmqMJGtCZ
 Measured by code size: a finished module counts whole, a partial one by the code behind the exports that are already ours (`tools/progress.py`, 2026-12-31).
 
 ```
-🌍 Whole project      ███████░░░░░░░░░░░░░░░░░░░░░░░  23.7 %   7,104 KB left of 9,312
+🌍 Whole project      ███████░░░░░░░░░░░░░░░░░░░░░░░  23.7 %   7,123 KB left of 9,331
 
 🧩 Jet engine         ██████████████████████████████ 100.0 %       0 KB left of 2,208  19/19 modules
   🔧 Engine core      ██████████████████████████████ 100.0 %       0 KB left of   378  4/4 modules
@@ -47,7 +49,7 @@ Measured by code size: a finished module counts whole, a partial one by the code
   🐞 Debug            ██████████████████████████████ 100.0 %       0 KB left of    18  2/2 modules
 
 🚂 Game               ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░   0.0 %   5,434 KB left of 5,434  0/2 modules
-💾 TADDaemon          ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░   0.0 %   1,593 KB left of 1,593  0/1 modules
+💾 TADDaemon          ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░   0.0 %   1,612 KB left of 1,612  0/1 modules
 💤 Not seen loaded    ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░   0.0 %      76 KB left of    76  0/2 modules
 ```
 
@@ -98,7 +100,7 @@ Plan steps finished: 10 of 13 (`PORT_PLAN.md`). After the 32-bit replacement com
 | trainz.exe | 5,411 KB | 45,438 | - | ⬜ not started |
 | trainznativeinterface.dll | 23 KB | 369 | - | ⬜ not started |
 | 💾 **TADDaemon** | | | | |
-| TADDaemon.exe | 1,593 KB | 13,599 | - | ⬜ not started |
+| TADDaemon.exe | 1,612 KB | 13,648 | - | ⬜ not started |
 | 💤 **Not seen loaded** | | | | |
 | Lexer_7c | 18 KB | 233 | 0/185 | ⬜ not started |
 | DSMoviePlayer_7c | 58 KB | 728 | 0/1 | ⬜ not started |

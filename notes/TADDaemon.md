@@ -1,0 +1,274 @@
+# TADDaemon — build 61388
+
+## U0 — architecture and reference cases
+
+**Analysis only.** Use the [stock Win32 executable](../MODLOG.md#taddaemon-build-61388-inventory),
+not the [historical experiment](REPORT_TADDaemon_patch_EN.md). Addresses below are original
+PE VAs in hex, image base `400000`; G = `trainz.exe`, otherwise `TADDaemon.exe`.
+Command IDs, slot numbers and file versions are decimal. Names on stripped functions describe
+observed roles, not recovered source names.
+
+The main finding is a shared critical section, not a missing background thread. The stock
+service can serialize the entire asset index while a KUID request needs the same lock.
+The [wait path](#write-scheduling-and-contention) is a testable explanation for a hitch,
+not a measurement of Driver's frame thread.
+
+### Inventory and reproducibility
+
+Ghidra 12.2, default PE analysis, [function stats](../ghidra_scripts/ExportFunctionStats.java),
+[call/data references](ghidra/ClassGraph.java) and [assembly](../ghidra_scripts/DumpAllAsm.java).
+Keep projects, exports, snapshots and logs in ignored storage. The default map misses callbacks.
+In `4664E0`, follow the wrapper registered at `4677D0` and the handler pointer passed to each
+of the 148 calls to `4735A0` (including ID 0 held in a register). Collect direct thread entry
+arguments to `Jet::Thread` too. Run [CreateFunctionsAt](../ghidra_scripts/CreateFunctionsAt.java)
+on missing entries before exporting again. For this build that adds 41 handlers plus `4677D0`,
+`46B810`, `46B8A0`, `472D60`, `47F6F0`, `49B240`, `4A2960`, `4D0070`. All 148 distinct
+handlers now have bodies. The old 13,599 non-thunk entries retained their sizes.
+
+| Expanded map, by entry VA | Bodies | Bytes |
+|---|---:|---:|
+| `Unwind@`, `Catch@`, `Catch_All@` | 7,557 | 84,532 |
+| SQLite candidate block `[4E27F0,5422A6)` | 1,071 | 353,822 |
+| CRT/compiler support candidates `[5422A6,5437C0)` excluding thunks | 33 | 2,645 |
+| Remaining application, shared code and unclassified helpers | 4,987 | 1,209,768 |
+| **All non-thunks** | **13,648** | **1,650,767** |
+
+The bands are triage, not source ownership. The SQLite block has ten distinct targets of
+incoming resolved calls from outside the block. The version getters at `4EE6B0/C0/D0` return
+3.7.10, the matching source ID and 3007010. `4E27F0` indexes `TEMP_STORE=1`, `THREADSAFE=1`;
+this is not a complete compiler command. The CRT area includes `__alloca_probe`, arithmetic,
+exception helpers, startup and imports, not a second application. Keep `CXSQLiteDatabase`
+and Trainz's queries **outside** the SQLite replacement. Recheck boundaries against upstream
+source; e.g. the three tiny getters were not even functions in the default map.
+
+The expanded graph has 31,200 call rows, 14,155 external-call rows and 13 tail rows;
+21,251 distinct ordered pairs ending at local non-thunk bodies. These are resolved static
+references, not observed traffic or all possible virtual targets. In particular a callback
+pointer is not a direct call edge. The original IAT-only census counts a different subset.
+
+### Class and dispatch map
+
+Read 32-bit MSVC complete object locators immediately before the address points. Walk the
+base-class arrays by subtree size to select direct parents; retain secondary address points
+and `this` offsets. Cross-check [DumpVtables](../ghidra_scripts/DumpVtables.java) against
+consecutive pointers into `.text`: interior `vftable[n]` labels truncate some script listings.
+240 type descriptors, 196 owners with tables, 213 address points and 214 direct base entries.
+The contiguous runs have **1,261 candidate slots / 735 distinct targets**, including thunks,
+shared destructors and purecall. All targets have entries. These are not 1,261 named methods.
+
+| Type | Direct base | Address point / slots | Anchor |
+|---|---|---|---|
+| `AssetIndex` | `TrainzLockerHost<KUID>` | `5CBE54` / 1 | Global `628D00`, construction `44C640`, teardown `44B9B0` |
+| `TADArchiveTable` | `TADArchiveTableBase` | `5CBBC8` / 1 | Shares `445EA0` with base `5CBBC0` |
+| `TADRPCServerConnection` | `Jet::Thread` | `5CD4C4` / 5 | `472D70` installs the table, `472D60` enters `472540` |
+| `TADTaskThread` | `Jet::Thread` | `5D083C` / 7 | Slot 5 `4B14C0` becomes `475BE0` in `TADTaskRepairDatabase` (`5CDA8C`); both use `4B1430` at slot 6 |
+| `TADFilterElement` | none in RTTI | `5CEDB0` / 8 | Bool, Int, String, Timestamp, Group and AssetID subclasses |
+| `TStream` | `CXNonCopyable` | `5CBBD4` / 8 | `TBuffer` `5DC64C` / 9, `TFile` `5DC750` / 8 |
+| `CXSQLiteDatabase::Statement` | none in RTTI | `5F00B8` / 2 | Shared statement lifetime, not a SQLite engine class |
+
+Do not infer a table from a log label such as `TADServerTransaction`. For a real multiple
+inheritance example, `DNValue` has `DynamicReferenceCount` and `CXMessageTarget` bases,
+with address points at `5DC2EC` and `5DC348` for offsets 0 and 8.
+
+### Shared code across the three executables
+
+Use the same archive (SHA-256 prefixes: game `4dfaaca5bd60ddf5`, Content Manager
+`e25a34dac1667b4d`). Compare default maps. Keep non-thunk, non-overlapping `.text` windows
+of at least 64 bytes and 16 complete instructions, no `INT3`, ending in RET or JMP.
+Check branch targets against instruction boundaries. Require uniqueness per image. For
+candidate matches normalize external rel32 calls/jumps and absolute in-image operands
+while preserving repeated targets, section roles and internal branches. Normalized equality
+alone does not establish equivalent callees, layouts or semantics.
+
+| Intersection with daemon | Exact bytes | Including normalized candidates | Shared RTTI names |
+|---|---:|---:|---:|
+| Game | 62 | 499 | 194 |
+| Content Manager | 93 | 618 | 196 |
+| Both clients | 56 | 464 | 190 |
+
+The three-way candidates cover 87,272 daemon bytes. Of these, 61 triples independently
+match a class and virtual slot; 56 have identical bytes (6,576 bytes). These tests overlap.
+`AssetIndex` and `TADRPCServerConnection` are among 40 RTTI names found only in the daemon.
+Start with these anchors (VA order: daemon / game / manager):
+
+| Anchor | VAs | Evidence |
+|---|---|---|
+| `TADFilterElementBool` slot 4 | `4A7710 / 825010 / 544390` | 69 identical bytes |
+| `TADFilterElementInt` slot 4 | `4A7760 / 824E80 / 544200` | 257 identical bytes |
+| `TADFilterElementString` slot 1 | `4A5F30 / 824820 / 543B40` | Normalized; matching filter keys |
+| `TFile` slot 6 | `57D3B0 / 8BE530 / 59C950` | 134 identical bytes |
+| KUID text parser candidate | `585330 / 8CEC70 / 5A6120` | Normalized; test malformed input separately |
+
+Do not factor out a common library until differential tests on both sides agree. The
+manager is a compatibility witness, not a third reconstruction target.
+
+### Process and RPC
+
+`542EE8` → CRT `542C90` → application `4664E0`. The game can launch the daemon as a child.
+`472AD0` creates an IPv4 listener via `590DF0` and publishes its assigned port through
+`5702A0`. TrainzIPC (`570650`, `G:80C470`) uses a mutex and 0x24 bytes of shared memory
+associated with the `assets.tdx` path and `-ipc2`; owner PID at `+04`, port at `+20`.
+`G:831D80` reads the port and connects to loopback. We observed one such client/server
+pair and a wildcard listener on the assigned port in trial A. This is not a fixed port.
+The following protocol map is static, not a packet capture.
+
+1. **Session.** `G:831EAA` / `472588`: little-endian words for signature, protocol value,
+   build, flag and root path byte count, then path bytes **without** a NUL. The server
+   checks signature, build 61388, length below `0x104` and path equality. A nonzero flag
+   contributes to client count `629140`. The per-connection ID is not a Windows PID.
+2. **Request.** `G:8321B0` writes three 32-bit words: **command, transaction ID, payload
+   byte count**, then payload. ID zero is one-way. The server transaction `472FB0` is a
+   0x44-byte object, not the wire format: queued flag at `+00`, connection ID `+04`,
+   transaction ID `+08`, command `+0C`, buffers `+10/+28`, time `+40`.
+3. **Dispatch.** After registration `467638` opens the gate. `473410` invokes `4730C0`
+   directly or queues `473230` (0, 140 and 141 take a distinct queue argument).
+   `473810` looks up the sparse registry `629170`; `4737B0` → `4677D0` invokes the handler.
+   Unknown command: log and return without reply. Handler failure: close the connection.
+4. **Reply.** `4720F0` sends type, transaction ID, payload length and body. Notifications
+   use a separate type and notification ID (`471C60`). `G:831C50` reads the reply ID,
+   closes the receive gate and signals the transaction through `G:820A60`. The **waiting
+   caller** reads length/body at `G:832609/8326A5`, reopening the gate at `G:8327AD`.
+   Include that wait and the gate in timing traces, not just socket receive time.
+5. **Disconnect.** `G:831610` writes one word (1) and closes, not a complete command.
+   `G:8204C0` wakes waiters on failure. `47286B` removes the client; `4732F0` clears
+   pending work for its connection ID. Do not assume it cancels a running handler.
+
+Two paired paths for the first differential fixtures:
+
+- **22, KUID lookup:** `G:83B5E0` → `45B900` → `4B6DD0` → `44E6F0` → `44E380`.
+  `455010` looks up the exact triple in the `+8C` index. Miss: sentinel `(-1,-1,127)`
+  at `627234`. Hit: check the mapping at `+68` for the KUID at record `+18`; do not
+  conflate this with selecting the latest revision. Compare 26 and 27 separately.
+  Exactly eight bytes each way. `5858F0` / `585970` write/read the asset number, then
+  `(author & 0x1FFFFFF) | (revision << 25)` with signed 25-bit author on read. Compare
+  `G:8CEDE0` / `G:8CEE60` and SQL conversion `584F30`.
+- **102, setting read:** `G:9D6100` → `45BFA0` → `4B31A0` → `449980`. Two PStrings in,
+  one out. Startup uses `internet` and `language`. Nonempty PStrings include the NUL
+  in both the 32-bit length and payload; null uses zero. Both handlers check input
+  exhaustion. The slow-transaction log named 102 on each run, not necessarily a disk wait.
+
+At idle `465D74` checks for over 10,000 ms without counted clients; a separate branch
+handles one remaining client. Shutdown closes command hosts, flushes the database,
+closes RPC and network connections, suspends workers, then closes the database.
+`45B850` calls `46C240`, which waits for a writer and can save
+  dirty state synchronously. Wait for daemon exit even when the game has already closed.
+
+### Three files, two storage mechanisms
+
+Paths relative to the copied `UserData`. `46DBB0` calls the index loader `46D800` and
+SQL setup `4751F0`. Check both results on reopen; a valid SQL file is not proof of a valid
+index or backup.
+
+| Path | Contract established for this build |
+|---|---|
+| `assets.tdx` | Main binary index. `44D9A0` opens it; `44CC90` parses the stream. `44B260` wraps writer `44AC20`. |
+| `cache/assets.tdx` | Temporary index path during replacement, not the normal live index. Inspect interrupted saves separately. |
+| `cache/assets.bku` | Previous generation in the TDX format. Startup `46D800` can use it when the live file is unavailable. Not an SQL backup. |
+| `assets.sql` | SQLite dependency database. Wrapper setup `590320` / `5906A0`, schema logic `474340`. Sidecars `-wal` and `-shm` observed while running. |
+
+**TDX.** The first three little-endian 32-bit words are magic `CEEBA2DB`, version 50 and
+file size in bytes (backfilled). Check the length against the file, not just the signature.
+`44CC90` checks the magic at `44CD8F` and size at `44CDA6`. Its version dispatch includes
+20–50 except 37 (`44D97C`); table membership is not proof of full compatibility. Above
+version 33 there is a stream-wrapper word at `+0C`. For v50 the first **logical** word
+after it is the nonzero record count, not a raw field to read out of the wrapped file.
+
+`4588C0` writes and `458320` reads variable records. The in-memory size `0x78` is not
+a disk stride. In order, with hex offsets referring to **object fields**:
+
+1. KUID, strings at `6C,50,70,74,4C,5C,60,64,68`, then KUID at `18`.
+2. 26 flag bytes, u32 at `0C`, float build at `14`, byte at `2E`, three u64s at `30,38,40`.
+3. Strings at `48,54`, u32 at `10`, then bit zero of `25` as a byte (new in v50).
+
+Two mapping tables follow (`443DA0` / `4442C0`): version 1, KUID triples, sentinel.
+Later sections include state `+C0`, build 61388 and a counted KUID list. Do not write
+files from this partial map; intermediate sections and wrapper semantics need paired traces.
+
+**Recovery.** With fallback enabled, `46D800` can try the **temporary index first**, then
+the BKU. A valid temporary file can replace the backup. Successful recovery reconciles edits,
+sorts and writes a new primary. If neither works, the `46AF50` prebuilt fallback can
+replace the working SQL file too. Test only with disposable copies.
+
+**SQL.** Quiescent lab snapshot: `TADDatabaseVersion(Version)` has one row, 2.
+`Dependencies(Parent BIGINT, Dependency BIGINT, DependencyBase BIGINT)` has an index on
+each column, no triggers or views. The schema path includes an `ALTER TABLE` for
+`DependencyBase`; this version is neither TDX version 50 nor the SQLite version. There is
+no evidence here for a transaction spanning the binary index and SQLite. Inspect only
+closed snapshots and retain any journal sidecars with their database.
+`474780` replaces one parent's edges using a savepoint. `474AF0`, `474CB0` and `474E70`
+query forward, reverse and base-plus-revision-range dependencies. `4751F0` requests
+`cache_size=-524288`; the open path requests WAL and exclusive locking. Exercise schema
+failure only on disposable copies: `475260–475345` can recreate the database.
+
+### Write scheduling and contention
+
+- `447D60` sets dirty bits at `629090`. A new bit-0 request can invoke `46AD00`,
+  removing stale temporary/backup files and **renaming the primary to BKU before the
+  next write**. A missing primary is not necessarily corruption.
+- Main loop `465CD0` → `46B970` gates on pending work and dirty mask `0x5B`. It tests
+  IPC timing against 5 s, activity against 15 s (bit 0) or 120 s otherwise, and elapsed
+  time from `62331C` against 120 s. `44E6F0` updates `628C38`. No fixed 45–90 s period.
+- `46B820` starts a `Jet::Thread` with entry `46B810` → `46B560`. This is the call the
+  historical patch skips. **Shutdown also reaches this entry** via `467690` → `46B910`,
+  then waits. Calls at `46DA3D`, `46DB59` (recovery) and `46C288` (dirty close) bypass
+  the entry. A shutdown write in a patched log does not prove every flush ran.
+- `46B560` writes `cache/assets.tdx`, removes any current primary and renames the
+  temporary file into place. This is not atomic replacement. Failure paths re-mark
+  dirty state; success advances the IPC counter at `+0C` via `570180`.
+- `44C640` constructs a `Jet::CriticalSection` at `AssetIndex + 0x30` (`628D30`). The file
+  writer acquires it at `44B29F`, before opening the file. The success path calls the stream
+  writer at `44B351`, closes the stream and releases at `44B393`; `44AC20` takes the same
+  section again at `44AC61`. Do not infer that it stays held throughout the later renames.
+- Command 22 passes `628D00` at `4B6DF5`. After `456680` succeeds, `44E380` uses that
+  object's `+0x30`, calls the lock slot with `-1` at `44E3DD`, and increments its nesting
+  count. Command 5 also goes through `460480` → `4B61A0` → `447EA0` to `628D30`.
+  For Driver, correlate **the same transaction** at client send, lock attempt/acquisition,
+  writer release, reply and frame completion. Separate time queued before dispatch from
+  lock wait and disk time. No timed Driver trace yet establishes which command stalls a frame.
+
+### Stock reference cases
+
+Use the [isolated runbook](agents/cutover.md#repeatable-game-checks) and `tools/trainz_lab.ps1`.
+Do not launch a daemon by hand or use an installed profile. With both processes gone, park the
+lab daemon, configuration, logs and original lab profile outside `game`; use a full disposable
+copy without links. Install **only in that lab** the verified stock daemon from the matching
+archive. Check `start.json` for its full SHA-256, not just the filename; record the game and
+Jet hashes too. Use separate `-Run` names, inspect `-Frame` before `-CloseMenu`, let the
+launcher wait for both processes, and require `result.json` verification. Hash all three files
+while quiescent between runs. Restore the parked lab files and profile after the last exit.
+
+The following sequence used the original game and daemon with the lab Jet DLLs, offline,
+without opening a route. It is an executable reference for future comparisons, not a fresh
+Jet build or a claim that the entire lab is retail.
+
+| Case | Input | Observed stock result / acceptance check |
+|---|---|---|
+| A: warm start | Closed copied profile with all three files | Main menu, command 102, orderly flush; after exit BKU equals the **pre-run TDX** byte for byte. |
+| B: reopen | Output of A, no edits | Main menu again, BKU after exit equals A's output TDX. No timer write observed simply by leaving the menu open. |
+| C: missing primary | Output of B; move only the disposable primary out, keep BKU, no temporary TDX | Main menu, `AssetIndex::WriteDatabase` before shutdown, new primary present; BKU unchanged at menu. After exit BKU equals that newly written primary. |
+
+All three `trainz` and daemon exit codes were zero, both logs ended cleanly, `assets.sql`
+was byte-identical across the trials. Primary and backup were 144,809,817 bytes each in this
+fixture. The recovered primary **differed** from its backup; compare asset semantics, not
+whole-file equality, for a regenerated index. This checks availability and rotation, not
+lossless recovery of every record. No missing or corrupt files were tested on a real profile.
+
+## Reconstruction units
+
+U0 ends at evidence and reference cases. Each next unit uses Win32 Release and the original
+client/service as an oracle. Do not count registration labels as implemented commands.
+
+| Unit | Scope | Exit check |
+|---|---|---|
+| U1 | Shared `TStream` / `TBuffer` primitives and KUID codec | Compare bytes, read cursor, return and failure state for 0, asymmetric words, revision boundaries, invalid KUID and truncation. |
+| U2 | Startup, service discovery, session and framing | Both directions of one captured exchange agree on lengths, IDs, errors and disconnect. |
+| U3 | Command registry, transactions and workers | Classify all 148 entries; replay 102 and 22, interleaved clients, cancellation and pending replies. |
+| U4 | Read-only TDX and archive tables | Compare record boundaries, versions, lookup results, malformed length and missing-primary fallback. |
+| U5 | SQL wrapper, version 2 schema and dependencies | Compare edges, base revisions and upgrades on closed copies using the stock engine behavior. |
+| U6 | Asset state, version selection, filters and settings | Client-visible results and ordering, including obsolete, missing and faulty dependencies. |
+| U7 | Local packages, validation and script integration | Compare cold/warm scans, edits, imports, removals and invalidation on local fixtures. |
+| U8 | TDX writer, timers, backup and shutdown | Preserve stock locking and scheduling; reproduce A–C and trace a scheduled save in Elevated Railroad. |
+| U9 | Repair and error handling | Compare corrupt/truncated index, backup loss, interrupted replacement, disk full and restart. |
+| U10 | Remaining tasks and queues | Cover outstanding dispatch entries and offline download/commit lifecycle without live accounts. |
+| U11 | Standalone service cutover | No stock executable dependency. Game and retail Content Manager independently and together; reopen both ways. |
+| U12 | Intentional changes, only after parity | Separate source-only suppression experiment, durable scheduling fix, SQLite qualification and x64 checks per [plan](../PORT_PLAN.md#taddaemon-and-the-game-client). |

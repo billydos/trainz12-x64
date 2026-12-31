@@ -50,8 +50,8 @@ EMOJI = {"Engine core": "🔧", "Input": "🎮", "Graphics": "🎨", "User inter
          "Game": "🚂", "TADDaemon": "💾", "Not seen loaded": "💤"}
 STATUS_ICON = {"done": "✅", "done*": "✅", "partial": "🟡", "not started": "⬜"}
 FOLDER = {n: FOLDERS[label] for label, _, g, names in GROUPS if g == "jet" for n in names}
-# ExportFunctionStats on the unmodified build, without publishing the private map (MODLOG: TADDaemon inventory).
-CODE_TOTALS = {"TADDaemon.exe": (1_631_567, 13_599)}
+# ExportFunctionStats after recovering callback entries (notes/TADDaemon.md, U0).
+CODE_TOTALS = {"TADDaemon.exe": (1_650_767, 13_648)}
 
 
 def map_path(group, fname):

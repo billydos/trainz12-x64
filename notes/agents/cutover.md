@@ -141,7 +141,9 @@ fix is a separate variable: record the process exit code even if JetLog already 
 
 Both `trainz.exe` and `TADDaemon.exe` loaded the replacement. All in-game comparisons used the same
 pre-patched TADDaemon (SHA-256 `238557d709ab51cf8a0e44caade8159c9c64d5a7d66d68a9a005a0180fd6773a`).
-It skips the periodic asset database flush, not the shutdown write. The daemon logged
+It skips the worker's write call. A distinct dirty-close path can still save at shutdown.
+For daemon reconstruction use the [unmodified reference cases](../TADDaemon.md#stock-reference-cases).
+The patched daemon logged
 `AssetIndex::WriteDatabase` and `Terminating...` even after the hung game was stopped. Let the daemon
 exit on its own: pending metadata may be lost if it is killed. This patch is unrelated to the TNI
 allocator fix. These runs do not measure hitch frequency with an unmodified daemon.

@@ -4409,7 +4409,7 @@ other build used in the Jet lab. Do not use that build as the daemon oracle.
 | Static measurement | Result | Interpretation |
 |---|---:|---|
 | Executable section bytes | 1,869,290 | 28% of `trainz.exe` by the same [PE census](census.json) |
-| Non-thunk functions | 13,599 | 1,631,567 bytes for the progress bar, including embedded libraries |
+| Default non-thunk functions | 13,599 | 1,631,567 bytes before U0 recovered callback entries |
 | `Unwind@`, `Catch@`, `Catch_All@` entries | 7,557 | 84,532 bytes of the above; not separate features |
 | MSVC RTTI names | 240 | 238 class and 2 struct tags, including templates, not a complete class count |
 | PE imports | 746 | 17 DLLs, no delay imports; 437 Jet, 8 TNI, 120 CRT, 47 OpenSSL, 134 Windows |
@@ -4427,8 +4427,8 @@ and dynamic lookup; it says nothing about runtime frequency.
 In the original, the call at `0x46B810` targets `0x46B560`. The calls at `0x46B5E6`
 and `0x44B351` lead through `0x44B260` to `0x44AC20`, which references the
 `AssetIndex::WriteDatabase` string at `0x44AC70`. Three other references to
-`0x46B560` are at `0x46C288`, `0x46DA3D` and `0x46DB59`. Trace their callers before
-assigning save semantics. Static references do not identify the thread blocking Driver.
+`0x46B560` are at `0x46C288` (dirty close), `0x46DA3D` and `0x46DB59` (recovery).
+Static references do not identify the thread blocking Driver.
 
 The embedded version and full source ID match [SQLite 3.7.10](https://sqlite.org/releaselog/3_7_10.html)
 (`2012-01-16 13:28:40 ebd01a8deffb5024a5d7494eef800d2366d97204`). SQL strings name
@@ -4436,3 +4436,19 @@ The embedded version and full source ID match [SQLite 3.7.10](https://sqlite.org
 are present; check which connections execute them. In the isolated profile only
 `assets.sql` of the three files had the SQLite signature. `assets.tdx` and `cache/assets.bku`
 had identical first 16 bytes and lengths. This does not establish a common transaction.
+
+## TADDaemon U0 — Win32 architecture and stock reference
+
+[Module notes and reconstruction units](notes/TADDaemon.md). The expanded graph adds
+41 previously missed RPC handlers, the dispatch wrapper and seven thread entries.
+The progress denominator now uses 13,648 non-thunk bodies (1,650,767 bytes); no
+implementation credit. Of 464 normalized three-way candidates across daemon, game and
+Content Manager, 56 match byte for byte. U1 starts with streams and the KUID codec.
+
+The worker and command 22 can contend on the `AssetIndex` critical section `0x628D30`.
+The original already has a writer thread. Its entry is also reachable from shutdown;
+the patch bypasses the entry's call, not all writes. Measure the actual wait before
+changing synchronization. Three isolated stock-daemon runs with lab Jet reached the menu
+and exited cleanly: warm profile, reopen, and missing primary with a valid backup.
+Rotation matched the preceding primary; regenerated TDX bytes differed from the backup.
+No Driver timing or lossless-recovery claim follows from these checks.
