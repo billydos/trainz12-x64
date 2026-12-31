@@ -40,7 +40,8 @@ at every step and catches mistakes while they are small.
   `Final15OrientedBox.cpp`). Replace inline assembly with native C++ or intrinsics on x64. Replay
   identical inputs and check branch choices and final bounds, not just the rounded return value.
 - Swap deps for x64 builds (table in MODLOG.md).
-- Replace the embedded XULRunner 1.9 (menu HTML panels) with a 64-bit HTML engine such as WebView2.
+- Replace XULRunner for online pages with WebView2 behind `IWebBrowser`. Keep the game's
+  [TrainzScript HTML renderer](notes/InterfaceOverview.md#two-ways-to-display-html) separate.
 - The live renderer is OpenGL: port RenderOpenGL first; it is also the natural base for a modern backend.
 - Then real use of the hardware: multi-threaded asset loading, bigger caches, modern renderer backend.
 
@@ -48,6 +49,18 @@ at every step and catches mistakes while they are small.
 - Load-test every asset in the user's install (count, errors, warnings) on the original and on the port,
   compare.
 - A set of sessions with scripted rolling stock run on both, compared by traces.
+
+## Future enhancement: interface scaling
+
+Optional, not a prerequisite for x64. Keep 100% as the build 61388 reference. Prototype
+[logical UI coordinates](notes/InterfaceOverview.md#where-scaling-would-fit) on Win32 first:
+at 200% a 3840 × 2160 window should lay out the UI at 1920 × 1080 without reducing 3D resolution.
+
+- Scale canvas positions and contents together. Convert pointer input for UI hit testing only.
+  Check cursor hotspots, drag operations, popups, HUD, scenario HTML and Surveyor at integer
+  and fractional scales, including after a resize. World picking must stay aligned with the scene.
+- Then rasterize TrueType text at the target pixel density for sharper output. Check wrapping
+  and clipping against existing layouts; bitmap fonts and icons need a separate quality check.
 
 ## Status (2026-12-31)
 - Phase 0: done. Phase 1: trainz.exe 65.6% of functions named, 850 TrainzScript natives mapped, Jet SDK 1.0

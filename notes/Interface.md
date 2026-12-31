@@ -1,5 +1,8 @@
 # Jet interface (build 61388)
 
+For a walkthrough of menus, scenario HTML and online pages, see
+[How the Trainz interface works](InterfaceOverview.md).
+
 Win32 Release, 2026-12-31. Both DLLs run under their original names without renamed UI DLLs.
 All addresses below are retail RVAs. The export count measures ownership, not coverage of
 all private functions, dialogs, fonts or languages.
