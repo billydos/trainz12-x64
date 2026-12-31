@@ -4503,4 +4503,18 @@ These runs do not isolate a particular DLL or implicate the new server library.
 - [Evidence and remaining limits](notes/TADDaemon.md#u10u11-evidence-and-limits):
   20 tests on each KernelStandard, 91 additional replies in both session modes,
   16 local file statuses. The daemon closed cleanly, but Trainz faulted after
-  `End.` in both joint runs and in stock controls. Cutover remains blocked.
+  `End.` in both joint runs and in stock controls. This blocked the initial trial.
+
+## TADDaemon U11 — Win32 offline compatibility
+
+- The [isolated service](notes/TADDaemon.md#u10u11-evidence-and-limits) passed
+  solo and shared client runs in both exit orders with retail DX9 and the existing
+  TNI sentinel correction. No exit-code waiver. Elevated Railroad reached 11 km/h,
+  stopped at 26 m and exited without saving.
+- Added structural resource checks, script dependency lookup and the retail
+  TrainzUtil host and compiler. A fresh GSL matched stock byte for byte. Verified
+  CDP and CMPA import, archive-only edit, export reply and payload, idle host
+  restart, and stock reopen. No original TADDaemon dependency.
+- Both KernelStandard fixtures passed 20 targets and 52 captured responses;
+  the live service matched 91 more in each session mode and 16 file statuses.
+  This remains a private offline build. No change to periodic saves or SQLite.

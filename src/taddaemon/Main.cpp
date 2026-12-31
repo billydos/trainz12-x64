@@ -1,9 +1,11 @@
 #include "AssetStore.h"
+#include "LocalScript.h"
 #include "RpcServer.h"
 
 #include <windows.h>
 #include <cstdio>
 #include <future>
+#include <fstream>
 
 namespace {
 using namespace Trainz;
@@ -25,32 +27,128 @@ bool LabRoot(fs::path& game)
     return !(GetFileAttributesW((game / "prebuilt").c_str()) & FILE_ATTRIBUTE_REPARSE_POINT);
 }
 
-void Serve(AssetStore& store)
+HANDLE StartUtil(const fs::path& game, std::wstring arguments, const fs::path& cwd)
 {
-    RpcServer server(store);
-    std::jthread worker([&](std::stop_token stop) { server.RunWorker(stop); });
+    const auto exe = game / "bin/TrainzUtil.exe";
+    if (GetFileAttributesW(exe.c_str()) & FILE_ATTRIBUTE_REPARSE_POINT) return nullptr;
+    std::wstring command = L"\"" + exe.native() + L"\" " + arguments + L" -notadclient -nostarttaddaemon";
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION process{};
+    if (!CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW,
+                        nullptr, cwd.c_str(), &startup, &process)) return nullptr;
+    CloseHandle(process.hThread);
+    return process.hProcess;
+}
+
+bool FinishUtil(HANDLE process, DWORD timeout)
+{
+    if (!process) return false;
+    DWORD code;
+    const auto wait = WaitForSingleObject(process, timeout);
+    if (wait == WAIT_TIMEOUT && TerminateProcess(process, ERROR_TIMEOUT))
+        WaitForSingleObject(process, INFINITE);
+    const bool success = wait == WAIT_OBJECT_0 && GetExitCodeProcess(process, &code) && !code;
+    CloseHandle(process);
+    return success;
+}
+
+HANDLE host;
+
+bool StartHost(const fs::path& game)
+{
+    // The idle disconnect may still be unwinding when the next request arrives.
+    if (host) {
+        const bool closed = FinishUtil(host, 10000);
+        host = nullptr;
+        if (!closed) return false;
+    }
+    host = StartUtil(game, L"tadcommandhost -jetlog", game);
+    if (host) std::fprintf(stderr, "command host pid=%lu\n", GetProcessId(host));
+    return host != nullptr;
+}
+
+bool Compile(const fs::path& root, std::span<const ScriptSource> sources, LocalConfig& config)
+{
+    // Compile by leaf: TrainzUtil embeds its argument in the bytecode.
+    const auto work = root / "cache" / ("compile-" + std::to_string(GetCurrentProcessId()));
+    std::error_code ec;
+    if (!fs::create_directory(work, ec)) {
+        config.errors.emplace_back("Cannot create script workspace");
+        return false;
+    }
+    const auto run = [&] {
+        for (const auto& source : sources) {
+            const auto path = work / source.filename;
+            if (path.parent_path() != work || path.native().size() >= MAX_PATH) return false;
+            std::ofstream out(path, std::ios::binary);
+            out.write(source.bytes.data(), static_cast<std::streamsize>(source.bytes.size()));
+            out.close();
+            if (!out) return false;
+        }
+        const fs::path leaf(sources.front().filename);
+        auto output = work / leaf;
+        output.replace_extension(".gsl");
+        const auto args = L"compile \"" + leaf.native() + L"\" \"-i" + work.native() +
+                          L"\" \"-o" + output.native() + L"\"";
+        if (!FinishUtil(StartUtil(root.parent_path(), args, work), 180000)) return false;
+        // 4C37FE: the compiler records both CRCs at +12. Use the same key as the retail reader.
+        std::ifstream file(output, std::ios::binary);
+        unsigned header[5];
+        if (!file.read(reinterpret_cast<char*>(header), sizeof(header)) ||
+            fs::file_size(output, ec) != header[0] || ec) return false;
+        file.close();
+        char name[21];
+        std::snprintf(name, sizeof(name), "%08x%08x.gsl", header[3], header[4]);
+        auto cache = root / "cache";
+        for (const auto& part : {std::string("libraries"), PackageLeaf(config.record.id)}) {
+            cache /= part;
+            fs::create_directory(cache, ec);
+            if (ec || (GetFileAttributesW(cache.c_str()) & FILE_ATTRIBUTE_REPARSE_POINT)) return false;
+        }
+        return MoveFileExW(output.c_str(), (cache / name).c_str(), MOVEFILE_REPLACE_EXISTING) != FALSE;
+    };
+    const bool compiled = run();
+    fs::remove_all(work, ec);
+    if (!compiled) config.errors.emplace_back("TrainzUtil script compilation failed");
+    if (ec) config.errors.emplace_back("Cannot remove script workspace");
+    std::fprintf(stderr, "script compile sources=%zu success=%d\n", sources.size(), compiled);
+    return compiled && !ec;
+}
+
+void AcceptClients(std::stop_token token, AssetStore& store, RpcServer& server)
+{
     std::vector<std::future<size_t>> clients;
-    const auto start = GetTickCount64();
-    auto lastActive = start;
-    std::fprintf(stderr, "ready port=%u records=%zu\n", store.Endpoint().Port(), store.Index().records.size());
-    while (!server.Stopping()) {
+    while (!token.stop_requested()) {
         if (auto client = store.Endpoint().Accept(10)) {
             clients.emplace_back(std::async(std::launch::async, &RpcServer::Serve, &server, std::move(client)));
             std::fprintf(stderr, "connected clients=%zu\n", clients.size());
         }
-        const auto now = GetTickCount64();
-        if (!clients.empty()) lastActive = now;
-        else if (now - lastActive > 10000) break; // 465D8D: ten seconds without clients
         std::erase_if(clients, [](auto& task) {
             if (task.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return false;
             std::fprintf(stderr, "disconnected cancelled=%zu\n", task.get());
             return true;
         });
-        server.PumpMain();
-        server.Tick(static_cast<float>(now - start) / 1000);
     }
     server.Shutdown();
     for (auto& task : clients) task.get();
+}
+
+void Serve(AssetStore& store, RpcServer& server)
+{
+    std::jthread worker([&](std::stop_token stop) { server.RunWorker(stop); });
+    const auto start = GetTickCount64();
+    auto lastActive = start;
+    std::fprintf(stderr, "ready port=%u records=%zu\n", store.Endpoint().Port(), store.Index().records.size());
+    server.Ready();
+    while (!server.Stopping()) {
+        const auto now = GetTickCount64();
+        if (server.HasClients()) lastActive = now;
+        else if (now - lastActive > 10000) break;
+        if (!server.PumpMain()) Sleep(10);
+        server.Tick(static_cast<float>(now - start) / 1000);
+    }
+    server.Shutdown();
 }
 } // namespace
 
@@ -63,14 +161,27 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
     if (_wfreopen_s(&file, log.c_str(), L"wx", stderr)) return 3;
     std::setvbuf(file, nullptr, _IONBF, 0);
     AssetStore store(game / "UserData");
-    if (!store.Open(game / "prebuilt")) {
+    SetLocalScriptCompiler(Compile);
+    RpcServer server(store, StartHost);
+    std::jthread listener;
+    // Even -notadclient requests language (102). Accept before cold package validation.
+    if (!store.Open(game / "prebuilt", [&] {
+        listener = std::jthread(AcceptClients, std::ref(store), std::ref(server));
+    })) {
         std::fputs("open failed\n", stderr);
         return 4;
     }
-    Serve(store);
+    Serve(store, server);
+    listener.request_stop();
+    listener.join();
+    const bool hostClosed = !host || FinishUtil(host, 10000);
     if (!store.Close()) {
         std::fputs("save failed\n", stderr);
         return 5;
+    }
+    if (!hostClosed) {
+        std::fputs("command host failed\n", stderr);
+        return 6;
     }
     std::fputs("database closed\n", stderr);
     return 0;

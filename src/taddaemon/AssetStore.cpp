@@ -113,7 +113,7 @@ bool AssetStore::OpenSql(const fs::path& prebuilt, bool& rebuild)
     return seed() && open();
 }
 
-bool AssetStore::Open(const fs::path& prebuilt)
+bool AssetStore::Open(const fs::path& prebuilt, const std::function<void()>& beforeScan)
 {
     if (listener.Port() || root == root.root_path() || prebuilt.empty()) return false;
     gameRoot = fs::absolute(prebuilt).lexically_normal().parent_path();
@@ -142,7 +142,11 @@ bool AssetStore::Open(const fs::path& prebuilt)
         const unsigned level = source == IndexSource::None || source == IndexSource::Prebuilt ? 150 : 100;
         index.tables.state = std::max(index.tables.state, level);
     }
-    if (!packages.Scan(rebuild) || index.records.empty()) return false;
+    {
+        std::lock_guard lock(Mutex());
+        if (beforeScan) beforeScan();
+        if (!packages.Scan(rebuild) || index.records.empty()) return false;
+    }
     if (!recovered && !rebuild && !packages.Changed()) {
         active = true;
         return true;

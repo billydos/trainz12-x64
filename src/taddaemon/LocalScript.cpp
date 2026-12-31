@@ -1,6 +1,8 @@
 #include "LocalScript.h"
 #include "LocalConfig.h"
+#include "LocalPackages.h"
 
+#include <windows.h>
 #include <algorithm>
 #include <initializer_list>
 #include <map>
@@ -14,6 +16,7 @@ namespace fs = std::filesystem;
 using View = std::string_view;
 
 using LocalAsset::Lower;
+ScriptCompiler compiler = nullptr;
 
 struct ScriptError { std::string message; };
 
@@ -109,19 +112,32 @@ struct Scanner {
     }
 };
 
+enum class Use { Type, Cast, IsClass, Construct, Variable, Call };
+struct Reference { View name; Use use; unsigned line; };
+struct Method { std::string result; unsigned flags; bool defined; };
+
 struct Class {
     unsigned specifiers = 0;
-    std::vector<std::string> bases;
+    std::vector<View> bases;
+    std::set<View> members;
+    std::map<std::string, Method, std::less<>> methods;
+    std::vector<Reference> references;
 };
 
 struct Source {
+    fs::path path;
+    std::string bytes; // Own the storage for all symbol views until linking finishes.
     std::vector<std::string> includes;
-    std::map<std::string, Class, std::less<>> classes;
+    std::map<View, Class> classes;
 };
 
 // 425BC0, productions at 5DD458/5DD5B0. Parse declarations and bodies, not VM code.
 struct Parser : Scanner {
     View file;
+    bool declarationsOnly = false;
+    Class* current = nullptr;
+    std::vector<std::set<View>> scopes;
+    std::string result;
     unsigned loops = 0;
     struct Labels { bool hasCase = false, hasDefault = false, hasOn = false; };
     Labels* selection = nullptr;
@@ -142,14 +158,30 @@ struct Parser : Scanner {
         return name;
     }
 
-    bool Type()
+    std::string Type(Use use = Use::Type)
     {
-        const bool isVoid = token == "void";
-        if (!Primitive() && !Identifier()) Error();
+        if (Identifier()) {
+            if (!declarationsOnly) current->references.push_back({token, use, line});
+        } else if (!Primitive()) Error();
+        std::string name(token);
         Next();
-        if (!Array()) return isVoid;
-        Next();
-        return false;
+        if (Array()) { Next(); name += "[]"; }
+        return name;
+    }
+
+    void Declare(View name)
+    {
+        auto& scope = scopes.empty() ? current->members : scopes.back();
+        if (!scope.insert(name).second) Error("Variable " + std::string(name) + " already declared in this scope");
+    }
+
+    // 428860: literal return values must match the declared type, without implicit promotion.
+    View LiteralType() const
+    {
+        if (!Literal() || token.starts_with('\'')) return {};
+        if (token.starts_with('"')) return "string";
+        if (token == "true" || token == "false") return "bool";
+        return token.find('.') == token.npos ? "int" : "float";
     }
 
     unsigned Specifiers()
@@ -184,7 +216,7 @@ struct Parser : Scanner {
         bool unary = true;
         for (;;) {
             while (OneOf(token, {"+", "-", "!", "~", "++", "--", "cast", "("})) {
-                if (Take("cast")) { Require("<"); Type(); Require(">"); }
+                if (Take("cast")) { Require("<"); Type(Use::Cast); Require(">"); }
                 else if (token == "(") {
                     Scanner after = *this;
                     after.Next();
@@ -194,12 +226,38 @@ struct Parser : Scanner {
             }
             if (Take("(")) { Expression(depth + 1, true); Require(")"); }
             else if (Take("new")) {
-                if (!Identifier() && !Primitive()) Error();
+                const bool primitive = Primitive();
+                if (!Identifier() && !primitive) Error();
+                const View name = token;
                 Next();
-                if (Take("(")) Arguments(depth + 1);
-                else { Require("["); Expression(depth + 1, true); Require("]"); }
-            } else if (Identifier() || Literal() || token == "me" || token == "null") Next();
-            else Error();
+                if (name == "object") Error("cannot new unnamed object");
+                if (Take("(")) {
+                    if (primitive && name != "string") Error("cannot new type " + std::string(name));
+                    if (!Take(")")) Error("constructors not yet supported");
+                    if (!primitive) current->references.push_back({name, Use::Construct, line});
+                } else {
+                    Require("[");
+                    if (!primitive) current->references.push_back({name, Use::Type, line});
+                    const auto literal = LiteralType();
+                    Scanner after = *this;
+                    after.Next();
+                    if (!literal.empty() && literal != "int" && after.token == "]")
+                        Error("non-integral expression for new[]");
+                    Expression(depth + 1, true);
+                    Require("]");
+                }
+            } else if (Identifier()) {
+                const auto refLine = line;
+                const auto name = Name();
+                if (token == "(") {
+                    if (name != "inherited") current->references.push_back({name, Use::Call, refLine});
+                } else if (std::none_of(scopes.begin(), scopes.end(), [name](const auto& s) { return s.contains(name); }))
+                    current->references.push_back({name, Use::Variable, refLine});
+            } else if (Literal() || token == "me" || token == "null") {
+                if (token == "me" && (current->specifiers & 4)) Error("me keyword invalid in static");
+                Next();
+                if (token == "=") Error("illegal l-value for assignment");
+            } else Error();
             for (;;) {
                 if (Take("(")) Arguments(depth + 1);
                 else if (Take("[")) {
@@ -211,7 +269,11 @@ struct Parser : Scanner {
                     Require("]");
                 } else if (Take(".")) {
                     if (Take("size")) { Require("("); Require(")"); }
-                    else if (Take("isclass")) { Require("("); Name(); Require(")"); }
+                    else if (Take("isclass")) {
+                        Require("(");
+                        current->references.push_back({Name(), Use::IsClass, line});
+                        Require(")");
+                    }
                     else if (Take("copy")) { Require("("); Expression(depth + 1); Require(")"); }
                     else Name();
                 } else if (!Take("++") && !Take("--")) break;
@@ -224,13 +286,14 @@ struct Parser : Scanner {
         }
     }
 
-    void Variables(unsigned depth, bool define = false)
+    void Variables(unsigned depth, View name, bool define = false)
     {
         for (;;) {
+            Declare(name);
             if (Take("=")) Expression(depth, false, false);
-            else if (define) Error("define variable must have a const assignment");
+            else if (define) Error("define variable '" + std::string(name) + "' must have a const assignment");
             if (!Take(",")) break;
-            Name();
+            name = Name();
         }
         Require(";");
     }
@@ -238,7 +301,14 @@ struct Parser : Scanner {
     void Block(unsigned depth)
     {
         Require("{");
-        while (!Take("}")) Statement(depth + 1);
+        if (depth) scopes.emplace_back();
+        bool endsWithReturn = false;
+        while (!Take("}")) {
+            endsWithReturn = token == "return";
+            Statement(depth + 1);
+        }
+        if (depth) scopes.pop_back();
+        else if (result != "void" && !endsWithReturn) Error("expecting return type of " + result);
     }
 
     void Statement(unsigned depth)
@@ -300,13 +370,21 @@ struct Parser : Scanner {
             if (Take("goto")) Name();
             else if (Take("break")) { if (!selection && !loops && !wait) Error("illegal break"); }
             else if (Take("continue")) { if (!loops && !wait) Error("illegal continue"); }
-            else if (Take("return")) { if (token != ";") Expression(depth, true); }
+            else if (Take("return")) {
+                const auto literal = LiteralType();
+                Scanner after = *this;
+                after.Next();
+                if ((result == "void") != (token == ";") ||
+                    (!literal.empty() && after.token == ";" && literal != result))
+                    Error("return type mismatch, expecting " + result);
+                if (token != ";") Expression(depth, true);
+            }
             else {
                 Scanner after = *this;
                 after.Next();
                 if (Identifier() && after.token == ":") { Next(); Next(); Statement(depth + 1); return; }
                 if (Primitive() || (Identifier() && (after.Identifier() || after.Array()))) {
-                    Type(); Name(); Variables(depth); return;
+                    Type(); Variables(depth, Name()); return;
                 }
                 Expression(depth, true);
             }
@@ -320,24 +398,50 @@ struct Parser : Scanner {
     void Member()
     {
         const unsigned spec = Specifiers();
-        const bool isVoid = Type();
-        Name();
+        result = Type();
+        const auto name = Name();
         if (!Take("(")) {
             if (spec & 0x15e) Error("member declaration has invalid specifiers");
-            Variables(0, (spec & 128) != 0);
+            Variables(0, name, (spec & 128) != 0);
             return;
         }
         if ((spec & 0x1c4) || (spec & 18) == 18) Error("Function has illegal declaration specifiers");
-        if ((spec & 16) && !isVoid) Error("thread function must return void");
+        if ((spec & 16) && result != "void") Error("thread function must return void");
+        scopes.emplace_back();
+        std::string signature(name);
+        signature += '(';
         if (!Take(")")) {
-            const bool empty = Type() && token == ")";
-            if (!empty) {
-                Name();
-                while (Take(",")) { Type(); Name(); }
-            }
+            do {
+                const auto type = Type();
+                if (type == "void" && token == ")" && signature.back() == '(') break;
+                signature += type;
+                signature += ',';
+                Declare(Name());
+            } while (Take(","));
             Require(")");
         }
-        if (!Take(";")) Block(0);
+        signature += ')';
+        const bool body = !Take(";");
+        auto [it, first] = current->methods.try_emplace(std::move(signature), Method{result, spec, body});
+        if (!first) {
+            auto& previous = it->second;
+            if (previous.defined || !body) Error("Function " + std::string(name) + " already declared");
+            if (previous.result != result) Error("Function differs only by return type");
+            if (previous.flags != spec) Error("Function specifiers differ from prototype");
+            previous.defined = true;
+        }
+        if (body && declarationsOnly) {
+            // The core is precompiled; when configured the real compiler checks the main body.
+            Require("{");
+            unsigned braces = 1;
+            while (braces) {
+                if (token.empty() || token == "include") Error();
+                if (Take("{")) ++braces;
+                else if (Take("}")) --braces;
+                else Next();
+            }
+        } else if (body) Block(0);
+        scopes.pop_back();
     }
 
     void Parse(Source& out)
@@ -354,9 +458,10 @@ struct Parser : Scanner {
             const auto spec = Specifiers();
             if (spec & 0x93) Error("Class has illegal declaration specifiers");
             Require("class");
-            const auto [it, inserted] = out.classes.try_emplace(std::string(Name()));
-            if (!inserted) Error("Class " + it->first + " has already been declared");
+            const auto [it, inserted] = out.classes.try_emplace(Name());
+            if (!inserted) Error("Class " + std::string(it->first) + " has already been declared");
             auto& type = it->second;
+            current = &type;
             type.specifiers = spec;
             if (Take("isclass")) do { type.bases.emplace_back(Name()); } while (Take(","));
             Require("{");
@@ -368,72 +473,100 @@ struct Parser : Scanner {
 
 using Sources = std::map<std::string, Source, std::less<>>;
 
-// 419790: imports contribute symbols, but are not classes defined by the primary library.
-// shortcut: the native header inventory and plain local imports are a subset of the core
-// library catalog. Replace this list when the shared game library resolver is available.
-bool CoreFile(View file)
+// Only names observed in a direct directory enumeration can become compiler inputs.
+// The compiler also receives those names as plain Windows file names in its staging directory.
+bool SourceName(View file)
 {
-    if (file.starts_with('-')) return false; // HasToken otherwise treats this as negation.
-    return HasToken(
-        "asset.gs;browser.gs;buildable.gs;cabin.gs;carsignal.gs;common.gs;constructors.gs;crossing.gs;"
-        "defaultlocomotivecabin.gs;dlcstore.gs;drivercharacter.gs;drivercommand.gs;drivercommands.gs;"
-        "gameplaymenu.gs;gameplaymenubase.gs;gameplaymenumobile.gs;genericpassengerstation.gs;gs.gs;"
-        "gstracksearch.gs;htmlbuffer.gs;image.gs;industry.gs;interface.gs;junction.gs;junctionbase.gs;"
-        "kuid.gs;kuidlist.gs;library.gs;locomotive.gs;mapobject.gs;menu.gs;meshobject.gs;multiplayergame.gs;"
-        "navpoints.gs;onlineaccess.gs;onlinegroup.gs;permit.gs;productfilter.gs;productqueue.gs;"
-        "scenariobehavior.gs;scenerywithtrack.gs;schedule.gs;securitytoken.gs;servlet.gs;sessionvariables.gs;"
-        "signal.gs;soup.gs;stringtable.gs;track.gs;trackcircuit.gs;trackmark.gs;trackside.gs;train.gs;"
-        "trainz.gs;trainzassetsearch.gs;trainzgameobject.gs;trainzscript.gs;trigger.gs;turntable.gs;"
-        "vehicle.gs;world.gs;world1.gs", file);
+    if (!file.ends_with(".gs") || file.size() <= 3 || (!Letter(file.front()) && !Digit(file.front())) ||
+        file.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_. -") != file.npos) return false;
+    const auto stem = file.substr(0, file.find('.'));
+    return !stem.ends_with(' ') && !OneOf(stem, {"con", "aux", "prn", "nul"}) &&
+        !(stem.size() == 4 && Digit(stem.back()) && OneOf(stem.substr(0, 3), {"com", "lpt"}));
 }
 
-enum Kind : unsigned { Trackside = 1, Vehicle = 2, Signal = 4, External = 8 };
+void IndexDirectory(Sources& files, const fs::path& directory)
+{
+    if (GetFileAttributesW(directory.c_str()) & FILE_ATTRIBUTE_REPARSE_POINT)
+        throw ScriptError{"Unable to read script directory"};
+    for (const auto& entry : fs::directory_iterator(directory)) {
+        if (_wcsicmp(entry.path().extension().c_str(), L".gs")) continue;
+        const auto attributes = GetFileAttributesW(entry.path().c_str());
+        if (attributes & FILE_ATTRIBUTE_REPARSE_POINT) throw ScriptError{"Unable to read script source file"};
+        if (attributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+        const auto [it, first] = files.try_emplace(Lower(entry.path().filename().string()));
+        if (first) it->second.path = entry.path();
+    }
+}
+
+// Only the shipped scripts directory is immutable. Never cache an edited source or a KUID dependency.
+Sources& SystemScripts(const fs::path& privateRoot)
+{
+    static thread_local fs::path indexed;
+    static thread_local Sources files;
+    const auto directory = privateRoot.parent_path() / "scripts";
+    if (indexed != directory) {
+        indexed.clear();
+        files.clear();
+        if (fs::exists(directory)) IndexDirectory(files, directory);
+        indexed = directory;
+    }
+    return files;
+}
+
+void Load(View file, Source& source, bool declarationsOnly)
+{
+    if (!source.classes.empty()) return;
+    if (!SourceName(file) || fs::hard_link_count(source.path) != 1 ||
+        !LocalAsset::ReadFileBytes(source.path, source.bytes) || source.bytes.find('\0') != source.bytes.npos)
+        throw ScriptError{"Unable to read script source file '" + std::string(file) + "'"};
+    try {
+        Parser{Scanner{source.bytes, {}}, file, declarationsOnly}.Parse(source);
+    } catch (const ScriptError&) {
+        source.includes.clear();
+        source.classes.clear();
+        throw;
+    }
+}
+
+enum Kind : unsigned { Trackside = 1, Vehicle = 2, Signal = 4 };
 
 struct Translation {
-    const Sources& files;
-    bool externalLibraries;
+    Sources& files;
+    Sources& libraries;
+    Sources& system;
+    View primary;
+    std::vector<ScriptSource>* inputs;
     std::set<const Source*> imported;
     std::map<View, const Class*> classes;
     std::map<View, unsigned> resolved;
-    bool external = false;
+    std::vector<std::pair<View, const Source*>> dependencies;
 
-    void Import(const Source& source, unsigned depth = 0)
+    void Import(View filename, Source& source, bool core = false, unsigned depth = 0)
     {
         if (!imported.insert(&source).second) return;
         if (depth > 128) throw ScriptError{"Stack overflow; code nested too deep."};
+        Load(filename, source, core || (compiler && filename == primary));
+        if (inputs) inputs->push_back({filename, source.bytes});
         for (const auto& file : source.includes) {
-            const auto it = files.find(file);
-            if (it != files.end()) Import(it->second, depth + 1);
-            else if (!CoreFile(file)) {
-                if (!externalLibraries || file.empty() || file.find_first_of("/\\:") != file.npos)
-                    throw ScriptError{"Could not read file " + file};
-                external = true;
-            }
+            if (auto local = files.find(file); local != files.end()) Import(file, local->second, false, depth + 1);
+            else if (auto dep = libraries.find(file); dep != libraries.end()) {
+                if (!imported.contains(&dep->second)) dependencies.emplace_back(file, &dep->second);
+                Import(file, dep->second, false, depth + 1);
+            } else if (auto base = system.find(file); base != system.end()) Import(file, base->second, true, depth + 1);
+            else throw ScriptError{"Could not read file " + file};
         }
         for (const auto& [name, type] : source.classes)
             if (!classes.emplace(name, &type).second)
-                throw ScriptError{"Class " + name + " has already been declared"};
+                throw ScriptError{"Class " + std::string(name) + " has already been declared"};
     }
 
-    // 423E10/42D570: follow all declared bases. Never infer an external library's hierarchy.
+    // 419790/423E10: only symbols in the recursive include closure can supply a base class.
     unsigned Resolve(View name, unsigned depth = 0)
     {
         if (depth > 128) throw ScriptError{"Stack overflow; code nested too deep."};
         const auto it = classes.find(name);
-        if (it == classes.end()) {
-            // gs_native_api.tsv: Locomotive -> Vehicle -> Trackside, Signal -> Trackside.
-            if (name == "Locomotive" || name == "Vehicle") return Vehicle | Trackside;
-            if (name == "Signal") return Signal | Trackside;
-            if (name == "CarSignal" || name == "Trackside") return Trackside;
-            if (external || name == "TrackMark" || name == "Trigger") return External;
-            if (OneOf(name, {"GSObject", "GameObject", "TrainzGameObject", "PropertyObject", "ModuleScript",
-                             "DriverCommand", "DriverScheduleCommand", "CustomCommand", "DefaultLocomotiveCabin",
-                             "SceneryWithTrack", "ScenarioBehavior", "Library", "TrainzScriptBase", "MeshObject",
-                             "MapObject", "Buildable", "Cabin", "CabinData", "Industry", "Crossing", "Turntable",
-                             "DriverCharacter", "Servlet", "Browser", "BrowserInterface", "CabinControl", "Asset",
-                             "ProductFilter", "ProductQueue", "Soup", "KUID", "Train", "Track", "Junction"})) return 0;
+        if (it == classes.end())
             throw ScriptError{"Class " + std::string(name) + " has not been declared"};
-        }
         constexpr unsigned pending = 0x80;
         auto [entry, first] = resolved.emplace(name, pending);
         if (!first) {
@@ -444,12 +577,59 @@ struct Translation {
         for (const auto& base : it->second->bases) {
             const auto parent = classes.find(base);
             if (parent != classes.end()) {
-                if (parent->second->specifiers & 4) throw ScriptError{"Cannot extend static class " + base};
-                if (parent->second->specifiers & 8) throw ScriptError{"Cannot extend final class " + base};
+                if (parent->second->specifiers & 4) throw ScriptError{"Cannot extend static class " + std::string(base)};
+                if (parent->second->specifiers & 8) throw ScriptError{"Cannot extend final class " + std::string(base)};
             }
             kind |= Resolve(base, depth + 1);
         }
         return entry->second = kind;
+    }
+
+    void Ancestors(const Class& type, std::set<const Class*>& seen, unsigned depth = 0) const
+    {
+        if (depth > 128) throw ScriptError{"Stack overflow; code nested too deep."};
+        for (auto base : type.bases) {
+            const auto* parent = classes.at(base);
+            if (seen.insert(parent).second) Ancestors(*parent, seen, depth + 1);
+        }
+    }
+
+    // 420BD0, 4212D0, 422200..422FD0: bind names after declarations, including forward references.
+    void Bind(View filename, const Class& type) const
+    {
+        std::set<const Class*> scope;
+        Ancestors(type, scope);
+        for (const auto* parent : scope) {
+            for (const auto& [signature, method] : parent->methods)
+                if ((method.flags & 8) && type.methods.contains(signature))
+                    throw ScriptError{"Cannot override final function"};
+        }
+        scope.insert(&type);
+        for (const auto& ref : type.references) {
+            const auto found = classes.find(ref.name);
+            const auto error = [&](std::string message) {
+                throw ScriptError{std::string(filename) + "(" + std::to_string(ref.line) + ") : " + message};
+            };
+            if (ref.use == Use::Call) {
+                const auto prefix = std::string(ref.name) + "(";
+                if (std::none_of(scope.begin(), scope.end(), [&](const Class* c) {
+                        const auto it = c->methods.lower_bound(prefix);
+                        return it != c->methods.end() && it->first.starts_with(prefix);
+                    })) error("function " + std::string(ref.name) + " not declared");
+            } else if (ref.use == Use::Variable) {
+                if (std::any_of(scope.begin(), scope.end(), [&](const Class* c) { return c->members.contains(ref.name); }))
+                    continue;
+                if (found == classes.end()) error("variable " + std::string(ref.name) + " not declared");
+                else if (!(found->second->specifiers & 4)) error("class " + std::string(ref.name) + " is not static");
+            } else if (found == classes.end()) {
+                const auto name = std::string(ref.name);
+                if (ref.use == Use::IsClass) error("class " + name + " not declared for .isclass operator");
+                if (ref.use == Use::Cast) error("class " + name + " not defined");
+                if (ref.use == Use::Construct) error("cannot find class " + name + " in this translation unit");
+                error("object<" + name + "> not declared");
+            } else if (ref.use == Use::Construct && (found->second->specifiers & 0x44))
+                error("cannot new static or game class");
+        }
     }
 };
 
@@ -460,54 +640,67 @@ void CheckKind(View tags, unsigned kind)
     const bool signal = HasToken(tags, "?WA");
     const bool trackside = vehicle || signal || HasToken(tags, "TO");
     const auto mismatch = [kind](bool expected, unsigned bit) {
-        return expected ? !(kind & (bit | External)) : (kind & bit) != 0;
+        return expected != ((kind & bit) != 0);
     };
     if (mismatch(vehicle, Vehicle)) throw ScriptError{"Script class does not match asset kind (vehicle)."};
     if (mismatch(trackside, Trackside)) throw ScriptError{"Script class does not match asset kind (trackside)."};
     if (mismatch(signal, Signal)) throw ScriptError{"Script class does not match asset kind (signal)."};
 }
 
-void Validate(const fs::path& directory, const LocalConfig& config)
+bool Validate(const fs::path& directory, LocalConfig& config, const fs::path& privateRoot)
 {
     // 4BB400/4C27A0: default class precedes path folding. A leading '/' selects a system library.
-    if (config.script.empty() || config.script.starts_with('/')) return;
+    if (config.script.empty() || config.script.starts_with('/')) return true;
     const View stem = View(config.script).substr(0, config.script.rfind('.'));
     const auto primary = Lower(stem) + ".gs";
     const View name = config.className.empty() ? stem : View(config.className);
 
     // 4C35BF: validate every direct child source. Never open a path taken from script text.
-    Sources files;
-    std::string bytes;
-    for (const auto& entry : fs::directory_iterator(directory)) {
-        const auto path = entry.path().filename();
-        if (Lower(path.extension().string()) != ".gs" || entry.is_directory()) continue;
-        const auto file = Lower(path.string());
-        if (!LocalAsset::ReadFileBytes(entry.path(), bytes))
-            throw ScriptError{"Unable to read script source file '" + file + "'"};
-        Parser{Scanner{bytes, {}}, file}.Parse(files[file]);
-    }
+    Sources files, libraries;
+    IndexDirectory(files, directory);
     const auto main = files.find(primary);
     if (main == files.end()) throw ScriptError{"Unable to locate primary script source file '" + primary + "'"};
+    if (config.record.build >= 2.9f) {
+        for (const auto& id : config.scriptIncludes) {
+            const auto path = InstalledPackageDirectory(privateRoot, id);
+            if (!path.empty()) IndexDirectory(libraries, path);
+        }
+    }
+    auto& system = SystemScripts(privateRoot);
+    std::vector<ScriptSource> inputs;
     unsigned kind = 0;
-    for (const auto& [file, source] : files) {
-        Translation unit{files, config.hasScriptIncludes && config.record.build >= 2.9f, {}, {}, {}};
-        unit.Import(source);
-        for (const auto& entry : source.classes) {
-            const auto flags = unit.Resolve(entry.first);
-            if (file == primary && name == entry.first) kind = flags;
+    for (auto& [file, source] : files) {
+        Translation unit{files, libraries, system, primary, compiler && file == primary ? &inputs : nullptr};
+        unit.Import(file, source);
+        for (const auto& [symbol, type] : source.classes) {
+            const auto flags = unit.Resolve(symbol);
+            if (file == primary && name == symbol) kind = flags;
+            if (!compiler || file != primary) unit.Bind(file, type);
+        }
+        for (const auto& [library, dependency] : unit.dependencies) {
+            for (const auto& [symbol, type] : dependency->classes) {
+                unit.Resolve(symbol);
+                if (!unit.inputs) unit.Bind(library, type);
+            }
         }
     }
     if (!main->second.classes.contains(name)) throw ScriptError{"Unable to link compiled script class."};
     CheckKind(config.record.text6c, kind);
+    if (!compiler) return true;
+    config.scriptCompiled = compiler(privateRoot, inputs, config);
+    return config.scriptCompiled;
 }
 
 }  // namespace
 
-bool ValidateLocalScript(const std::filesystem::path& directory, LocalConfig& config)
+void SetLocalScriptCompiler(ScriptCompiler callback) { compiler = callback; }
+
+bool ValidateLocalScript(const std::filesystem::path& directory, LocalConfig& config,
+                         const std::filesystem::path& privateRoot)
 {
+    config.scriptCompiled = false;
     try {
-        Validate(directory, config);
-        return true;
+        return Validate(directory, config, privateRoot);
     } catch (ScriptError& error) {
         config.errors.push_back(std::move(error.message));
     } catch (const std::filesystem::filesystem_error& error) {

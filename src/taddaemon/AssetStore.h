@@ -6,6 +6,7 @@
 #include "LocalPackages.h"
 #include "SaveScheduler.h"
 #include "Transport.h"
+#include <functional>
 
 namespace Trainz {
 
@@ -13,7 +14,7 @@ namespace Trainz {
 class AssetStore {
 public:
     explicit AssetStore(std::filesystem::path privateRoot);
-    bool Open(const std::filesystem::path& prebuilt);
+    bool Open(const std::filesystem::path& prebuilt, const std::function<void()>& beforeScan = {});
     bool Close();
     bool Tick(float now, bool busy = false);
     bool Flush();
@@ -24,6 +25,8 @@ public:
 
     // Hold this lock across queries; never hold it across a worker join or network I/O.
     std::recursive_mutex& Mutex() { return scheduler.Mutex(); }
+    // TrainzUtil requests a string setting even during compilation under the package lock.
+    std::mutex& SettingsMutex() { return settingsMutex; }
     const AssetIndex& Index() const { return index; }
     AssetIndex& MutableIndex() { return index; }
     const std::filesystem::path& Root() const { return root; }
@@ -57,6 +60,7 @@ private:
     bool SetSetting(unsigned command, TStream& input);
     bool OpenSql(const std::filesystem::path& prebuilt, bool& rebuild);
 
+    std::mutex settingsMutex;
     const std::filesystem::path root, primary, temp, backup;
     std::filesystem::path gameRoot;
     AssetIndex index;

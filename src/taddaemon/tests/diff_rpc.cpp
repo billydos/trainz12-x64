@@ -77,9 +77,15 @@ void Validation(Lab& lab, RpcServer& server)
     assert(other.SendRequest({141, 5, result}) && other.ReadReply(reply));
     assert(caller.ReadReply(reply) && reply.id == 3 && reply.payload == Bytes{1});
     assert(caller.SendRequest({38, 6, request}) && other.ReadReply(reply));
+    server.Tick(1);
+    server.Tick(32); // A long-running request is not idle.
     assert(other.SendRequest({141, 7, failed}) && other.ReadReply(reply));
     assert(caller.ReadReply(reply) && reply.id == 6 && reply.payload == Bytes{0});
-    assert(caller.Disconnect() && other.Disconnect());
+    server.Tick(33);
+    server.Tick(62);
+    assert(other.SendRequest({141, 8, failed}) && other.ReadReply(reply) && reply.id == 8);
+    server.Tick(63);
+    assert(!other.ReadReply(reply) && caller.Disconnect());
     assert(!a.get() && !b.get() && !c.get());
 }
 

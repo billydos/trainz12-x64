@@ -78,10 +78,10 @@ std::string KuidBytes(KUID id)
 
 std::string KuidText(KUID id) { return Acs::TagText({"kuid", KuidBytes(id), 13}); }
 
-bool Validate(const fs::path& path, KUID expected, LocalConfig& config)
+bool Validate(const AssetStore& store, const fs::path& path, KUID expected, LocalConfig& config)
 {
     return PlainTree(path) && ReadLocalConfig(path, config) &&
-           (expected == invalid || expected == config.record.id) && ValidateLocalScript(path, config);
+           (expected == invalid || expected == config.record.id) && ValidateLocalScript(path, config, store.Root());
 }
 
 // 4572B0 / 457390 return a null mount and a physical path; originals use 457470.
@@ -210,7 +210,7 @@ bool SameFiles(const fs::path& a, const fs::path& b)
 bool Install(AssetStore& store, const fs::path& path, unsigned flags, bool prompt, KUID& id)
 {
     LocalConfig config;
-    if (!Validate(path, invalid, config)) return false;
+    if (!Validate(store, path, invalid, config)) return false;
     const auto* before = store.Index().Find(config.record.id);
     if (before && IsInstalled(*before) && (prompt || !before->text5c.empty())) return false;
     // 490DB1 selects commit vs leaving the imported asset in editing.
@@ -276,7 +276,7 @@ Tag Field(View body, View name)
     return {};
 }
 
-bool Manifest(const fs::path& folder, std::vector<KUID>& ids, bool& built)
+bool Manifest(const AssetStore& store, const fs::path& folder, std::vector<KUID>& ids, bool& built)
 {
     std::string bytes;
     if (!PlainTree(folder) || !CompileLocalConfig(folder, bytes)) return false;
@@ -292,7 +292,7 @@ bool Manifest(const fs::path& folder, std::vector<KUID>& ids, bool& built)
         const auto id = Acs::TagKUID(Field(entry.data, "kuid").data);
         if (id == invalid || !seen.insert(id).second) return false;
         LocalConfig config;
-        if (!Validate(folder / "content" / PackageLeaf(id), id, config) || !config.script.empty()) return false;
+        if (!Validate(store, folder / "content" / PackageLeaf(id), id, config) || !config.script.empty()) return false;
         ids.push_back(id);
     }
     return !ids.empty();
@@ -305,7 +305,7 @@ bool InstallPackage(AssetStore& store, const fs::path& folder, View identifier)
         !store.PrivatePath("packages\\" + std::string(identifier), target) || fs::exists(target)) return false;
     std::vector<KUID> ids;
     bool built;
-    if (!Manifest(folder, ids, built) || !built) return false;
+    if (!Manifest(store, folder, ids, built) || !built) return false;
     for (auto id : ids) if (const auto* row = store.Index().Find(id); row && IsInstalled(*row)) return false;
     fs::create_directory(target.parent_path());
     fs::rename(folder, target);
@@ -320,6 +320,14 @@ bool InstallPackage(AssetStore& store, const fs::path& folder, View identifier)
         ++installed;
     }
     return true;
+}
+
+bool ExtractFiles(const fs::path& folder, View body, unsigned& budget)
+{
+    const auto compression = Acs::TagText(Field(body, "compression"));
+    const auto files = Field(body, "files");
+    return (compression.empty() || compression == "LZSS") && !files.name.empty() && !files.type &&
+           fs::create_directory(folder) && Extract(folder, files.data, !compression.empty(), budget);
 }
 
 // 483A80 / 492C10: archive v1 has parallel contents-table and assets containers.
@@ -345,26 +353,10 @@ unsigned InstallCdp(AssetStore& store, const fs::path& path, unsigned flags, boo
         if (!Acs::TakeTag(entries, entry) || entry.type || !Acs::TakeTag(table, item) ||
             staged.size() >= 4096 || (package && !entries.empty())) return 0;
         const auto folder = stage.path / std::to_string(staged.size());
-        const auto compression = Acs::TagText(Field(entry.data, "compression"));
-        const auto files = Field(entry.data, "files");
-        if ((!compression.empty() && compression != "LZSS") || files.name.empty() || files.type ||
-            !fs::create_directory(folder) || !Extract(folder, files.data, !compression.empty(), budget)) return 0;
-        if (package) return table.empty() && InstallPackage(store, folder, identifier);
-        if (item.type == 13 && Acs::TagKUID(item.data) != Acs::TagKUID(Field(entry.data, "kuid").data)) return 0;
-        if (fs::exists(folder / "config.txt") || fs::exists(folder / "config.chump")) return 0;
-        std::string config("ACS$\1\0\0\0\0\0\0\0\0\0\0\0", 16);
-        View rest = entry.data;
-        while (!rest.empty()) {
-            const auto before = rest;
-            Tag field;
-            if (!Acs::TakeTag(rest, field)) return 0;
-            if (field.name != "compression" && field.name != "files" && field.name != "dsid" && field.name != "folder-icon")
-                config.append(before.substr(0, before.size() - rest.size()));
-        }
-        Acs::FinishTag(config, 12);
-        LocalConfig checked;
-        if (!WriteFileBytes(folder / "config.chump", config) || !ReadLocalConfig(folder, checked) ||
-            !ValidateLocalScript(folder, checked)) return 0;
+        if (package) return table.empty() && ExtractFiles(folder, entry.data, budget) && InstallPackage(store, folder, identifier);
+        const auto expected = Acs::TagKUID(item.data);
+        if (item.type != 13 || !PackageTasks::UnpackMember(store, folder, entry.data, expected, budget))
+            return 0;
         staged.push_back(folder);
     }
     if (!table.empty()) return 0;
@@ -392,7 +384,7 @@ bool Build(AssetStore& store, const fs::path& path, const std::string& platform,
         if (!row || !row->text5c.empty() || IsObsolete(store.Index(), *row) || IsFaulty(store.Index(), *row)) return false;
         const auto source = store.Directory(id);
         LocalConfig config;
-        if (!Validate(source, id, config) || !config.script.empty()) return false;
+        if (!Validate(store, source, id, config) || !config.script.empty()) return false;
         for (auto dep : config.dependencies) {
             dep = ResolveSecondary(store.Index(), dep);
             const auto* child = store.Index().Find(dep);
@@ -419,7 +411,7 @@ bool CompilePackage(AssetStore& store, const fs::path& path)
 {
     std::vector<KUID> ids;
     bool built;
-    if (!Manifest(path, ids, built) || built || fs::exists(path / "asset-libraries-61388")) return false;
+    if (!Manifest(store, path, ids, built) || built || fs::exists(path / "asset-libraries-61388")) return false;
     // Edit the typed manifest, not an arbitrary matching token in a comment or nested value.
     Staging stage(store);
     std::string bytes;
@@ -439,6 +431,26 @@ bool CompilePackage(AssetStore& store, const fs::path& path)
     return !error;
 }
 } // namespace
+
+bool PackageTasks::UnpackMember(const AssetStore& store, const fs::path& folder, View body, KUID expected, unsigned& budget)
+{
+    const auto id = Field(body, "kuid");
+    fs::path staging;
+    if (expected == invalid || id.type != 13 || Acs::TagKUID(id.data) != expected ||
+        !store.PrivatePath(folder.string(), staging) || !ExtractFiles(staging, body, budget) ||
+        fs::exists(staging / "config.txt") || fs::exists(staging / "config.chump")) return false;
+    std::string config("ACS$\1\0\0\0\0\0\0\0\0\0\0\0", 16);
+    while (!body.empty()) {
+        const auto before = body;
+        Tag field;
+        if (!Acs::TakeTag(body, field)) return false;
+        if (field.name != "compression" && field.name != "files" && field.name != "dsid" && field.name != "folder-icon")
+            config.append(before.substr(0, before.size() - body.size()));
+    }
+    Acs::FinishTag(config, 12);
+    LocalConfig checked;
+    return WriteFileBytes(staging / "config.chump", config) && Validate(store, staging, expected, checked);
+}
 
 struct PackageTasks::Repair {
     unsigned owner, level;
@@ -593,7 +605,7 @@ bool PackageTasks::Dispatch(unsigned cmd, unsigned connection, AssetStore& store
             if (!row->text5c.empty()) return Flag(output, Files([&] {
                 fs::path folder;
                 LocalConfig config;
-                return store.PrivatePath(row->text5c, folder) && Validate(folder, id, config);
+                return store.PrivatePath(row->text5c, folder) && Validate(store, folder, id, config);
             }));
             return Flag(output, store.Invalidate(id) && store.Diagnostics().errors.empty());
         }
@@ -647,15 +659,16 @@ bool PackageTasks::Dispatch(unsigned cmd, unsigned connection, AssetStore& store
         if (cmd == 64 && !mount.empty()) {
             if ((mount != "local" && mount != "editing" && mount != "original") || name.empty() ||
                 name.front() == '/' || name.front() == '\\' || name.find(':') != name.npos) return false;
+            if (name.ends_with('/') || name.ends_with('\\')) name.pop_back();
+            if (name.empty()) return false;
             name = mount + "\\" + name;
         }
         if (!store.PrivatePath(name, path)) return false;
         if (cmd == 65) return InstallCdp(store, path, 0, false, true) != 0;
         if (cmd == 63) return CompilePackage(store, path);
         if (cmd == 64) {
-            // The local validator does not emit GS bytecode. Never report a source-only library as compiled.
             LocalConfig config;
-            return Validate(path, invalid, config) && config.script.empty();
+            return Validate(store, path, invalid, config) && (config.script.empty() || config.scriptCompiled);
         }
         for (const auto& package : required) {
             fs::path dependency;

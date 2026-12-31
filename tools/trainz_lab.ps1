@@ -67,7 +67,7 @@ if ($PSCmdlet.ParameterSetName -in 'Frame','Close') {
 }
 
 function Assert-Idle {
-    $running = @(Get-Process trainz,TADDaemon,Launcher,CMP,ContentManager -ErrorAction SilentlyContinue)
+    $running = @(Get-Process trainz,TADDaemon,Launcher,CMP,ContentManager,TrainzUtil -ErrorAction SilentlyContinue)
     if ($JoinRun) {
         if (!$Manager -or !$DaemonHash) { throw 'JoinRun requires Manager and DaemonHash' }
         Assert-Local "$lab\run-$JoinRun"
@@ -110,6 +110,13 @@ foreach ($file in @((Split-Path -Leaf $exe),'TADDaemon.exe') + $requiredModules)
     $hashes[$file] = (Get-FileHash -LiteralPath "$bin\$file" -Algorithm SHA256).Hash
 }
 if ($DaemonHash -and $hashes.'TADDaemon.exe' -ne $DaemonHash) { throw 'Unexpected lab daemon' }
+if ($DaemonHash) {
+    Assert-Local "$bin\TrainzUtil.exe"
+    $hashes.'TrainzUtil.exe' = (Get-FileHash -LiteralPath "$bin\TrainzUtil.exe").Hash
+    if ($hashes.'TrainzUtil.exe' -ne '6545ECB8C4ACE9472104F43A8362EC913EE57E02F48C222B05F57BC3A146DAFE') {
+        throw 'Unexpected TrainzUtil for build 61388'
+    }
+}
 function Save-Modules($Process, [string[]]$Required) {
     if ($Process.HasExited) { return $false }
     $files = @(& $ps32 -NoProfile -Command "[Console]::OutputEncoding=[Text.Encoding]::UTF8; (Get-Process -Id $($Process.Id)).Modules | ForEach-Object FileName" 2>$null)
@@ -328,7 +335,7 @@ if ($daemon) {
         $log = "$bin\tad-$($daemon.Id).log"
         Assert-Local $log
         Copy-Item -LiteralPath $log -Destination "$out\TADDaemon.log"
-        $result.daemonEnd = (Get-Content $log -First 1) -match '^ready port=\d+ records=[1-9]\d*$' -and
+        $result.daemonEnd = [bool](Select-String -Path $log -Pattern '^ready port=\d+ records=[1-9]\d*$' -Quiet) -and
             (Get-Content $log -Tail 1) -eq 'database closed' -and
             [bool](Select-String -Path $log -Pattern '^rpc ' -Quiet) -and
             !(Select-String -Path $log -Pattern 'failed \(commandID=|unknown commandID=' -Quiet)

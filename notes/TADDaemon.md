@@ -402,12 +402,12 @@ dependencies, and handles import, edit, commit, revert, removal and invalidation
 Displaced directories stay in private `.package-*` folders. Config and GS checks
 cover text and ACS, resources, dependencies, includes, class hierarchy and kind.
 Legacy integer asset numbers, empty fields and binary thumbnails occur on disk.
-Text export refuses unrepresentable fields instead of dropping them. Validation
-is not a full TET geometry/texture checker or GS bytecode compiler. System classes
-and external script libraries are only partly resolved. Commands 38/140/141 test
-delegated validation with a registered host, including wrong-client replies and
-disconnect. No external host is launched. The offline package API does not expose
-arbitrary filesystem operations to RPC clients.
+Text export refuses unrepresentable fields instead of dropping them. Checks include
+required tags, JIRF chunks, LOD references, image and texture structure, not full
+mesh or texture decoding. Installed `config.chump` packages can retain both the
+texture descriptor and its compiled data. Script lookup includes shipped `.gs`
+files and declared libraries in the private profile. The standalone tests check
+the parser and compiler interface; the lab service uses the retail compiler below.
 
 **U8.** Pass the writable store to `RpcServer`, call `Tick` on the main loop, stop
 readers and check `Close()` before destruction. Tests exercise updates to repair
@@ -441,10 +441,12 @@ spans SQL, package directories and TDX. Error-path tests are not stock crash par
 
 Run the six additional `diff_*` programs above with no arguments in the same isolated
 Win32 fixture. `diff_downloads` uses a local gzip listing and a synthetic CDP, not an
-account. The server does not contact the DLS, launch a command host, load arbitrary TNI
-providers or implement product-key operations (131–133). Archive operations can use
-a registered command host. Command 271 checks the shipped precompiled `gs.gsl` against
-the private copy; this does not replace the script compiler.
+account. Export one self-authored, script-free library containing `config.txt`
+and a separate payload file with the retail tools. Run `diff_tasks.exe <cdp>
+<source-dir>` and `diff_archives.exe <cmpa> <source-dir>` against those exports.
+The server does not contact the DLS, load arbitrary TNI providers or implement
+product-key operations (131–133). Command 271 checks the shipped precompiled
+`gs.gsl` against the private copy.
 
 Use the [lab runbook](agents/cutover.md#repeatable-game-checks), including the **newly
 built** window helper. Park the old lab files outside `game`, stage a disposable full
@@ -452,6 +454,9 @@ profile and the new Win32 `bin/TADDaemon.exe`, and pass the SHA-256 of the **bui
 output** to the launcher. Never stage it in the installed game. The executable requires
 `TRAINZ_TAD_LAB` matching its own `.scratch/game61388/game` root. The launcher sets this
 only in the hash-checked mode. Its log contains command metadata, not request payloads.
+Keep the hash-checked build 61388 `bin/TrainzUtil.exe` in place. The service uses
+it for `tadcommandhost` and `compile`, not as a substitute database server. For
+shutdown checks use retail DX9 with the [local TNI allocator correction](../MODLOG.md#trainznativeinterface-keep-the-static-sentinel-on-the-vc80-heap).
 
 ```powershell
 $hash = (Get-FileHash build32-all/Release/TADDaemon.exe).Hash
@@ -484,20 +489,37 @@ The isolated service matched 91 captured responses in each session mode. For 16
 local URL cases, compare the status bytes after the connection-specific 64-bit
 handle, then query 232 and release with 231. Invalid archive handle 195 closes
 the connection. The earlier 52 read-only cases and both index round trips still
-match. All 20 test targets passed with each KernelStandard. Synthetic CDP and
-CMPA cases do not establish parity for arbitrary retail packages. Local validation
-still lacks the full TET/GS toolchain and command-host launch. Network transfers,
-account workflows and external TNI services are outside the offline check.
+match. All 20 test targets passed with each KernelStandard.
 
-The new EXE ran without a second daemon image and opened the stock database.
-Trainz and Content Manager each passed a solo open/exit. In both joint runs a
-single listener served both clients, the remaining client kept its connection
-after the other exited, and the service closed with exit 0. Stock TADDaemon
-subsequently returned a setting written by the replacement, 784709 records and
-repair level 0. **Joint shutdown is not clean:** Trainz exited `0xC0000005`
-after `End.` in both orders (`ntdll+4E8F2` and `+4E938`). Stock-only controls
-also hit `ntdll+4E8F2` and `+4E906`; the faulting module alone does not establish
-the cause. Do not waive the exit-code gate or deploy to a real profile.
+`TrainzUtil` requests language (102) even with `-notadclient`. The listener must
+serve settings during cold validation without waiting for the package lock. The
+host registers with 140 and returns 141 on the same connection. Two concurrent
+validations used one host. The 30-second idle disconnect (`45A545`) and subsequent
+restart passed with Content Manager open. For 64, compiling by leaf in a private
+workspace regenerated the same 1,300-byte GSL as retail from an empty asset cache;
+a type error returned false. This is not a native port of the GS compiler.
+
+The retail CDP and CMPA of a local library survived import and reopen with the
+original payload. For 195, opening an archive-only KUID for edit (`4BBF60`) gives
+the host an empty directory to populate before commit. Unlike validation (`47698B`),
+`464D68` and `4653AB` read diagnostics on a different stream. The archive handlers
+read the host reply from offset zero. In particular, both services returned `00`
+for 211 while writing a valid 275-byte file identical except for the generated
+archive ID. Check the file and reimport it; the response alone is not proof.
+
+With the retail TNI, Trainz previously faulted after `End.` in both joint runs
+and in stock controls. The unload probe saw the CRT-owned tree sentinel reach
+the replacement free callback once with retail TNI and never with the correction.
+This identifies a teardown defect, not the stack of every earlier crash. With
+only that DLL corrected on the retail DX9 stack, solo and joint runs passed in
+both exit orders. The survivor kept the same daemon PID and socket; the clients
+and daemon exited 0. Elevated Railroad reached 11 km/h, returned a matching 23
+in motion and stopped at 26 m before exiting without saving.
+
+No stock daemon image was needed by the replacement. Stock reopened the modified
+profile (784,711 rows including the two test assets) and resolved the imported
+package. These are isolated offline checks, not coverage of arbitrary third-party
+content, network transfers, accounts or external TNI services.
 
 ## Reconstruction units
 

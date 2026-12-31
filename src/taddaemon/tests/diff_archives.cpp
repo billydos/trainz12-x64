@@ -1,7 +1,9 @@
 #undef NDEBUG
+#include "../Acs.h"
 #include "../ArchiveTasks.h"
 #include "../AssetStore.h"
 #include "../IndexWriter.h"
+#include "../PackageTasks.h"
 #include "Stream.h"
 
 #include <windows.h>
@@ -99,6 +101,83 @@ void Seed(const fs::path& root)
     db.Close();
 }
 
+void Replay(const fs::path& root, const fs::path& base, const fs::path& cmpa, const fs::path& source)
+{
+    LocalConfig expected;
+    assert(ReadLocalConfig(source, expected) && expected.script.empty());
+    const auto id = expected.record.id;
+    assert(fs::copy_file(cmpa, root / "stock.cmpa"));
+    Seed(root);
+    unsigned handle;
+    {
+        AssetStore store(root);
+        assert(store.Open(base));
+        ArchiveTasks tasks;
+        Client client{tasks, store, 1};
+        assert(client.Request(196, 17));
+        handle = client.Word(193, "stock.cmpa");
+        assert(handle && client.Byte(210, handle, "stock.cmpa"));
+        assert(client.Word(205, handle) == 1 && client.Word(204, handle) == 1 && client.result.ReadKUID() == id);
+        assert(client.Word(194, 1, id) == 1 && client.result.Read32() == handle);
+        fs::path edit;
+        assert(store.Edit(id, edit) && fs::is_empty(edit));
+        assert(store.Revert(id) && !fs::exists(edit) && store.Directory(id).empty());
+        // Indexing a CMPA must not install a member without the command host.
+        assert(client.Word(195, handle, 1, id) == 1 && client.result.ReadKUID() == id && store.Directory(id).empty());
+        tasks.host = [&](unsigned connection, Jet::DynamicBuffer& request, Jet::DynamicBuffer& response) {
+            TBuffer in(request), out(response);
+            assert(connection == 1 && in.Read32() == 3 && in.Read32() == handle);
+            const fs::path path(in.ReadString());
+            assert(path == root / "stock.cmpa" && in.Read32() == 1 && in.ReadKUID() == id && in.AtEnd());
+            std::string bytes;
+            assert(LocalAsset::ReadFileBytes(path, bytes));
+            Jet::DynamicBuffer data(bytes.data(), static_cast<unsigned>(bytes.size()), true);
+            TBuffer archive(data);
+            assert(archive.Read32() == 0x6b617263 && archive.Read32() == 1 && archive.Read32() == 0x406ccccd);
+            assert(archive.Read32() == bytes.size() && archive.Read32() == handle && archive.ReadKUID() == id);
+            const auto next = archive.Read32();
+            IndexTree member;
+            assert(Acs::ReadTree(archive, member) && archive.Position() == next);
+            assert(archive.ReadKUID() == invalid && archive.AtEnd() && !archive.Failed());
+            unsigned budget = 256 * 1024 * 1024;
+            const auto folder = root / "member";
+            assert(!PackageTasks::UnpackMember(store, folder, member.data, invalid, budget) && !fs::exists(folder));
+            assert(PackageTasks::UnpackMember(store, folder, member.data, id, budget));
+            KUID installed;
+            assert(store.Install(folder, installed) && installed == id);
+            return out.Write32(0) == 4 && out.Write32(0) == 4 && out.Write32(0) == 4;
+        };
+        assert(client.Word(195, handle, 1, id) == 0);
+        assert(store.Close());
+    }
+    AssetStore reopened(root);
+    assert(reopened.Open(base));
+    const auto& rows = reopened.Index().tables.archives;
+    assert(rows.size() == 1 && rows[0].word120 == handle && rows[0].path == "stock.cmpa" && rows[0].label == "stock");
+    assert(rows[0].assets == std::vector<KUID>{id});
+    const auto* row = reopened.Index().Find(id);
+    assert(row && (row->flags[4] & 0x10) && row->text50 == expected.record.text50);
+    assert(row->build == expected.record.build && row->text6c == expected.record.text6c);
+    const auto installed = reopened.Directory(id);
+    assert(fs::is_regular_file(installed / "config.chump"));
+    bool payload = false;
+    for (const auto& file : fs::recursive_directory_iterator(source)) {
+        const auto leaf = file.path().lexically_relative(source);
+        if (file.is_directory() || leaf == "config.txt" || leaf == "config.chump") continue;
+        std::string original, imported;
+        assert(LocalAsset::ReadFileBytes(file.path(), original) && LocalAsset::ReadFileBytes(installed / leaf, imported));
+        assert(original == imported);
+        payload = true;
+    }
+    assert(payload);
+    ArchiveTasks tasks;
+    Client again{tasks, reopened, 2};
+    assert(again.Request(196, handle) && !again.Word(205, handle));
+    assert(again.Word(193, "stock.cmpa") == handle && again.Word(204, handle) == 1 && again.result.ReadKUID() == id);
+    assert(reopened.Close());
+    std::puts("CMPA: registration, coverage, host install, metadata, payload, restart and reimport passed");
+}
+
 unsigned Exercise(const fs::path& root, const fs::path& base)
 {
     Seed(root);
@@ -167,8 +246,12 @@ unsigned Exercise(const fs::path& root, const fs::path& base)
             out.Write32(1);
             out.WriteKUID(c);
         } else {
-            assert(op == 2 && path == root / "written.cmpa");
+            assert(op == 2);
             File(path, 1, imported);
+            if (path == root / "unconfirmed.cmpa") return true; // diagnostics only
+            if (path == root / "stock-result.cmpa")
+                return out.Write32(0) == 4 && out.Write32(0) == 4 && out.Write32(1) == 4;
+            assert(path == root / "written.cmpa");
             const uint8_t saved = fs::is_regular_file(path);
             out.Write(&saved, 1);
         }
@@ -176,6 +259,8 @@ unsigned Exercise(const fs::path& root, const fs::path& base)
     };
     assert(!one.Byte(211, handle, "archive.cmpa"));
     assert(one.Word(195, imported, 2, a, c) == 1 && one.result.ReadKUID() == c);
+    assert(!one.Byte(211, imported, "unconfirmed.cmpa") && one.Byte(210, imported, "unconfirmed.cmpa"));
+    assert(!one.Byte(211, imported, "stock-result.cmpa") && one.Byte(210, imported, "stock-result.cmpa"));
     assert(one.Byte(211, imported, "written.cmpa") && one.Byte(210, imported, "written.cmpa"));
     assert(one.Request(196, imported) && !one.Word(205, imported));
     assert(one.Word(193, "written.cmpa") == imported && one.Word(205, imported) == 2);
@@ -200,12 +285,19 @@ void Restart(const fs::path& root, const fs::path& base, unsigned imported)
 }
 } // namespace
 
-int main()
+int main(int argc, char** argv)
 {
+    if (argc != 1 && argc != 3) {
+        std::fputs("Usage: diff_archives [stock.cmpa source-directory]\n", stderr);
+        return 2;
+    }
     const auto dir = fs::temp_directory_path() / ("Trainz-archives-" + std::to_string(GetCurrentProcessId()));
     assert(fs::create_directory(dir) && fs::create_directory(dir / "private") && fs::create_directory(dir / "base"));
-    const auto imported = Exercise(dir / "private", dir / "base");
-    Restart(dir / "private", dir / "base", imported);
+    if (argc == 3) Replay(dir / "private", dir / "base", argv[1], argv[2]);
+    else {
+        const auto imported = Exercise(dir / "private", dir / "base");
+        Restart(dir / "private", dir / "base", imported);
+        std::puts("Archives: edit lifetime, coverage, CMPA v0/v1, host and restart passed");
+    }
     fs::remove_all(dir);
-    std::puts("Archives: edit lifetime, coverage, CMPA v0/v1, host and restart passed");
 }

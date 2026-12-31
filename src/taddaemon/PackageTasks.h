@@ -3,6 +3,8 @@
 #include "KUID.h"
 
 #include <cstdint>
+#include <filesystem>
+#include <string_view>
 #include <unordered_map>
 #include <memory>
 
@@ -18,6 +20,10 @@ public:
     bool Dispatch(unsigned cmd, unsigned connection, AssetStore& store, TStream& input, TStream& output);
     void Tick(AssetStore& store);
     void Disconnect(unsigned connection);
+
+    // CDP entries and CMPA member trees share this body. The caller owns the new staging directory.
+    static bool UnpackMember(const AssetStore& store, const std::filesystem::path& folder,
+                             std::string_view body, KUID expected, unsigned& budget);
 
 private:
     struct Handle { KUID id; bool editing; };

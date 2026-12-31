@@ -69,7 +69,10 @@ bool AssetStore::SetSetting(unsigned command, TStream& input)
         return SetKUID(section, key, id);
     }
     if (!Acs::SetTag(tables.sections[section], {key, value, type})) return false;
-    index.settings[name] = Acs::TagText({key, value, type});
+    {
+        std::lock_guard lock(settingsMutex);
+        index.settings[name] = Acs::TagText({key, value, type});
+    }
     return scheduler.MarkDirty(0x40, clock);
 }
 
@@ -82,7 +85,10 @@ bool AssetStore::SetKUID(std::string_view section, std::string_view key, KUID id
     const Acs::Tag tag{key, {reinterpret_cast<const char*>(words), sizeof(words)}, 13};
     auto name = std::pair{std::string(section), std::string(key)};
     if (!Acs::SetTag(index.tables.sections[name.first], tag)) return false;
-    index.settings[std::move(name)] = Acs::TagText(tag);
+    {
+        std::lock_guard settingsLock(settingsMutex);
+        index.settings[std::move(name)] = Acs::TagText(tag);
+    }
     if (section == "kuid-generator" && key == "base-kuid")
         index.generatorAuthor = id == KUID{-1, -1, 127} ? -2 : id.author;
     return scheduler.MarkDirty(0x40, clock);

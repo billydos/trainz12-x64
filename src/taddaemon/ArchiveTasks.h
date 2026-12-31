@@ -16,7 +16,7 @@ public:
     ArchiveTasks(const ArchiveTasks&) = delete;
     ArchiveTasks& operator=(const ArchiveTasks&) = delete;
 
-    // The host consumes the notice body and returns the payload after diagnostics.
+    // Archive handlers read the raw notice reply, including the diagnostic prefix.
     using Host = std::function<bool(unsigned, Jet::DynamicBuffer&, Jet::DynamicBuffer&)>;
     Host host;
     bool Dispatch(unsigned cmd, unsigned connection, AssetStore& store, TStream& input, TStream& output);

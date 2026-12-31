@@ -75,6 +75,11 @@ void Settings(AssetStore& store, const fs::path& primary)
     call(105, [&](TStream& s) { key(s, "count"); s.Write32(0); }, empty);
     call(107, [&](TStream& s) { key(s, "id"); s.WriteKUID(asset); }, empty);
     assert(store.Dirty() == 0x40);
+    {
+        // TrainzUtil needs the language setting while its parent is validating under this lock.
+        std::lock_guard validating(store.Mutex());
+        call(102, [&](TStream& s) { key(s, "label"); }, [](TStream& s) { assert(s.ReadString() == "green"); });
+    }
     call(103, [&](TStream& s) { key(s, "label"); s.WriteString("blue"); }, empty);
     call(102, [&](TStream& s) { key(s, "label"); }, [](TStream& s) { assert(s.ReadString() == "blue"); });
     assert(!server.Tick(10));

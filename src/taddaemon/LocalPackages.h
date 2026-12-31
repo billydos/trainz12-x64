@@ -9,6 +9,7 @@
 
 namespace Trainz {
 std::string PackageLeaf(KUID id);
+std::filesystem::path InstalledPackageDirectory(const std::filesystem::path& root, KUID id);
 
 // The caller owns an isolated UserData directory and serializes edits with index readers.
 class LocalPackages {

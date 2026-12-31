@@ -332,10 +332,11 @@ Trace the index critical section and the client's receive gate before changing s
    compatibility and recovery on disposable copies. Reopen rebuilt data with the stock daemon
    and vice versa. Preserve this build as the reference for intentional changes.
 
-- **U10–U11: offline implementation under test.** The Win32 service and both
-  original clients exchange requests and reopen each other's data. Keep cutover
-  blocked on the [joint shutdown failure and remaining offline limits](notes/TADDaemon.md#u10u11-evidence-and-limits).
-  Retain the stock oracle and do not infer coverage from registration counts.
+- **U10–U11: Win32 offline lab checks passed.** The standalone daemon served
+  Trainz and retail Content Manager alone and together, in both exit orders.
+  Reopen worked both ways. Keep the [fixture limits](notes/TADDaemon.md#u10u11-evidence-and-limits):
+  corrected TNI for shutdown, retail TrainzUtil for command hosting and GS,
+  structural resource checks only. Preserve the stock oracle and writer lock.
 
 ### 10. Fix stalls in source, then evaluate SQLite independently
 

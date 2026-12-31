@@ -208,6 +208,19 @@ bool LocalPackages::Run(auto operation)
     return ok;
 }
 
+fs::path InstalledPackageDirectory(const fs::path& root, KUID id)
+{
+    const auto name = PackageName(id);
+    try {
+        for (auto location : {"local", "original"}) {
+            const auto directory = root / location / name;
+            if (!SafePath(directory)) return {};
+            if (Attributes(directory)) return directory;
+        }
+    } catch (const fs::filesystem_error&) { return {}; }
+    return {};
+}
+
 fs::path LocalPackages::Directory(KUID id) const
 {
     const auto* r = index.Find(id);
@@ -285,7 +298,7 @@ bool LocalPackages::Refresh(KUID id, bool local, bool original, const std::strin
         r.BuildSearchText();
     }
     if (r.id != id) return Fail("Package KUID does not match its directory");
-    const bool valid = parsed && ValidateLocalScript(directory, diagnostics);
+    const bool valid = parsed && ValidateLocalScript(directory, diagnostics, root);
     if (before) {
         r.text54 = before->text54;
         r.text48 = before->text48;
@@ -419,7 +432,7 @@ bool LocalPackages::Publish(const fs::path& source, KUID* installed, bool keepEd
     if (before && installed && !before->text5c.empty()) return Fail("Already open for edit");
     if (!installed && (!before || !SafeEdit(before->text5c) || root / before->text5c != source))
         return Fail("Edited KUID changed");
-    if (!ValidateLocalScript(source, diagnostics)) return false;
+    if (!ValidateLocalScript(source, diagnostics, root)) return false;
     const auto path = root / "local" / PackageName(id);
     if (!SafePath(path)) return Fail("Unsafe installation target");
     const bool replace = before && before->text68 == "local\\" + PackageName(id);
@@ -461,7 +474,9 @@ bool LocalPackages::Edit(KUID id, fs::path& directory)
         if (!r || !r->text5c.empty()) return Fail("Package missing or already open for edit");
         const auto source = Directory(id);
         Contents files;
-        if (!Inspect(source, files)) return Fail("Unsafe package directory");
+        // 4BBF60: an indexed archive member has no package yet. The host fills the empty edit.
+        const bool archived = r->text60.empty() && r->text68.empty() && IsArchived(index, *r);
+        if (!archived && !Inspect(source, files)) return Fail("Unsafe package directory");
         // 46BB3C: try the first 40 bytes of the display name before the 'edit ' fallback.
         auto leaf = (r->text54.empty() ? r->text50 : r->text54).substr(0, 40);
         for (auto& c : leaf) {
@@ -477,8 +492,9 @@ bool LocalPackages::Edit(KUID id, fs::path& directory)
         if (Attributes(target)) return Fail("Editing directory exists");
         Change change(root);
         const auto staged = change.work / "incoming";
-        fs::copy(source, staged, fs::copy_options::recursive);
-        if (!fs::exists(staged / "config.txt")) {
+        if (archived) fs::create_directory(staged);
+        else fs::copy(source, staged, fs::copy_options::recursive);
+        if (!archived && !fs::exists(staged / "config.txt")) {
             std::string text;
             if (!ExportLocalConfig(staged, text) || !WriteConfig(staged / "config.txt", text))
                 return Fail("Cannot export config.chump");

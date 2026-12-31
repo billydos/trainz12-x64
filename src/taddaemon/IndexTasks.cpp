@@ -215,6 +215,7 @@ bool Section(AssetStore& store, TStream& input)
     if (tree.data.empty()) {
         if (!sections.erase(name)) return true;
     } else sections[name] = std::move(tree.data);
+    std::lock_guard lock(store.SettingsMutex());
     auto it = index.settings.lower_bound({name, {}});
     while (it != index.settings.end() && it->first.first == name) it = index.settings.erase(it);
     if (const auto section = sections.find(name); section != sections.end()) {

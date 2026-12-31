@@ -6,6 +6,7 @@
 #include <condition_variable>
 #include <atomic>
 #include <deque>
+#include <filesystem>
 #include <memory>
 #include <mutex>
 #include <thread>
@@ -19,14 +20,17 @@ class AssetStore;
 class RpcServer {
 public:
     explicit RpcServer(const AssetIndex& index) : index(index) {}
-    explicit RpcServer(AssetStore& store);
+    using HostLauncher = bool (*)(const std::filesystem::path&);
+    explicit RpcServer(AssetStore& store, HostLauncher launch = nullptr);
 
+    void Ready();
     // One reader per accepted connection. Return the number of unclaimed requests cancelled on exit.
     size_t Serve(Connection socket);
     void RunWorker(std::stop_token stop);
     bool PumpMain();
     bool Tick(float now, bool busy = false);
     bool Stopping();
+    bool HasClients();
     void Shutdown();
 
 private:
@@ -38,10 +42,13 @@ private:
     };
     void Process(Pending& job);
     bool Validate(Pending& job, Jet::DynamicBuffer& output);
-    bool HostCall(unsigned caller, Jet::DynamicBuffer& request, Jet::DynamicBuffer& reply);
+    bool HostCall(unsigned caller, Jet::DynamicBuffer& request, Jet::DynamicBuffer& reply, bool skipDiagnostics);
     struct Tasks;
     std::shared_ptr<Tasks> tasks;
     bool stop = false, draining = false;
+    HostLauncher launchHost = nullptr;
+    bool ready = false;
+    bool starting = false;
     std::vector<std::shared_ptr<Session>> sessions;
     std::condition_variable hostReply;
     double lastNotice = 0;

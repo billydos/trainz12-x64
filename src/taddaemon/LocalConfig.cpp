@@ -1,5 +1,6 @@
 #include "LocalConfig.h"
 #include "Acs.h"
+#include <jet/Config.h>
 
 #include <windows.h>
 #include <algorithm>
@@ -9,6 +10,7 @@
 #include <cstring>
 #include <fstream>
 #include <map>
+#include <set>
 #include <string_view>
 
 namespace Trainz {
@@ -310,21 +312,194 @@ bool Export(View body, unsigned version, std::string& text, unsigned depth)
     return text.size() <= maxSize;
 }
 
-bool LocalFile(const Path& directory, View name)
+Path LocalFile(const Path& directory, View name)
 {
-    if (name.empty() || name.find(':') != View::npos) return false;
+    if (name.empty() || name.find(':') != View::npos || name.find('\0') != View::npos) return {};
     auto path = directory;
     for (;;) {
         const auto end = name.find_first_of("/\\");
         const auto part = name.substr(0, end);
-        if (part.empty() || part.ends_with('.') || part.ends_with(' ')) return false;
+        if (part.empty() || part.ends_with('.') || part.ends_with(' ')) return {};
         path /= std::u8string_view(reinterpret_cast<const char8_t*>(part.data()), part.size());
         const DWORD attributes = GetFileAttributesW(path.c_str());
-        if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_REPARSE_POINT)) return false;
-        if (end == name.npos) return !(attributes & FILE_ATTRIBUTE_DIRECTORY);
-        if (!(attributes & FILE_ATTRIBUTE_DIRECTORY)) return false;
+        if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_REPARSE_POINT)) return {};
+        if (end == name.npos) return attributes & FILE_ATTRIBUTE_DIRECTORY ? Path{} : path;
+        if (!(attributes & FILE_ATTRIBUTE_DIRECTORY)) return {};
         name.remove_prefix(end + 1);
     }
+}
+
+std::string Extension(View name)
+{
+    const auto dot = name.find_last_of('.');
+    return dot == name.npos ? std::string{} : Lower(name.substr(dot + 1));
+}
+
+// Inspect the on-disk JIRF envelope without allocating vertex buffers, frames or mipmaps.
+bool BinaryResource(const Path& path, View ext)
+{
+    std::ifstream file(path, std::ios::binary | std::ios::ate);
+    const std::streamoff size = file.tellg();
+    char header[20];
+    if (size < 24 || !file.seekg(0).read(header, sizeof(header))) return false;
+    const View h(header, sizeof(header));
+    if (!h.starts_with("JIRF") || Word(h.substr(4)) != size - 8 || h.substr(12, 4) != "INFO") return false;
+    const auto type = h.substr(8, 4);
+    if ((ext == "im" && type != "IDXM") || (ext == "kin" && type != "ANIM") ||
+        (ext == "texture" && type != "MMTF")) return false;
+    const auto infoSize = Word(h.substr(16));
+    if (infoSize < 4 || infoSize > size - 20) return false;
+    unsigned info[9]{};
+    if (!file.read(reinterpret_cast<char*>(info), std::min<size_t>(infoSize, sizeof(info)))) return false;
+    if (!info[0]) return false;
+    // RenderSystem::TextureResource::Load, Render3DFoundation::AnimationModifierLoader.
+    if (ext == "texture" && (infoSize < 60 || info[0] < 0x102 || info[0] > 0x108 || !info[2] ||
+        (info[0] != 0x102 && !info[3]) || !info[5] || !info[6])) return false;
+    if (ext == "kin" && info[0] != 1 && info[0] != 20 && info[0] != 50 &&
+        info[0] != 100 && info[0] != 101 && info[0] != 102) return false;
+    unsigned meshes = 0, levels = 0, frames = 0;
+    bool events = false, skeleton = false;
+    for (std::streamoff pos = 20LL + infoSize; pos < size;) {
+        if (size - pos < 8 || !file.seekg(pos).read(header, 8)) return false;
+        const auto id = h.substr(0, 4);
+        const auto length = Word(h.substr(4));
+        if (length > size - pos - 8) return false;
+        if (id == "CHNK") {
+            if (length < 8) return false;
+            ++meshes;
+        } else if (id == "MMAP" && length) ++levels;
+        else if (id == "EVNT" && length >= 8) events = true;
+        else if (id == "SKEL" && length >= 12) skeleton = true;
+        else if (id == "FRAM" && length >= 8) ++frames;
+        pos += 8LL + length;
+    }
+    if (ext == "texture") return levels == info[2];
+    if (ext == "kin") return events && skeleton && frames;
+    // The v104 INFO of an indexed mesh records its CHNK count at +0x20.
+    if (ext == "im" && info[0] == 104 && info[1] == 0) return infoSize >= 68 && meshes == info[8];
+    return infoSize < size - 20;
+}
+
+struct Dimensions {
+    unsigned width = 0, height = 0;
+    bool operator==(const Dimensions&) const = default;
+};
+
+// BitmapIO.cpp: reject truncated pixel arrays before the Jet loader allocates from the header.
+bool Bitmap(const Path& path, View ext, Dimensions& dimensions)
+{
+    std::ifstream file(path, std::ios::binary | std::ios::ate);
+    const std::streamoff size = file.tellg();
+    if (size < 18) return false;
+    file.seekg(0);
+    auto& [width, height] = dimensions;
+    if (ext == "jpg" || ext == "jpeg") {
+        if (file.get() != 0xff || file.get() != 0xd8) return false;
+        const auto be16 = [&] { const int hi = file.get(); return hi * 256 + file.get(); };
+        while (file.get() == 0xff) {
+            int marker;
+            do marker = file.get(); while (marker == 0xff);
+            const int length = be16();
+            if (length < 2 || !file) return false;
+            if (marker == 0xda) return width && height && length >= 6 && std::streamoff(file.tellg()) + length < size;
+            if (marker >= 0xc0 && marker <= 0xc3) {
+                if (length < 11 || file.get() != 8) return false;
+                height = be16();
+                width = be16();
+                file.seekg(length - 7, std::ios::cur);
+            } else file.seekg(length - 2, std::ios::cur);
+        }
+        return false;
+    }
+    unsigned char bytes[54];
+    if (!file.read(reinterpret_cast<char*>(bytes), ext == "bmp" ? 54 : 18)) return false;
+    const View data(reinterpret_cast<const char*>(bytes), sizeof(bytes));
+    const auto half = [&](int i) { return unsigned(bytes[i]) + 256u * bytes[i + 1]; };
+    unsigned bits, offset;
+    if (ext == "bmp") {
+        if (!data.starts_with("BM") || Word(data.substr(14)) != 40 || half(26) != 1 || Word(data.substr(30))) return false;
+        width = Word(data.substr(18));
+        height = Word(data.substr(22));
+        if (height & 0x80000000u) height = 0u - height;
+        bits = half(28);
+        offset = Word(data.substr(10));
+        if (offset < 54 || (width & 3) || (bits != 8 && bits != 24 && bits != 32)) return false;
+    } else if (ext == "tga") {
+        width = half(12);
+        height = half(14);
+        bits = bytes[16];
+        offset = 18 + bytes[0];
+        if (bytes[17] & 0x10) return false;
+        if (bytes[2] == 1 && bytes[1] == 1 && bytes[7] == 24 && bits == 8) offset += 3 * half(5);
+        else if (bytes[2] != 2 || bytes[1] || (bits != 16 && bits != 24 && bits != 32)) return false;
+    } else return false;
+    return width && width <= INT_MAX && height && offset <= size &&
+           std::streamoff(width) * (bits / 8) <= (size - offset) / height;
+}
+
+// TET 54D870 checks primary and alpha relative to the descriptor, not to config.txt.
+bool TextureSource(const Path& path)
+{
+    std::string text;
+    if (!ReadFileBytes(path, text) || text.find('\0') != text.npos) return false;
+    unsigned primary = 0, alpha = 0;
+    Dimensions size;
+    const auto source = [&](View key, View name) {
+        if (key == "primary") ++primary;
+        else if (key == "alpha") ++alpha;
+        else return true;
+        const auto file = LocalFile(path.parent_path(), name);
+        Dimensions current;
+        if (file.empty() || !Bitmap(file, Extension(name), current) ||
+            !std::has_single_bit(current.width) || !std::has_single_bit(current.height)) return false;
+        if (!size.width) size = current;
+        return size == current;
+    };
+    View rest(text);
+    rest.remove_prefix(std::min(rest.size(), rest.find_first_not_of(" \t\r\n")));
+    if (Lower(rest.substr(0, 7)) == "version") {
+        Jet::ConfigParser parser;
+        if (parser.Parse("texture.txt", text.data(), unsigned(text.size())).code) return false;
+        const auto& texture = parser.Root().Find(Jet::PString("Texture"));
+        for (int i = 0; i < texture.GetChildCount(); ++i) {
+            const auto& child = texture[i];
+            if (child.Kind() == Jet::ConfigData::PSTRING && child.Name().Text() && child.Value().Text() &&
+                !source(Lower(child.Name().Text()), child.Value().Text())) return false;
+        }
+    } else while (!rest.empty()) {
+        const auto line = rest.substr(0, rest.find_first_of("\r\n"));
+        const auto equal = line.find('=');
+        if (equal != line.npos && !source(Lower(line.substr(0, equal)), line.substr(equal + 1))) return false;
+        rest.remove_prefix(line.size());
+        rest.remove_prefix(std::min(rest.size(), rest.find_first_not_of(" \t\r\n")));
+    }
+    return primary && (!alpha || alpha == primary);
+}
+
+bool LodMeshes(const Path& directory, const Jet::ConfigData& node, unsigned depth, bool& found)
+{
+    if (depth > maxDepth) return false;
+    if (node.Kind() == Jet::ConfigData::PSTRING && node.Value().Text()) {
+        const View name(node.Value().Text());
+        const auto ext = Extension(name);
+        if (ext == "im" || ext == "pm") {
+            const auto file = LocalFile(directory, name);
+            if (file.empty() || !BinaryResource(file, ext)) return false;
+            found = true;
+        }
+    }
+    for (int i = 0; i < node.GetChildCount(); ++i)
+        if (!LodMeshes(directory, node[i], depth + 1, found)) return false;
+    return true;
+}
+
+bool LodSource(const Path& path)
+{
+    std::string text;
+    Jet::ConfigParser parser;
+    bool found = false;
+    return ReadFileBytes(path, text) && !parser.Parse("mesh.lm.txt", text.data(), unsigned(text.size())).code &&
+           LodMeshes(path.parent_path(), parser.Root(), 0, found) && found;
 }
 
 struct Metadata {
@@ -334,6 +509,32 @@ struct Metadata {
     std::map<std::string, std::string, std::less<>> fields;
     bool meshTable = false, thumbnails = false, incompleteThumbnail = false, missingMesh = false;
     bool hasID = false;
+    bool missingDiffuse = false, missingNormal = false;
+
+    // 54D870 walks the package: a material may use a texture that config never names.
+    void CheckTextures()
+    {
+        for (std::filesystem::recursive_directory_iterator it(directory), end; it != end; ++it) {
+            const auto& path = it->path();
+            const DWORD attributes = GetFileAttributesW(path.c_str());
+            if (it.depth() > int(maxDepth) || (attributes & FILE_ATTRIBUTE_REPARSE_POINT)) {
+                result.errors.emplace_back("Unsafe texture search path");
+                return;
+            }
+            if (attributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+            const auto& leaf = path.native();
+            const bool compiled = leaf.size() >= 8 && !_wcsicmp(leaf.c_str() + leaf.size() - 8, L".texture");
+            if (!compiled && (leaf.size() < 12 || _wcsicmp(leaf.c_str() + leaf.size() - 12, L".texture.txt"))) continue;
+            const auto name = path.lexically_relative(directory).generic_u8string();
+            const std::string file(reinterpret_cast<const char*>(name.data()), name.size());
+            // Installed assets retain the source descriptor alongside the derived texture.
+            if (compiled && !LocalFile(directory, file + ".txt").empty() &&
+                !LocalFile(directory, "config.txt").empty())
+                result.errors.push_back("Duplicate texture: " + file);
+            if (!(compiled ? BinaryResource(path, "texture") : TextureSource(path)))
+                result.errors.push_back("Invalid texture data: " + file);
+        }
+    }
 
     View Get(View key) const
     {
@@ -344,14 +545,28 @@ struct Metadata {
     // 5558BD..555C81: check the extension and the resource source before loading.
     void CheckFile(View key, const std::string& name, bool external)
     {
-        const auto dot = name.find_last_of('.');
-        const auto ext = dot == name.npos ? std::string{} : Lower(View(name).substr(dot + 1));
+        const auto ext = Extension(name);
         if ((key == "mesh" && !HasToken("im;lm;pm;srt", ext)) ||
             (key == "image" && !HasToken("bmp;tga;jpg;texture", ext)) || (key == "animation" && ext != "kin")) {
             result.errors.push_back("Invalid " + std::string(key) + " extension: " + name);
-        } else if (!external && !LocalFile(directory, name) &&
-                   !((ext == "texture" || ext == "lm") && LocalFile(directory, name + ".txt"))) {
-            result.errors.push_back("File not found: " + name);
+        } else if (!external) {
+            auto path = LocalFile(directory, name);
+            bool source = false;
+            if (path.empty() && (ext == "texture" || ext == "lm")) {
+                path = LocalFile(directory, name + ".txt");
+                source = true;
+            }
+            if (path.empty()) {
+                result.errors.push_back("File not found: " + name);
+                return;
+            }
+            if (ext == "texture") return; // CheckTextures also validates unlisted maps.
+            Dimensions dimensions;
+            bool valid = true;
+            if (source) valid = LodSource(path);
+            else if (ext == "im" || ext == "pm" || ext == "kin") valid = BinaryResource(path, ext);
+            else if (key == "image") valid = Bitmap(path, ext, dimensions);
+            if (!valid) result.errors.push_back("Invalid " + std::string(key) + " data: " + name);
         }
     }
 
@@ -361,16 +576,21 @@ struct Metadata {
         std::string mesh, animation;
         bool external = false;
         bool image = false, width = false, height = false;
+        bool diffuse = false, normal = false;
+        std::set<std::string> entries;
         while (!body.empty()) {
             Tag t;
             if (!Next(body, t)) return false;
-            if (t.type == 4 || t.type == 5) continue;
             auto key = Lower(t.name);
-            if (!depth && HasToken("mesh-table;thumbnails;kuid-table;script-include-table", key) && t.type)
+            if (depth == 1 && HasToken("mesh-table;thumbnails;texture-variants", parent)) {
+                if (t.type) result.errors.push_back("Expected a container: " + key);
+                if (!entries.insert(key).second) result.errors.push_back("Duplicate " + std::string(parent) + " entry: " + key);
+            }
+            if (!depth && HasToken("mesh-table;thumbnails;texture-variants;kuid-table;script-include-table", key) && t.type)
                 result.errors.push_back("Expected a container: " + key);
+            if (t.type == 4 || t.type == 5) continue;
             if (!t.type) {
                 if (!depth && key == "mesh-table") meshTable = !t.data.empty();
-                if (!depth && key == "script-include-table") result.hasScriptIncludes = !t.data.empty();
                 if (!depth && key == "thumbnails") thumbnails = !t.data.empty();
                 if (!Scan(t.data, parent == "obsolete-table" ? parent : View(key), depth + 1, parent)) return false;
                 continue;
@@ -391,6 +611,7 @@ struct Metadata {
                 } else if (parent != "obsolete-table") {
                     if (linked) result.record.linked = id;
                     if (key == "mesh-asset" && id != invalid) external = true;
+                    if (depth == 1 && parent == "script-include-table" && id != invalid) result.scriptIncludes.push_back(id);
                     if (id != invalid) result.dependencies.push_back(id);
                     else if (t.type == 13) result.warnings.push_back("Null KUID: " + key);
                     else result.errors.push_back("Invalid KUID: " + key);
@@ -401,21 +622,30 @@ struct Metadata {
                     CheckFile(key, StringValue(t, version), false);
                 } else if (key == "width" || key == "height") {
                     int pixels;
-                    if (!Number(Acs::TagText(t), pixels)) result.errors.push_back("Invalid thumbnail " + key);
+                    if (!Number(Acs::TagText(t), pixels) || pixels <= 0) result.errors.push_back("Invalid thumbnail " + key);
                     if (key == "width") width = true;
                     else height = true;
                 }
             } else if (!depth) {
                 if (!fields.try_emplace(key, StringValue(t, version)).second && key == "kind")
                     result.errors.emplace_back("Duplicate kind");
-            } else if (key == "mesh" && t.type == 3) mesh = StringValue(t, version);
-            else if ((key == "anim" || key == "animation") && t.type == 3) animation = StringValue(t, version);
-            else if (t.type == 3 && (parent == "textures" || HasToken("image;diffuse-texture;normal-texture", key)))
+            } else if (key == "mesh" && t.type == 3) {
+                if (!mesh.empty()) result.errors.emplace_back("Duplicate mesh");
+                mesh = StringValue(t, version);
+            } else if ((key == "anim" || key == "animation") && t.type == 3) animation = StringValue(t, version);
+            else if (t.type == 3 && (parent == "textures" || HasToken("image;diffuse-texture;normal-texture", key))) {
+                if (key == "diffuse-texture") diffuse = true;
+                if (key == "normal-texture") normal = true;
                 CheckFile("image", StringValue(t, version), false);
+            }
             else if (parent == "sound" && t.type == 3) CheckFile("sound", StringValue(t, version), false);
         }
         if (group == "thumbnails" && !(image && width && height)) incompleteThumbnail = true;
         if (group == "mesh-table" && mesh.empty()) missingMesh = true;
+        if (group == "texture-variants") {
+            missingDiffuse |= !diffuse;
+            missingNormal |= !normal;
+        }
         if (!mesh.empty()) CheckFile("mesh", mesh, external);
         if (!animation.empty()) CheckFile("animation", animation, external);
         return true;
@@ -532,7 +762,11 @@ struct Metadata {
         if (!thumbnails) required.emplace_back("Missing thumbnails");
         if (incompleteThumbnail) required.emplace_back("Thumbnail requires image, width and height");
         if (missingMesh) required.emplace_back("Missing mesh in mesh-table");
+        if ((kind == "texture" || kind == "groundtexture") && Get("texture").empty()) required.emplace_back("Missing texture");
+        if (missingDiffuse) required.emplace_back("Missing diffuse-texture");
+        if (missingNormal || (kind == "groundtexture" && Get("normal-texture").empty())) required.emplace_back("Missing normal-texture");
         if (kind == "profile" && r.linked == invalid) required.emplace_back("Missing map-kuid");
+        if (result.parsed) CheckTextures();
         if (!meshTable && HasToken("fixedtrack;mospeedboard;mosignal;mojunction;mocrossing;turntable;traincar;"
                                    "mesh;industry;buildable;bogey;interior;pantograph;scenery;scenery-trackside", kind))
             (hundredths >= 300 ? result.errors : result.warnings).emplace_back("Missing mesh-table");

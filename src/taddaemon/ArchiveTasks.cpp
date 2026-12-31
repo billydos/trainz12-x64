@@ -41,10 +41,10 @@ bool Flag(TStream& output, bool value)
 bool ReadMembers(TStream& input, std::vector<KUID>& ids)
 {
     const unsigned count = input.Read32();
-    if (input.Failed() || count > maxMembers || input.Size() - input.Position() != count * 8) return false;
+    if (input.Failed() || count > maxMembers || input.Size() - input.Position() < count * 8) return false;
     ids.reserve(count);
     for (unsigned i = 0; i < count; ++i) ids.push_back(input.ReadKUID());
-    return !input.Failed() && input.AtEnd();
+    return !input.Failed();
 }
 
 bool WriteMembers(TStream& output, const std::vector<KUID>& ids)
@@ -234,8 +234,10 @@ bool RunHost(const ArchiveTasks::Host& host, unsigned connection, unsigned op, u
         ids.clear();
         return ReadMembers(result, ids) && WriteMembers(output, ids);
     }
+    // 4653AB / 453EC6: read the first byte even if the host also wrote a result word.
+    if (result.AtEnd()) return Flag(output, false);
     uint8_t done;
-    return result.Read(&done, 1) == 1 && result.AtEnd() && Flag(output, done != 0);
+    return result.Read(&done, 1) == 1 && Flag(output, done != 0);
 }
 } // namespace
 
@@ -283,7 +285,7 @@ bool ArchiveTasks::Dispatch(unsigned cmd, unsigned connection, AssetStore& store
         return Acs::ReadText(input, text) && input.AtEnd() && OpenArchive(store, text, output);
     if (cmd == 194) {
         std::vector<KUID> ids;
-        return ReadMembers(input, ids) && Cover(rows, ids, output);
+        return ReadMembers(input, ids) && input.AtEnd() && Cover(rows, ids, output);
     }
     if (cmd == 206) {
         const auto id = input.ReadKUID();

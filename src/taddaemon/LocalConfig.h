@@ -9,11 +9,11 @@ namespace Trainz {
 
 struct LocalConfig {
     AssetRecord record;
-    std::vector<KUID> dependencies;
+    std::vector<KUID> dependencies, scriptIncludes;
     std::string script, className;
     std::vector<std::string> errors, warnings;
-    bool hasScriptIncludes = false;
     bool parsed = false; // A structurally readable config with a usable ID can still be faulty.
+    bool scriptCompiled = false;
 };
 
 // Editable text takes precedence. Diagnostics and any recovered ID survive validation failure.

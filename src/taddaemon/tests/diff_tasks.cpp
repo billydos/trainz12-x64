@@ -5,10 +5,12 @@
 #include "../IndexWriter.h"
 #include "../PackageTasks.h"
 #include "Stream.h"
+#include "TestResources.h"
 #include "../../jet/core/Kernel_7c/JetLzss.h"
 
 #include <windows.h>
 #include <cassert>
+#include <cstdio>
 #include <fstream>
 
 namespace fs = std::filesystem;
@@ -89,9 +91,8 @@ void Config(const fs::path& dir, unsigned id)
     fs::create_directories(dir);
     std::ofstream(dir / "config.txt") << "kuid <kuid:123:" << id << ">\nkind \"scenery\"\nusername \"Example " << id
         << "\"\ntrainz-build 3.7\ncategory-class \"BR\"\nmesh-table { default { mesh \"house.im\" } }\n"
-           "thumbnails { 0 { image \"house.jpg\" width 240 height 180 } }\n";
-    std::ofstream(dir / "house.im") << "mesh";
-    std::ofstream(dir / "house.jpg") << "thumbnail";
+           "thumbnails { 0 { image \"house.bmp\" width 4 height 2 } }\n";
+    WriteTestResources(dir, "house");
 }
 
 void Archive(const fs::path& path, std::string_view filename, unsigned expected)
@@ -117,13 +118,65 @@ void Archive(const fs::path& path, std::string_view filename, unsigned expected)
     std::ofstream(path, std::ios::binary).write(static_cast<const char*>(bytes.GetData()), bytes.GetSize());
 }
 
-fs::path InstallAndEdit(const fs::path& root)
+void Seed(const fs::path& root)
 {
     AssetIndex seed;
     seed.tables.build = 61388;
     auto& row = seed.records.emplace_back();
     row.id = {123, 1, 0}; row.text50 = "Seed"; row.text64 = "builtin"; row.text60 = "seed";
     assert(WriteIndex(root / "assets.tdx", seed));
+}
+
+void Replay(const fs::path& root, const fs::path& cdp, const fs::path& source)
+{
+    LocalConfig expected;
+    assert(ReadLocalConfig(source, expected) && expected.script.empty());
+    const auto& expectedRow = expected.record;
+    assert(fs::copy_file(cdp, root / "stock.cdp"));
+    const auto check = [&](const AssetStore& store) {
+        const auto* row = store.Index().Find(expectedRow.id);
+        assert(row && IsInstalled(*row) && row->text5c.empty() && !IsFaulty(store.Index(), *row));
+        assert(row->text50 == expectedRow.text50 && row->build == expectedRow.build && row->text6c == expectedRow.text6c);
+        const auto folder = store.Directory(expectedRow.id);
+        assert(fs::is_regular_file(folder / "config.chump") && !fs::exists(folder / "config.txt"));
+        LocalConfig actual;
+        assert(ReadLocalConfig(folder, actual) && actual.record.id == expectedRow.id && actual.dependencies == expected.dependencies);
+        bool payload = false;
+        for (const auto& file : fs::recursive_directory_iterator(source)) {
+            const auto leaf = file.path().lexically_relative(source);
+            if (file.is_directory() || leaf == "config.txt" || leaf == "config.chump") continue;
+            std::string original, imported;
+            assert(LocalAsset::ReadFileBytes(file.path(), original) && LocalAsset::ReadFileBytes(folder / leaf, imported));
+            assert(original == imported);
+            payload = true;
+        }
+        assert(payload);
+    };
+    {
+        AssetStore store(root);
+        assert(store.Open(root / "base") && !store.Index().Find(expectedRow.id));
+        PackageTasks tasks;
+        Client client{tasks, store, 1};
+        client.Import(40, "stock.cdp", 2);
+        assert(client.out.Read32() == 1 && !client.Result() && client.out.AtEnd());
+        check(store);
+        fs::path edit;
+        const auto handle = client.Open(expectedRow.id, true, edit);
+        assert(handle != UINT64_MAX && fs::is_regular_file(edit / "config.txt"));
+        client.Handle(34, handle);
+        assert(client.Result() && !client.Result() && !fs::exists(edit));
+        client.Handle(31, handle);
+        assert(store.Close());
+    }
+    AssetStore reopened(root);
+    assert(reopened.Open(root / "base"));
+    check(reopened);
+    assert(reopened.Close());
+    std::puts("CDP: import, metadata, payload, edit, commit and restart passed");
+}
+
+fs::path InstallAndEdit(const fs::path& root)
+{
     AssetStore store(root);
     assert(store.Open(root / "base"));
     PackageTasks tasks;
@@ -251,10 +304,16 @@ void Exercise(const fs::path& root)
 }
 } // namespace
 
-int main()
+int main(int argc, char** argv)
 {
+    if (argc != 1 && argc != 3) {
+        std::fputs("Usage: diff_tasks [stock.cdp source-directory]\n", stderr);
+        return 2;
+    }
     const auto root = fs::temp_directory_path() / ("Trainz-tasks-" + std::to_string(GetCurrentProcessId()));
     assert(fs::create_directory(root));
-    Exercise(root);
+    Seed(root);
+    if (argc == 3) Replay(root, argv[1], argv[2]);
+    else Exercise(root);
     fs::remove_all(root);
 }
