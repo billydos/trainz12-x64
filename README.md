@@ -4,10 +4,16 @@
 
 🎯 A 64-bit port of Trainz Simulator 2012 that keeps add-ons working. The approach: the game's Jet engine modules
 are rewritten one by one as drop-in 32-bit DLLs that run inside the original game. Differential tests
-use separate processes for shared state. Only modules loaded by a route get game coverage. The x64 targets are the game and its
-asset database service, `TADDaemon.exe`. The [daemon plan](PORT_PLAN.md#taddaemon-and-the-game-client)
-includes keeping periodic database saves off the frame path while retaining compatibility with the
-original 32-bit Content Manager.
+use separate processes for shared state. Only modules loaded by a route get game coverage.
+
+We are rebuilding **two executables for x64**: `trainz.exe` and `TADDaemon.exe`. The game
+and the original 32-bit Content Manager must agree on installed assets, dependencies and
+validation results, even after a database repair or an interrupted save.
+
+The [daemon roadmap](PORT_PLAN.md#taddaemon-and-the-game-client) starts with the **unmodified**
+Win32 service, including periodic saves. Then we will reproduce the [freeze experiment](notes/REPORT_TADDaemon_patch_EN.md)
+in source and keep the game responsive **without giving up periodic saves**. A newer SQLite
+will be tested separately, with the original database and clients.
 
 🔒 This repository holds **only our own work**. It contains no game files, no original DLLs, no decompiled code and
 no Jet SDK files. The modules in `src/jet/` are a clean C++ rewrite made by studying the game's binaries. You need
@@ -27,13 +33,11 @@ https://discord.gg/DmqMJGtCZ
 
 ## 📊 Progress
 
-The code-size figures cover the game process (Jet, `trainz.exe` and TNI), not the separate TADDaemon process.
-
 <!-- progress:start -->
 Measured by code size: a finished module counts whole, a partial one by the code behind the exports that are already ours (`tools/progress.py`, 2026-12-31).
 
 ```
-🌍 Whole game         █████████░░░░░░░░░░░░░░░░░░░░░  28.6 %   5,511 KB left of 7,719
+🌍 Whole project      ███████░░░░░░░░░░░░░░░░░░░░░░░  23.7 %   7,104 KB left of 9,312
 
 🧩 Jet engine         ██████████████████████████████ 100.0 %       0 KB left of 2,208  19/19 modules
   🔧 Engine core      ██████████████████████████████ 100.0 %       0 KB left of   378  4/4 modules
@@ -43,10 +47,11 @@ Measured by code size: a finished module counts whole, a partial one by the code
   🐞 Debug            ██████████████████████████████ 100.0 %       0 KB left of    18  2/2 modules
 
 🚂 Game               ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░   0.0 %   5,434 KB left of 5,434  0/2 modules
+💾 TADDaemon          ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░   0.0 %   1,593 KB left of 1,593  0/1 modules
 💤 Not seen loaded    ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░   0.0 %      76 KB left of    76  0/2 modules
 ```
 
-Jet is Auran's general engine, a set of DLLs: core services, input, graphics, UI and diagnostics. The train simulation itself (physics, routes, sessions, Surveyor, TrainzScript, the asset system) is the game, `trainz.exe`, the biggest part, not started yet.
+The total includes Jet, the game and TNI, and the separate [TADDaemon service](PORT_PLAN.md#taddaemon-and-the-game-client). The [daemon inventory](MODLOG.md#taddaemon-build-61388-inventory) includes embedded libraries and compiler helpers. Analysis and the binary patch do not count as reconstructed code.
 
 | Group | What it is |
 |---|---|
@@ -56,9 +61,10 @@ Jet is Auran's general engine, a set of DLLs: core services, input, graphics, UI
 | 🪟 User interface | Jet: windows, buttons, menus, fonts |
 | 🐞 Debug | Jet: debug console and overlays |
 | 🚂 Game | trainz.exe: simulation, trains, routes, Surveyor, TrainzScript, assets; TNI plugin API |
+| 💾 TADDaemon | Asset database service: indexing, dependencies, validation, saves, backups and repair |
 | 💤 Not seen loaded | Jet: Lexer (nothing references it), movie player (not loaded at the menu; re-check in a session) |
 
-Plan steps finished: 10 of 11 (`PORT_PLAN.md`). After the 32-bit replacement come the x64 build and the add-on compatibility tests.
+Plan steps finished: 10 of 13 (`PORT_PLAN.md`). After the 32-bit replacement come the x64 build and the add-on compatibility tests.
 
 <details><summary>Per module</summary>
 
@@ -91,6 +97,8 @@ Plan steps finished: 10 of 11 (`PORT_PLAN.md`). After the 32-bit replacement com
 | 🚂 **Game** | | | | |
 | trainz.exe | 5,411 KB | 45,438 | - | ⬜ not started |
 | trainznativeinterface.dll | 23 KB | 369 | - | ⬜ not started |
+| 💾 **TADDaemon** | | | | |
+| TADDaemon.exe | 1,593 KB | 13,599 | - | ⬜ not started |
 | 💤 **Not seen loaded** | | | | |
 | Lexer_7c | 18 KB | 233 | 0/185 | ⬜ not started |
 | DSMoviePlayer_7c | 58 KB | 728 | 0/1 | ⬜ not started |
@@ -107,7 +115,7 @@ Local exports measure ownership, not behavioral parity. The Win32 DirectX 9 and 
 - 📝 `notes/`: per-module analysis (`KernelStandard.md` is the main one: units, layouts, kept bugs, test notes).
   `notes/data/*.py` and `notes/ghidra/*.java` are the scripts behind it (their data dumps are not included).
 - 💻 `src/`: our code, split like the game: `src/jet/` for the Jet engine modules, `src/trainz/` (later) for
-  trainz.exe and trainznativeinterface.dll.
+  trainz.exe, trainznativeinterface.dll and the asset database service.
 - 🧩 `src/jet/`: the rewritten Jet modules and their tests (CMake), one folder per group from the table above:
   - ⚙️ `core/`: `Kernel_7c`, `KernelStandard_7c`, `KernelResource_7c`, `KernelResources_7c`.
   - 🎮 `input/`: `InputSystem_7c`, `InputWin32_7c`, `InputDirectX_7c`.

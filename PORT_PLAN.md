@@ -11,7 +11,7 @@ before the next one. Use the same Win32-first approach for the separate daemon, 
 each process against build 61388 before moving it to x64.
 
 ## Phase 0: infrastructure
-- Ghidra project with every native module of the game process, auto-analysed.
+- Auto-analyse the game modules and the unmodified TADDaemon executable separately.
 - Free names applied: Jet DLL exports (12k mangled C++ signatures), MSVC RTTI (4186 classes, vtables),
   `Class::Method>` log strings, imported names.
 - Headless scripts so analysis is reproducible: export function lists, call graphs, per-module progress.
@@ -25,7 +25,7 @@ each process against build 61388 before moving it to x64.
 - Order: smallest, best-named Jet modules first (Kernel, Lexer, KernelResources, Render2DCore, Input*),
   then Render*, Interface, Water, then the trainz.exe asset client and TADDaemon together,
   followed by the GS compiler/VM, train physics and world.
-- Each rebuilt module is a drop-in DLL with the **same exports**, so the original exe loads it unchanged.
+- Each rebuilt Jet module is a drop-in DLL with the **same exports**, so the original exe loads it unchanged.
 - trainz.exe functions are replaced in place through a loader DLL that patches calls to the new code.
 - Verification per module: game starts, a fixed test route loads, the same JetLog output, the same frame
   (screenshot diff), the same GS script behaviour on a test session. Recorded traces act as an oracle.
@@ -72,6 +72,8 @@ at 200% a 3840 × 2160 window should lay out the UI at 1920 × 1080 without redu
 ## Status (2026-12-31)
 - Phase 0: done. Phase 1: trainz.exe 65.6% of functions named, 850 TrainzScript natives mapped, Jet SDK 1.0
   headers available as a naming reference.
+- Phase 1, [TADDaemon inventory](MODLOG.md#taddaemon-build-61388-inventory): 13,599 non-thunk
+  functions, 240 RTTI names and 746 imports. No implementation credit for analysis or the patch.
 - Phase 2, Kernel_7c: **done, 256/256 exports ours**, verified by differential probes and in game (Version,
   UId, FastDynamicArray, plugin system, LZSS/BlowFish, main loop, EditItem block). The game reaches the menu
   with the original Kernel_7c removed, JetLog identical to the baseline.
@@ -283,33 +285,70 @@ When export ownership changes, also pass `--exports DIR` with the full set of Je
        the static export scan. Replace the x86-only control tail adapters before a native x64 build.
    8i. ~~DebugInterface_7c and DebugSupport_7c.~~ Done 2026-12-31.
        Preserve shared data imports and the separate-process [controller tests](notes/Debug.md).
-9. Reconstruct the game and its asset service on Win32.
-   9a. Start with the [asset client and TADDaemon](#taddaemon-and-the-game-client).
-   Restore stock behavior, then remove periodic save stalls before the x64 transition.
-   9b. Continue trainz.exe subsystems through the loader DLL: GS compiler/VM, physics, world.
+9. Reconstruct the [Win32 asset service and game client](#taddaemon-and-the-game-client)
+   against **unmodified** build 61388. Include periodic writes and recovery.
+10. Remove database stalls in source after parity. Qualify a newer SQLite separately.
+11. Continue trainz.exe subsystems through the loader DLL: GS compiler/VM, physics, world.
 
 ## TADDaemon and the game client
 
-The build 61388 lag investigation (`REPORT_TADDaemon_patch_RU.md`, private) reports
+TADDaemon is a second executable to rebuild, not just a dependency to keep running.
+The [English investigation report](notes/REPORT_TADDaemon_patch_EN.md) describes
 0.3–1.6 s Driver pauses every 45–90 s during index writes and backup rotation. Skipping
 periodic writes eliminated gaps over 600 ms in one nine-minute run, but left unsaved
 metadata at risk until shutdown. The [lab daemon](notes/agents/cutover.md#in-game-checks-build-61388)
 has that patch. It is a diagnostic control, not the reference or the proposed fix.
 
-- **Reconstruct first.** Trace a game request through the daemon while a save runs.
-  Identify the waiting thread and what releases it; distinguish a blocking request from
-  a shared lock or a stalled request queue. Map `AssetIndex::WriteDatabase`, the roles of
-  `assets.sql`, `cache/assets.tdx` and `cache/assets.bku`, and the periodic, explicit save
-  and shutdown paths. Compare the rebuilt Win32 service with the unmodified daemon on
-  identical disposable data: replies, visible asset states, persisted changes and recovery.
-- **Then change scheduling.** Keep periodic persistence, but let frame-critical requests
+### 9. Rebuild the service before changing it
+
+1. **Establish the reference.** Verify the [stock SHA-256](MODLOG.md#taddaemon-build-61388-inventory)
+   before every reference run. Use the isolated game and fresh copies of the same offline
+   profile. Record startup, client attachment, first query, normal periodic saves, explicit
+   saves, last-client exit and restart. Keep the existing patched Jet runs out of this baseline.
+2. **Map both ends.** Start with one asset lookup from `trainz.exe` through
+   `TADRPCServerConnection` and `TADServerTransaction` and back. Capture framing, IDs,
+   serialization, ordering, cancellation, errors and disconnects. Replay the same requests
+   against each daemon. Repeat with retail Content Manager and with both clients attached.
+3. **Restore the asset lifecycle.** Recover indexing, KUID/version selection, filters,
+   dependency and obsolete-asset queries, validation and faulty flags. Compare cold and warm
+   starts, package scans, local import/update/removal, cache invalidation and database repair.
+   Map download and commit queues separately; use local fixtures rather than live accounts.
+   Identify code shared with the game before duplicating parsers or script support.
+4. **Reconstruct persistence.** Trace a game request through the daemon while a save runs.
+   Identify the waiting thread and what releases it; distinguish a blocking request from
+   a shared lock or a stalled request queue. Follow `AssetIndex::WriteDatabase` through
+   `assets.tdx` and `cache/assets.bku`. Independently trace `assets.sql`, schema upgrades,
+   transactions and dependency updates. Establish which state can be rebuilt after a crash.
+5. **Win32 acceptance.** Launch the rebuilt daemon without the original executable available
+   to it. Require matching client replies, visible asset states, save triggers, on-disk
+   compatibility and recovery on disposable copies. Reopen rebuilt data with the stock daemon
+   and vice versa. Preserve this build as the reference for intentional changes.
+
+### 10. Fix stalls in source, then evaluate SQLite independently
+
+- **Reproduce the patch in source only after step 9.** In a controlled comparison, suppress
+  only the scheduled call, not explicit saves or shutdown. Check whether stalls disappear
+  and measure the unsaved work. Do not ship this experiment or patch executable bytes.
+- **Keep periodic persistence.** Let frame-critical requests
   proceed during writes and backup rotation. A worker holding a lock needed by readers
   would still stall the game. Keep new changes visible and pending if they arrive during
   a write. Bound the age of unsaved changes, retain failed writes for retry, and report
   explicit save or shutdown failures rather than acknowledging unwritten data.
+  Compare a consistent snapshot with batched dirty-record writes where the format allows.
+  Measure bytes written and backup time, not just average FPS. Never discard the last
+  recoverable copy before the next one is durable.
+- **Change one variable at a time.** Start with the matching [SQLite 3.7.10 source](https://sqlite.org/releaselog/3_7_10.html)
+  in the isolated reference build, checking compile options, wrappers and any local changes.
+  Do not reverse engineer stock SQLite internals as game code. Once the source fix is
+  measured, pin a maintained SQLite 3 release and rerun with the same schema and workload.
+  [File compatibility](https://sqlite.org/formatchng.html) is not a guarantee of
+  identical queries, locking or recovery. Compare result ordering, dependency lookups,
+  [WAL checkpoints](https://sqlite.org/wal.html), busy/error handling and stock reopen.
+  Keep the upgrade independent of any `assets.tdx` format change.
 - **Prove responsiveness and durability together.** On isolated copies, replay Elevated
-  Railroad with stock, patched and rebuilt daemons. Correlate frame gaps and client waits
-  with several completed periodic saves and backup rotations. Require no frame waits on
+  Railroad with stock, stock-equivalent, diagnostic and fixed builds. Compare p95, p99
+  and worst frame and request times. Correlate waits with several completed periodic saves
+  and backup rotations in the saving builds. Require no frame waits on
   those operations; count unrelated streaming stalls separately. Check concurrent changes,
   disk-full errors, clean exit, client loss and daemon interruption during write or rotation.
   Reopen each copy and verify the last successful save, recovery from backup and asset
@@ -336,5 +375,6 @@ absence of warnings as behavioral coverage. In-game Extension coverage requires
 a route that actually loads it.
 
 ## Honest scale
-trainz.exe alone is ~6.7 MB of x86 (tens of thousands of functions); with the Jet modules ~9 MB.
+`trainz.exe` alone has 6.69 MB of x86 and `TADDaemon.exe` another 1.87 MB before Jet.
+The README weights identified non-thunk bodies, not entire executable sections or developer time.
 Comparable community projects took small teams 1–3 years. Phase 0–1 are days; Phase 2 is the bulk.

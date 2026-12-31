@@ -1,7 +1,7 @@
 """Port progress: how much of the game's native code is ours, weighted by code size.
 
-Code size and function counts come from ghidra_maps/*/[<group>/]<module>.functions.tsv (non-thunk functions),
-exports we own from src/jet/<group>/<module>/implemented.txt, export totals from tools/progress_exports.tsv.
+Code size and function counts come from Ghidra (non-thunk functions); the daemon uses the aggregate only.
+Exports we own come from src/jet/<group>/<module>/implemented.txt, export totals from tools/progress_exports.tsv.
 A finished module counts whole; a partial one counts the code of the functions behind its exports that are ours
 (cached in tools/progress_exports.tsv, recomputed with --exports). Modules with no src/ directory count as 0.
 
@@ -38,6 +38,8 @@ GROUPS = [
      ["DebugSupport_7c", "DebugInterface_7c"]),
     ("Game", "trainz.exe: simulation, trains, routes, Surveyor, TrainzScript, assets; TNI plugin API", "trainz",
      ["trainz.exe", "trainznativeinterface.dll"]),
+    ("TADDaemon", "Asset database service: indexing, dependencies, validation, saves, backups and repair", "trainz",
+     ["TADDaemon.exe"]),
     ("Not seen loaded", "Jet: Lexer (nothing references it), movie player (not loaded at the menu; re-check in a session)",
      "jet", ["Lexer_7c", "DSMoviePlayer_7c"]),
 ]
@@ -45,9 +47,11 @@ JET = [n for _, _, g, names in GROUPS if g == "jet" for n in names]
 FOLDERS = {"Engine core": "core", "Input": "input", "Graphics": "graphics", "User interface": "ui",
            "Debug": "debug", "Not seen loaded": "not_loaded"}
 EMOJI = {"Engine core": "🔧", "Input": "🎮", "Graphics": "🎨", "User interface": "🪟", "Debug": "🐞",
-         "Game": "🚂", "Not seen loaded": "💤"}
+         "Game": "🚂", "TADDaemon": "💾", "Not seen loaded": "💤"}
 STATUS_ICON = {"done": "✅", "done*": "✅", "partial": "🟡", "not started": "⬜"}
 FOLDER = {n: FOLDERS[label] for label, _, g, names in GROUPS if g == "jet" for n in names}
+# ExportFunctionStats on the unmodified build, without publishing the private map (MODLOG: TADDaemon inventory).
+CODE_TOTALS = {"TADDaemon.exe": (1_631_567, 13_599)}
 
 
 def map_path(group, fname):
@@ -58,6 +62,8 @@ def map_path(group, fname):
 
 def code_size(group, name):
     """(bytes, functions) of non-thunk functions in a Ghidra map."""
+    if name in CODE_TOTALS:
+        return CODE_TOTALS[name]
     fname = name if name.endswith((".exe", ".dll")) else name + ".dll"
     size = count = 0
     with open(map_path(group, fname), encoding="utf-8") as f:
@@ -164,7 +170,7 @@ def block():
         f"that are already ours (`tools/progress.py`, {today}).",
         "",
         "```",
-        line("🌍 Whole game", *total(stats)[:2]),
+        line("🌍 Whole project", *total(stats)[:2]),
         "",
         line("🧩 Jet engine", *total(jet)),
         *(line(f"  {EMOJI[g[0]]} {g[0]}", g[3], g[4], g[5], g[6]) for g in jet),
@@ -172,9 +178,10 @@ def block():
         *(line(f"{EMOJI[g[0]]} {g[0]}", g[3], g[4], g[5], g[6]) for g in stats if g not in jet),
         "```",
         "",
-        "Jet is Auran's general engine, a set of DLLs: core services, input, graphics, UI and diagnostics. The train simulation "
-        "itself (physics, routes, sessions, Surveyor, TrainzScript, the asset system) is the game, `trainz.exe`, "
-        "the biggest part, not started yet.",
+        "The total includes Jet, the game and TNI, and the separate [TADDaemon service]"
+        "(PORT_PLAN.md#taddaemon-and-the-game-client). The [daemon inventory]"
+        "(MODLOG.md#taddaemon-build-61388-inventory) includes embedded libraries and compiler helpers. "
+        "Analysis and the binary patch do not count as reconstructed code.",
         "",
         "| Group | What it is |",
         "|---|---|",
