@@ -1,0 +1,213 @@
+// Optional argument: a closed private assets.sql snapshot. Only the test's own copy is opened.
+#undef NDEBUG
+#include "../DependencyDatabase.h"
+
+#include <sqlite3.h>
+#include <algorithm>
+#include <cassert>
+#include <chrono>
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <string>
+
+namespace {
+using namespace Trainz;
+namespace fs = std::filesystem;
+using Error = DependencyDatabase::OpenError;
+using Ids = std::vector<KUID>;
+
+std::string Utf8(const fs::path& path)
+{
+    const auto text = path.u8string();
+    return {reinterpret_cast<const char*>(text.data()), text.size()};
+}
+
+// Read independently of the wrapper, using the stock engine on a closed test database.
+KUID Decode(sqlite3_int64 key)
+{
+    const auto bits = static_cast<sqlite3_uint64>(key);
+    int author = static_cast<int>((bits >> 32) & 0x1ffffff);
+    if (author >= 0x1000000) author -= 0x2000000;
+    return {author, static_cast<int>(bits & 0xffffffff), static_cast<int>(bits >> 57)};
+}
+
+struct Direct {
+    sqlite3* db = nullptr;
+
+    explicit Direct(const std::string& path)
+    {
+        assert(sqlite3_open(path.c_str(), &db) == SQLITE_OK);
+    }
+    ~Direct() { assert(sqlite3_close(db) == SQLITE_OK); }
+    void Exec(const char* sql) const
+    {
+        assert(sqlite3_exec(db, sql, nullptr, nullptr, nullptr) == SQLITE_OK);
+    }
+    sqlite3_int64 Scalar(const char* sql) const
+    {
+        sqlite3_stmt* statement = nullptr;
+        assert(sqlite3_prepare_v2(db, sql, -1, &statement, nullptr) == SQLITE_OK);
+        assert(sqlite3_step(statement) == SQLITE_ROW);
+        const auto value = sqlite3_column_int64(statement, 0);
+        assert(sqlite3_finalize(statement) == SQLITE_OK);
+        return value;
+    }
+    Ids Rows(const char* sql, sqlite3_int64 key) const
+    {
+        sqlite3_stmt* statement = nullptr;
+        assert(sqlite3_prepare_v2(db, sql, -1, &statement, nullptr) == SQLITE_OK);
+        assert(sqlite3_bind_int64(statement, 1, key) == SQLITE_OK);
+        Ids rows;
+        int rc;
+        while ((rc = sqlite3_step(statement)) == SQLITE_ROW) rows.push_back(Decode(sqlite3_column_int64(statement, 0)));
+        assert(rc == SQLITE_DONE && sqlite3_finalize(statement) == SQLITE_OK);
+        std::sort(rows.begin(), rows.end(), KUIDLess{});
+        return rows;
+    }
+};
+
+void Queries()
+{
+    constexpr KUID first{17, -80, 2}, earlier{1, 23, 0}, negative{-2, 0, 3};
+    constexpr KUID a{3, 5, 1}, b{3, 5, 2}, c{3, 5, 3}, top{3, 5, 63}, sign{3, 5, 64};
+    constexpr KUID special{-4, 17, 1}, last{-1, -1, 127}, other{3, -1, 0};
+    DependencyDatabase db;
+    Ids out;
+    assert(db.Open(":memory:"));
+    const KUID values[]{last, other, b, top, special, b, sign, a};
+    assert(db.Replace(first, values));
+    assert(db.Forward(first, out) && (out == Ids{a, b, top, sign, other, special, last}));
+    const KUID single[]{b};
+    assert(db.Replace(negative, single) && db.Replace(earlier, single));
+    assert(db.Reverse(b, out, true) && out == Ids{first});
+    assert(db.Reverse(b, out) && (out == Ids{earlier, first, negative}));
+    assert(db.ReverseRange(c, a, out) && out.empty());
+    assert(db.ReverseRange(top, sign, out) && out == Ids{first});
+    // SQLite shifts a signed integer. Equal endpoints bypass the shift at 474EC2.
+    assert(db.ReverseRange(sign, {3, 5, 127}, out) && out.empty());
+    assert(db.ReverseRange(sign, sign, out) && out == Ids{first});
+    assert(db.ReverseRange({-4, 17, 0}, special, out) && out.empty());
+    assert(db.ReverseRange(special, {-4, 17, 2}, out) && out == Ids{first});
+    const KUID gaps[]{a, c, other, last};
+    assert(db.ReverseRanges(gaps, out) && (out == Ids{earlier, first, negative}));
+    assert(db.ReverseRanges(gaps, out, true) && out == Ids{first});
+    assert(db.Replace(first, {}) && db.Forward(first, out) && out.empty());
+    assert(db.Reverse(b, out) && (out == Ids{earlier, negative}));
+    db.Close();
+    assert(!db.Reverse(b, out) && out.empty());
+}
+
+void Writes(const std::string& path)
+{
+    constexpr KUID parent{0, 3, 0};
+    const KUID ids[]{{0, 1, 0}, {0, 1, 0}, {0, 8, 1}, {-1, -1, 127}};
+    DependencyDatabase db;
+    assert(db.Open(path.c_str()) && db.Replace(parent, ids));
+    db.Close();
+    {
+        Direct raw(path);
+        assert(raw.Scalar("SELECT Version FROM TADDatabaseVersion") == 2);
+        assert(raw.Scalar("SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND tbl_name='Dependencies'") == 3);
+        assert(raw.Scalar("SELECT COUNT(*) FROM Dependencies WHERE Parent=3") == 6);
+        assert(raw.Scalar("SELECT COUNT(*) FROM Dependencies WHERE Dependency=144115188075855880 AND DependencyBase=8") == 2);
+        assert(raw.Scalar("SELECT COUNT(*) FROM Dependencies WHERE Dependency=-1 AND DependencyBase=-1") == 2);
+        raw.Exec("CREATE TRIGGER reject9 BEFORE INSERT ON Dependencies WHEN NEW.Dependency=9 "
+                 "BEGIN SELECT RAISE(FAIL,'rejected'); END");
+    }
+    assert(db.Open(path.c_str()));
+    const KUID edges[]{{0, 7, 0}, {0, 9, 0}, {0, 11, 0}};
+    assert(!db.Replace(parent, edges));
+    db.Close();
+    assert(db.Open(path.c_str()));
+    Ids out;
+    assert(db.Forward(parent, out) && (out == Ids{edges[0], edges[2]}));
+}
+
+void Migration(const fs::path& root)
+{
+    const auto path = Utf8(root / "legacy.sql");
+    {
+        Direct raw(path);
+        raw.Exec("CREATE TABLE Dependencies (Parent BIGINT, Dependency BIGINT);"
+                 "INSERT INTO Dependencies VALUES(3, 17)");
+    }
+    DependencyDatabase db;
+    Error error;
+    assert(!db.Open(path.c_str(), &error) && error == Error::RecreateRequired);
+    {
+        Direct raw(path);
+        raw.Exec("CREATE TABLE TADDatabaseVersion (Version INT); INSERT INTO TADDatabaseVersion VALUES(1)");
+    }
+    assert(!db.Open(path.c_str(), &error) && error == Error::RecreateRequired);
+    {
+        Direct raw(path);
+        assert(raw.Scalar("SELECT Version FROM TADDatabaseVersion") == 1);
+        // A two-column insert proves that the failed ALTER/backfill was rolled back.
+        raw.Exec("INSERT INTO Dependencies VALUES(4, 18);");
+        // Let the literal at 5CD600 prepare. The duplicate CREATE at 47459A is still sticky.
+        raw.Exec("CREATE TABLE DRMDatabaseVersion (Dependency BIGINT, DependencyBase BIGINT)");
+    }
+    assert(!db.Open(path.c_str(), &error) && error == Error::Statement);
+    {
+        Direct raw(path);
+        assert(raw.Scalar("SELECT COUNT(*) FROM TADDatabaseVersion") == 1);
+        raw.Exec("UPDATE TADDatabaseVersion SET Version=3");
+    }
+    assert(!db.Open(path.c_str(), &error) && error == Error::RecreateRequired);
+    assert(db.Open(Utf8(root / "replacement.sql").c_str(), &error) && error == Error::None);
+    Ids out;
+    assert(db.Forward({0, 3, 0}, out) && out.empty());
+    Direct original(path);
+    assert(original.Scalar("SELECT Dependency FROM Dependencies WHERE Parent=3") == 17);
+    assert(original.Scalar("SELECT Version FROM TADDatabaseVersion") == 3);
+}
+
+void Snapshot(const fs::path& source, const fs::path& target)
+{
+    assert(fs::copy_file(source, target));
+    for (auto suffix : {"-wal", "-shm", "-journal"}) {
+        const auto sidecar = fs::path(source) += suffix;
+        if (fs::exists(sidecar)) assert(fs::copy_file(sidecar, fs::path(target) += suffix));
+    }
+    const auto path = Utf8(target);
+    sqlite3_int64 parent, dependency, base;
+    Ids children, parents, range;
+    {
+        Direct raw(path);
+        parent = raw.Scalar("SELECT (SELECT Parent FROM Dependencies LIMIT 1)");
+        dependency = raw.Scalar("SELECT (SELECT Dependency FROM Dependencies LIMIT 1)");
+        base = raw.Scalar("SELECT (SELECT DependencyBase FROM Dependencies WHERE "
+                          "DependencyBase >= 0 AND DependencyBase < 72057594037927936 LIMIT 1)");
+        children = raw.Rows("SELECT DISTINCT Dependency FROM Dependencies WHERE Parent=?", parent);
+        parents = raw.Rows("SELECT DISTINCT Parent FROM Dependencies WHERE Dependency=?", dependency);
+        range = raw.Rows("SELECT DISTINCT Parent FROM Dependencies WHERE DependencyBase=? AND Dependency>=0", base);
+    }
+    DependencyDatabase db;
+    assert(db.Open(path.c_str()));
+    Ids out;
+    assert(db.Forward(Decode(parent), out) && out == children);
+    assert(db.Reverse(Decode(dependency), out) && out == parents);
+    KUID high = Decode(base);
+    high.revision = 127;
+    assert(db.ReverseRange(Decode(base), high, out) && out == range);
+    std::printf("Private snapshot: %zu forward, %zu reverse, %zu in range\n", children.size(), parents.size(), range.size());
+}
+}  // namespace
+
+int main(int argc, char** argv)
+{
+    assert(argc <= 2);
+    assert(sqlite3_libversion_number() == 3007010);
+    assert(std::strcmp(sqlite3_sourceid(), "2012-01-16 13:28:40 ebd01a8deffb5024a5d7494eef800d2366d97204") == 0);
+    assert(sqlite3_compileoption_used("TEMP_STORE=1") && sqlite3_threadsafe() == 1);
+    Queries();
+    const auto serial = std::chrono::steady_clock::now().time_since_epoch().count();
+    const auto root = fs::temp_directory_path() / ("diff_dependencies_" + std::to_string(serial));
+    assert(fs::create_directory(root));
+    Writes(Utf8(root / "new.sql"));
+    Migration(root);
+    if (argc == 2) Snapshot(argv[1], root / "copy.sql");
+    fs::remove_all(root);
+    std::puts("Dependency database: OK");
+}

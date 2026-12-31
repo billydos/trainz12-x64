@@ -14,8 +14,8 @@ The [daemon roadmap](PORT_PLAN.md#taddaemon-and-the-game-client) starts with the
 Win32 service, including periodic saves. Then we will reproduce the [freeze experiment](notes/REPORT_TADDaemon_patch_EN.md)
 in source and keep the game responsive **without giving up periodic saves**. A newer SQLite
 will be tested separately, with the original database and clients.
-See the [U0 architecture map](notes/TADDaemon.md) for the shared code, request paths,
-database formats, stock recovery checks and next reconstruction units.
+See the [daemon notes](notes/TADDaemon.md) for shared code, request paths, database
+formats, [read-only index and SQL tests](notes/TADDaemon.md#snapshot-checks) and recovery checks.
 
 🔒 This repository holds **only our own work**. It contains no game files, no original DLLs, no decompiled code and
 no Jet SDK files. The modules in `src/jet/` are a clean C++ rewrite made by studying the game's binaries. You need
@@ -118,7 +118,7 @@ Local exports measure ownership, not behavioral parity. The Win32 DirectX 9 and 
   `notes/data/*.py` and `notes/ghidra/*.java` are the scripts behind it (their data dumps are not included).
 - `src/common/`: shared KUID and stream codecs, command IDs and local transport (`trainz_common.lib`).
 - `src/trainz/`: game code, currently the RPC client (`trainz_client.lib`).
-- `src/taddaemon/`: asset index, RPC server (`taddaemon_server.lib`) and [integration tests](notes/TADDaemon.md#win32-fixture).
+- `src/taddaemon/`: read-only asset index, dependency database, filters, RPC server (`taddaemon_server.lib`) and [integration tests](notes/TADDaemon.md#win32-fixture).
   The game and daemon are separate processes. Neither replacement EXE is built yet.
 - 🧩 `src/jet/`: the rewritten Jet modules and their tests (CMake), one folder per group from the table above:
   - ⚙️ `core/`: `Kernel_7c`, `KernelStandard_7c`, `KernelResource_7c`, `KernelResources_7c`.
@@ -144,7 +144,8 @@ Local exports measure ownership, not behavioral parity. The Win32 DirectX 9 and 
 
 Requirements: Visual Studio 2022 or later (x86 tools), CMake 3.28+ (4.2+ for Visual Studio 2026), Python 3
 with `pefile`, and an installed Trainz 2012 (build 61388). `KernelStandard_7c` needs libjpeg-turbo for
-`x86-windows-static-md`.
+`x86-windows-static-md`. The combined Win32 build (`-S src`) fetches the pinned SQLite
+3.7.10 amalgamation; see [offline configuration](notes/TADDaemon.md#snapshot-checks).
 
 Pass local paths to CMake on the first configure with `-DNAME=path`. Set `EXPORTS` and `IMPLIB` to the
 directories generated from your game files by `tools/dump_exports.py` and `tools/gen_implib.py`, and `VCPKG_X86`

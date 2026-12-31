@@ -4465,3 +4465,16 @@ positive linked-record and remapping cases use local data, not a decoded retail 
 The 148-entry registry describes roles; only 0, 22 and 102 have handlers. The current
 library tests interleaved clients, one-way traffic, queue cancellation and outstanding
 replies. This is not a service cutover. Keep the unmodified daemon for U4 comparisons.
+
+## TADDaemon U4–U6 — read-only index, dependencies and asset queries
+
+The [snapshot fixture](notes/TADDaemon.md#snapshot-checks) reads the prebuilt index
+(286,473 records), a copied profile and its backup (784,709 each). A disposable stock
+run reached the offline menu and both processes exited cleanly. All 52 captured replies
+matched byte for byte, including the complete KUID order. The display comparator
+`445F20` uses ASCII ranks; `447C20` uses VC80 qsort, including its unstable ties.
+
+SQLite 3.7.10 matches the embedded source ID. Tests exercise schema v2, revision ranges,
+duplicate inserts and partial failure. Failed v1 migration reports the need for a new
+database without deleting the old one. TDX fallback only selects a readable snapshot.
+No writer, package validator, standalone service or scheduling change is included.

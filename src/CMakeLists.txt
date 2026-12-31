@@ -17,8 +17,29 @@ add_library(trainz_client STATIC trainz/RpcClient.cpp)
 target_include_directories(trainz_client PUBLIC trainz)
 target_link_libraries(trainz_client PUBLIC trainz_common)
 
-add_library(taddaemon_server STATIC taddaemon/AssetIndex.cpp taddaemon/RpcServer.cpp)
+enable_language(C)
+include(FetchContent)
+FetchContent_Declare(sqlite3071000
+    URL https://www.sqlite.org/sqlite-amalgamation-3071000.zip
+    URL_HASH SHA256=e7b1f8f98bbcd6d1fcc8a61a630d6aa6371afad1cbb37ce0d1f888cf13e05cef)
+FetchContent_MakeAvailable(sqlite3071000)
+add_library(tad_sqlite STATIC "${sqlite3071000_SOURCE_DIR}/sqlite3.c")
+target_include_directories(tad_sqlite PUBLIC "${sqlite3071000_SOURCE_DIR}")
+target_compile_definitions(tad_sqlite PRIVATE SQLITE_TEMP_STORE=1 SQLITE_THREADSAFE=1)
+
+add_library(taddaemon_server STATIC
+    taddaemon/AssetIndex.cpp taddaemon/AssetRecord.cpp taddaemon/IndexReader.cpp
+    taddaemon/IndexTables.cpp taddaemon/DependencyDatabase.cpp taddaemon/AssetState.cpp
+    taddaemon/AssetFilter.cpp taddaemon/RpcServer.cpp)
 target_link_libraries(taddaemon_server PUBLIC trainz_common)
+target_link_libraries(taddaemon_server PRIVATE tad_sqlite)
+
+foreach(test IN ITEMS index tables dependencies state filters)
+    add_executable(diff_${test} taddaemon/tests/diff_${test}.cpp)
+    target_link_libraries(diff_${test} PRIVATE taddaemon_server)
+endforeach()
+target_link_libraries(diff_dependencies PRIVATE tad_sqlite)
+target_link_options(diff_index PRIVATE /LARGEADDRESSAWARE)
 
 add_executable(diff_rpc taddaemon/tests/diff_rpc.cpp)
 target_link_libraries(diff_rpc PRIVATE taddaemon_server trainz_client)

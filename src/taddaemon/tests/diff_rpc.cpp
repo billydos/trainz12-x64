@@ -1,6 +1,7 @@
 // Optional live comparison: supply the isolated daemon's exact assets.tdx spelling and verified port.
 #undef NDEBUG
-#include "../RpcServer.h"
+#include "RpcLab.h"
+#include "../DependencyDatabase.h"
 #include "RpcClient.h"
 #include "Stream.h"
 
@@ -65,31 +66,6 @@ Bytes Reference(Connection socket)
     return language;
 }
 
-struct Lab {
-    std::string directory, path;
-    Listener listener;
-
-    Lab()
-    {
-        char temp[MAX_PATH];
-        const auto n = GetTempPathA(MAX_PATH, temp);
-        assert(n && n < MAX_PATH);
-        directory = std::string(temp) + "Trainz-rpc-" + std::to_string(GetCurrentProcessId());
-        path = directory + "/assets.tdx";
-        assert(CreateDirectoryA(directory.c_str(), nullptr) && listener.Start(path.c_str()));
-    }
-    ~Lab() { assert(RemoveDirectoryA(directory.c_str())); }
-
-    std::pair<Connection, Connection> Pair(unsigned flag = 1)
-    {
-        auto accept = std::async(std::launch::async, [&] { return listener.Accept(5000); });
-        auto client = Connect(path.c_str(), nullptr, flag);
-        auto peer = accept.get();
-        assert(client && peer && client.SetTimeout(5000) && peer.SetTimeout(5000));
-        return {std::move(client), std::move(peer)};
-    }
-};
-
 void Cancellation(Lab& lab, RpcServer& server)
 {
     // Queue before starting any worker. Only command 0 may pass the main-thread mask.
@@ -134,10 +110,32 @@ void Transactions(Lab& lab, RpcServer& server)
         assert(client.Call(resolve) && resolve.id != value.id && resolve.payload == Packed(target));
         Frame unmapped{22, 0, Packed(linked)};
         assert(client.Call(unmapped) && unmapped.payload == Packed(query));
+        Frame edges{42, 0, Encode([](TBuffer& out) { out.Write32(1); out.WriteKUID(query); })};
+        assert(client.Call(edges) && edges.payload == Encode([](TBuffer& out) {
+            out.Write32(1); out.WriteKUID(linked);
+        }));
     };
     std::jthread concurrent(exercise, std::ref(clientA));
     exercise(clientB);
     exercise(clientA);
+}
+
+void Archives(Lab& lab, RpcServer& server)
+{
+    auto [socket, peer] = lab.Pair(0);
+    std::jthread serving([&] { server.Serve(std::move(peer)); });
+    RpcClient client(std::move(socket));
+    const auto check = [&](unsigned command, Bytes input, const Bytes& expected) {
+        Frame request{command, 0, std::move(input)};
+        assert(client.Call(request) && request.payload == expected);
+    };
+    const Bytes handle{23, 0, 0, 0};
+    check(190, {}, {1, 0, 0, 0, 23, 0, 0, 0});
+    check(191, Text("dir/archive"), handle);
+    check(198, handle, Text("label"));
+    check(200, handle, Encode([](TBuffer& out) { out.Write32(18); out.WriteString("dir\\archive"); }));
+    check(201, Encode([](TBuffer& out) { out.Write32(23); out.WriteKUID(query); }), {1});
+    check(201, Encode([](TBuffer& out) { out.Write32(23); out.WriteKUID(linked); }), {0});
 }
 
 void Failures(Lab& lab, RpcServer& server)
@@ -200,13 +198,20 @@ int main(int argc, char** argv)
         std::puts("Stock 61388: both session modes matched for commands 22 and 102");
     }
     Lab lab;
+    DependencyDatabase db;
+    const KUID edge[]{linked};
+    assert(db.Open(":memory:") && db.Replace(query, edge));
     AssetIndex index;
-    index.links = {{query, linked}, {linked, query}};
+    index.dependencies = &db;
+    index.tables.archives.push_back({1, 18, "dir\\archive", "label", 23, {query}});
+    index.records = {{query, linked}, {linked, query}};
     index.mappings = {{linked, target}, {query, invalid}};
     index.settings.emplace(std::pair{"internet", "language"}, "US");
+    index.Rebuild();
     RpcServer server(index);
     Cancellation(lab, server);
     Transactions(lab, server);
+    Archives(lab, server);
     Failures(lab, server);
     ReplyGate(lab);
     std::puts("RPC replay, interleaved clients, cancellation and pending replies passed");

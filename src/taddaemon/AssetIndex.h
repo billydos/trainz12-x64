@@ -1,21 +1,44 @@
 #pragma once
 
-#include "KUID.h"
+#include "AssetRecord.h"
+#include "IndexTables.h"
 
 #include <map>
+#include <span>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
+#include <vector>
 #include <utility>
 
 namespace Trainz {
 
-// Read-only during dispatch. A record's linked KUID (+18) is not the record key.
+class DependencyDatabase;
+
+// Populate records in file order, then Rebuild before sharing this snapshot with readers.
 struct AssetIndex {
-    std::unordered_map<KUID, KUID, KUIDHash> links;
-    std::unordered_map<KUID, KUID, KUIDHash> mappings;
+    AssetIndex() = default;
+    AssetIndex(AssetIndex&&) = default;
+    AssetIndex& operator=(AssetIndex&&) = default;
+
+    std::vector<AssetRecord> records;
+    std::vector<const AssetRecord*> displayOrder;
+    std::unordered_map<KUID, KUID, KUIDHash> mappings, secondaryMappings;
+    std::unordered_multimap<KUID, KUID, KUIDHash> aliases;
+    std::unordered_set<KUID, KUIDHash> listed;
     std::map<std::pair<std::string, std::string>, std::string> settings;
+    IndexTables tables;
+    const DependencyDatabase* dependencies = nullptr;
+    int generatorAuthor = -2;
+
+    void Rebuild();
+    const AssetRecord* Find(const KUID& id) const;
+    std::span<const size_t> Versions(const KUID& id) const;
 
     KUID ResolveRecordKUID(const KUID& id) const;
+
+private:
+    std::vector<size_t> byId;
 };
 
 }  // namespace Trainz

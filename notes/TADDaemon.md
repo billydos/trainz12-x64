@@ -183,8 +183,8 @@ a disk stride. In order, with hex offsets referring to **object fields**:
 3. Strings at `48,54`, u32 at `10`, then bit zero of `25` as a byte (new in v50).
 
 Two mapping tables follow (`443DA0` / `4442C0`): version 1, KUID triples, sentinel.
-Later sections include state `+C0`, build 61388 and a counted KUID list. Do not write
-files from this partial map; intermediate sections and wrapper semantics need paired traces.
+Later sections include state `+C0`, build 61388 and a counted KUID list.
+The [snapshot reader](#snapshot-checks) is not a writer or a repair tool.
 
 **Recovery.** With fallback enabled, `46D800` can try the **temporary index first**, then
 the BKU. A valid temporary file can replace the backup. Successful recovery reconciles edits,
@@ -264,6 +264,7 @@ build directory and the same dependency paths as [Jet](../README.md#-building-32
 ```
 cmake -S src -B build32-all -A Win32 -DIMPLIB=<jet-import-directory>
 cmake --build build32-all --config Release --target diff_stream diff_transport diff_rpc
+cmake --build build32-all --config Release --target diff_index diff_tables diff_dependencies diff_state diff_filters
 ```
 
 In an isolated directory stage retail `KernelStandard_7c.dll`, `ijl10.dll` and the
@@ -303,14 +304,72 @@ and manager copies before testing them separately.
   the pending queue to 64 MiB apiece and cap the queue at 4096 jobs. These are local
   safety limits, not recovered wire constants.
 - [Commands.h](../src/common/Commands.h) classifies the 148 IDs by observed role or
-  payload shape. Only 0 (acknowledgement), 22 and 102 dispatch here. An unimplemented
-  registered command fails explicitly; an unknown ID receives no response. Command
-  roles are not implementation credit. The caller supplies immutable record links,
-  mappings and settings until U4–U6 restore storage and mutation.
+  payload shape. Command 0 acknowledges; the snapshot handlers are listed below.
+  An unimplemented registered command fails explicitly; an unknown ID receives no response.
 - `RpcServer::Serve` runs per connection. For a nonzero session flag supply worker
   threads with `RunWorker`; `PumpMain` skips requests excluded by mask `0x10`.
   Disconnect cancels unclaimed jobs for that session only. `RpcClient` correlates
   concurrent replies by ID; the matching caller, not the receiver, reads the payload.
+
+### Snapshot checks
+
+The Win32 server builds the [SQLite 3.7.10 amalgamation](https://www.sqlite.org/sqlite-amalgamation-3071000.zip)
+with `SQLITE_THREADSAFE=1` and `SQLITE_TEMP_STORE=1`. For offline configuration add
+`-DFETCHCONTENT_SOURCE_DIR_SQLITE3071000=<absolute-directory-containing-sqlite3.c-and-sqlite3.h>`.
+Verify the archive SHA-256 `e7b1f8f98bbcd6d1fcc8a61a630d6aa6371afad1cbb37ce0d1f888cf13e05cef`
+before extracting it. Use this legacy engine only on trusted, disposable fixtures.
+
+```
+diff_index.exe
+diff_tables.exe
+diff_dependencies.exe
+diff_state.exe
+diff_filters.exe
+diff_index.exe <prebuilt/assets.tdx>
+diff_index.exe <private/assets.bku>
+diff_dependencies.exe <private/assets.sql>
+diff_index.exe <private/assets.tdx> <private/assets.sql> <stock.bin>
+```
+
+**U4.** `ReadIndex` streams the file and publishes a new snapshot only after the trailer
+ends at EOF. `LoadIndex` tries the primary, temporary, backup and prebuilt files in order.
+It does **not** move, delete or rewrite files. It does not reconcile edits or replace SQL.
+Versions 20–50 except 37 have synthetic record and table checks. Real inputs were v50:
+the first table starts at physical offset 47,970,610 after 286,473 prebuilt records and
+135,129,101 after 784,709 copied profile records. For the optional `diff_tables.exe <tail>`
+case, supply the decoded prebuilt bytes from the first table through EOF, not raw file bytes.
+Both real inputs had empty archive lists. Positive archive lookups use a synthetic archive.
+
+**U5.** Copy a closed `assets.sql` and any sidecars together. The tests make another copy
+before opening SQLite. They check the engine source ID, v2 schema, sorted dependency sets,
+signed revision ranges and reopening. The second step on a completed write repeats it
+(`474A4C`/`474A5C`, `531BD1`); the SQL rows can contain duplicates. A failed insert need
+not undo the other edges. The v1 backfill at `474512` names a different table. On ordinary
+v1 inputs the wrapper rolls back and reports `RecreateRequired` instead of deleting the
+input as the stock retry can. Open a separate new file to create v2.
+
+**U6.** Build a snapshot before sharing it with RPC readers. Keep the attached dependency
+database alive for the lifetime of those readers. Tests cover two clients, explicit
+replacement maps rather than highest-revision selection, dependency cycles and missing
+or faulty children. Fault and warning flags use saved validation results; recomputing
+stale package validation belongs to U7. Filter limits are 64 levels, 4096 nodes and
+1,048,576 candidate IDs per request.
+
+| Commands | Snapshot operation |
+|---|---|
+| 2, 72 | Filter in display order, count records |
+| 22, 26, 27, 71, 75, 76 | Linked KUID, individual and batch replacements |
+| 42–46, 60, 66 | Dependency and alias sets, existence checks |
+| 100, 102, 104, 106 | ACS section, text, integer and KUID settings |
+| 190, 191, 198, 200, 201 | Archive handles, lookup by path, label, location and membership |
+
+For private replay, start with the closed snapshot used to make the disposable profile
+in the [stock run](#stock-reference-cases). Capture read requests at the offline menu
+on the verified connection with session flag zero. Save each exchange as three little-endian
+u32s (command, request size, reply size), then the two payloads, with no framing or file
+header. Keep captures out of Git. The local listener replays each request and compares the
+entire reply. The 61388 fixture has 52 exchanges across 24 commands, including the full
+display order, ties, combined filters, positive links, typed settings and archive misses.
 
 ## Reconstruction units
 

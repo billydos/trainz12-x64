@@ -1,4 +1,6 @@
 #include "RpcServer.h"
+#include "AssetFilter.h"
+#include "AssetState.h"
 #include "Stream.h"
 #include "Commands.h"
 
@@ -29,21 +31,67 @@ JET_LAYOUT32(offsetof(Transaction, input) == 0x10 && offsetof(Transaction, outpu
 bool Dispatch(const AssetIndex& index, Transaction& tx)
 {
     TBuffer input(tx.input), output(tx.output);
+    if (IsAssetQuery(tx.command)) return DispatchAssetQuery(tx.command, index, input, output);
+    const auto& archives = index.tables.archives;
     switch (tx.command) {
     case 0:  // 45C5D0: acknowledgement with no body
         return true;
+    case 2:
+        return FilterAssets(index, input, output);
     case 22: {
         const auto key = input.ReadKUID();
         if (input.Failed() || !input.AtEnd()) return false;
         return output.WriteKUID(index.ResolveRecordKUID(key)) == 4 && !output.Failed();
     }
-    case 102: {
+    case 100: {
+        const auto section = input.ReadString();
+        return !input.Failed() && input.AtEnd() && index.tables.WriteSection(output, section);
+    }
+    case 102:
+    case 104:
+    case 106: {
         auto section = input.ReadString();
         auto key = input.ReadString();
+        const unsigned fallback = tx.command == 104 ? input.Read32() : 0;
         if (input.Failed() || !input.AtEnd()) return false;
+        if (tx.command == 104) return output.Write32(index.tables.ReadWord(section, key, fallback)) == 4;
+        if (tx.command == 106) return output.WriteKUID(index.tables.ReadKUID(section, key)) == 4 && !output.Failed();
         const auto entry = index.settings.find({std::move(section), std::move(key)});
         // Missing settings produce a non-null empty PString, including the terminating NUL.
         return output.WriteString(entry == index.settings.end() ? std::string_view("") : entry->second);
+    }
+    case 190:  // 460C60: archive handles, not ordinal positions.
+        if (!input.AtEnd() || output.Write32(static_cast<unsigned>(archives.size())) != 4) return false;
+        for (const auto& row : archives) if (output.Write32(row.word120) != 4) return false;
+        return true;
+    case 191: {
+        Jet::File::Path wanted(input.ReadString().c_str());
+        if (input.Failed() || !input.AtEnd()) return false;
+        wanted.ReplaceForwardSlashes();
+        for (const auto& row : archives) {
+            Jet::File::Path path(row.path.c_str());
+            path.ReplaceForwardSlashes();
+            if (Jet::File::Path::IsEqual(path.text, wanted.text)) return output.Write32(row.word120) == 4;
+        }
+        return output.Write32(0) == 4;
+    }
+    case 198:
+    case 200:
+    case 201: {
+        const auto handle = input.Read32();
+        const auto it = std::find_if(archives.begin(), archives.end(), [handle](const auto& a) {
+            return a.word120 == handle;
+        });
+        const bool found = it != archives.end();
+        if (tx.command == 201) {
+            const auto key = input.ReadKUID();
+            const uint8_t member = found && std::find(it->assets.begin(), it->assets.end(), key) != it->assets.end();
+            return !input.Failed() && input.AtEnd() && output.Write(&member, 1) == 1;
+        }
+        if (input.Failed() || !input.AtEnd()) return false;
+        if (tx.command == 198) return output.WriteString(found ? std::string_view(it->label) : "");
+        return output.Write32(found ? it->word08 : 0) == 4 &&
+               output.WriteString(found ? std::string_view(it->path) : "");
     }
     default:
         std::fprintf(stderr, "Unsupported TAD handler: %s (%u)\n", FindCommand(tx.command)->name, tx.command);
