@@ -1,3 +1,4 @@
+#include "FactoryLookup.h"
 #include "OSDFontPlugin.h"
 #include "OSDFont8aData.h"
 
@@ -11,20 +12,6 @@ namespace {
 
 constexpr unsigned char font8a[] = { OSD_FONT8A_DATA };
 static_assert(sizeof(font8a) == 0x5946);
-
-struct FontFactory : PluginBase {
-    FontFactory(const UId& group, const PString& name)
-    {
-        PluginType* type = nullptr;
-        if (LookupPluginType(&type, group, name).code == 0)
-            factory = static_cast<PluginFactoryBase<OSDFontPlugin>*>(type);
-    }
-    ~FontFactory()
-    {
-        if (factory) factory->ReleaseReference();
-    }
-    PluginFactoryBase<OSDFontPlugin>* factory = nullptr;
-};
 
 // The stream stores alpha first, followed by either one intensity byte or R, G, B.
 constexpr unsigned long Pixel(unsigned long value, int stride)
@@ -49,7 +36,7 @@ OSDFontPlugin* __cdecl OSDFontPlugin::CreateInstance(const PString& name)
     String base(name);
     const int extension = base.Find(".font", 0);
     if (extension != -1) base.Left(extension);
-    FontFactory lookup(uid, PString(base));
+    UI::FactoryLookup<OSDFontPlugin> lookup(uid, PString(base));
     if (!lookup.factory) return nullptr;
     OSDFontPlugin* font = lookup.factory->CreateInstance();
     if (font && !font->Init()) {

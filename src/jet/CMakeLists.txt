@@ -114,6 +114,10 @@ target_link_libraries(InterfaceResources_7c PRIVATE "${IMPLIB}/KernelResource_7c
 target_link_libraries(InterfaceSystem_7c PRIVATE InterfaceResources_7c "${IMPLIB}/KernelResource_7c.lib"
                       "${IMPLIB}/KernelResources_7c.lib" "${IMPLIB}/RenderSystem_7c.lib"
                       "${IMPLIB}/Render2DCore_7c.lib" "${IMPLIB}/InputSystem_7c.lib")
+target_link_options(InterfaceSystem_7c PRIVATE /MAP)
+enable_language(ASM_MASM)
+add_library(ui_control_layout OBJECT ui/InterfaceSystem_7c/ControlLayout.asm)
+target_sources(InterfaceSystem_7c PRIVATE $<TARGET_OBJECTS:ui_control_layout>)
 get_filename_component(JET_BIN "${ORIG_KS}" DIRECTORY)
 set(ORIG_UI "${JET_BIN}/InterfaceSystem_7c.dll" CACHE FILEPATH "Original InterfaceSystem_7c.dll for the 8a font")
 add_custom_command(
@@ -364,14 +368,17 @@ add_executable(diff_ws_u7 tests/diff_ws_u7.cpp)
 add_executable(diff_ws_u8a tests/diff_ws_u8a.cpp)
 # WaterSystem U9: WaterTile, Water, WaterTiled, WaterSurface
 add_executable(diff_ws_u9 tests/diff_ws_u9.cpp)
-foreach(test diff_ui_resources diff_ui_font diff_ui_tags diff_ui_handles diff_ui_event diff_ui_sprite diff_ui_osd)
-    add_executable(${test} tests/${test}.cpp)
+file(GLOB ui_probes CONFIGURE_DEPENDS tests/diff_ui_*.cpp)
+foreach(source IN LISTS ui_probes)
+    get_filename_component(test "${source}" NAME_WE)
+    add_executable(${test} "${source}")
     target_include_directories(${test} PRIVATE include)
     target_compile_options(${test} PRIVATE /EHsc /GR /Zc:wchar_t- /Zp8)
     target_compile_definitions(${test} PRIVATE _CRT_SECURE_NO_WARNINGS)
     target_link_libraries(${test} PRIVATE "${IMPLIB}/KernelStandard_7c.lib" "${IMPLIB}/Kernel_7c.lib"
                           "${IMPLIB}/KernelResource_7c.lib" "${IMPLIB}/KernelResources_7c.lib")
 endforeach()
+target_link_libraries(diff_ui_desktop PRIVATE "${IMPLIB}/InputSystem_7c.lib")
 target_link_libraries(diff_ui_resources PRIVATE InterfaceResources_7c)
 add_executable(diff_iw32 tests/diff_iw32.cpp)
 add_executable(diff_is_obs tests/diff_is_obs.cpp)
