@@ -471,6 +471,33 @@ void PackageTasks::Disconnect(unsigned connection)
     std::erase_if(handles, [=](const auto& entry) { return entry.first >> 32 == connection; });
 }
 
+bool PackageTasks::ValidationPath(const AssetStore& store, const AssetRecord& row,
+                                  std::string& package, std::string& path)
+{
+    // 4B3F40 selects an open draft before a local override or its mounted source.
+    if (!row.text5c.empty() || !row.text68.empty()) {
+        package = row.text5c.empty() ? "local" : "editing";
+        const auto& relative = row.text5c.empty() ? row.text68 : row.text5c;
+        if (!relative.starts_with(package + "\\")) return false;
+        path = relative.substr(package.size() + 1);
+    } else {
+        package = row.text64;
+        path = row.text60;
+    }
+    if (path.empty() || path.size() >= MAX_PATH || path.front() == '\\' || path.front() == '/' ||
+        path.find_first_of(":*?") != path.npos || path.find("..") != path.npos || path.find('\0') != path.npos)
+        return false;
+    if (package == "local" || package == "editing" || package == "original") {
+        fs::path folder;
+        return store.PrivatePath(package + "\\" + path, folder) && Files([&] { return PlainTree(folder); });
+    }
+    if (package != "base" && package != "data" &&
+        !(package.starts_with("builtin\\") && SafeName(View(package).substr(8)))) return false;
+    const auto archive = store.GameRoot() / (package + ".ja");
+    return !(GetFileAttributesW(archive.parent_path().c_str()) & FILE_ATTRIBUTE_REPARSE_POINT) &&
+           !(GetFileAttributesW(archive.c_str()) & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT));
+}
+
 bool PackageTasks::Dispatch(unsigned cmd, unsigned connection, AssetStore& store, TStream& input, TStream& output)
 {
     if (cmd == 3) {
@@ -561,7 +588,7 @@ bool PackageTasks::Dispatch(unsigned cmd, unsigned connection, AssetStore& store
         // 4B9B3D reports failure to dispose of the edit separately. Our publisher moves it before success.
         return Flag(output, ok) && (cmd != 34 || Flag(output, 0));
     }
-    if (cmd == 36 || cmd == 37 || cmd == 41 || cmd == 49 || cmd == 62) {
+    if (cmd == 36 || cmd == 41 || cmd == 49 || cmd == 62) {
         const auto id = input.ReadKUID();
         uint8_t erase = 0;
         if (cmd == 36 && input.Read(&erase, 1) != 1) return false;
@@ -587,15 +614,6 @@ bool PackageTasks::Dispatch(unsigned cmd, unsigned connection, AssetStore& store
                 index.Rebuild();
             }
             return Flag(output, removed);
-        }
-        if (cmd == 37) {
-            if (!row) return Flag(output, 0);
-            if (!row->text5c.empty()) return Flag(output, Files([&] {
-                fs::path folder;
-                LocalConfig config;
-                return store.PrivatePath(row->text5c, folder) && Validate(store, folder, id, config);
-            }));
-            return Flag(output, store.Invalidate(id) && store.Diagnostics().errors.empty());
         }
         if (cmd == 49) {
             KUID result = invalid;

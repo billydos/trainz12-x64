@@ -43,7 +43,7 @@ private:
     void Process(Pending& job);
     bool ServeIndependentRead(const Session& editor);
     bool Validate(Pending& job, Jet::DynamicBuffer& output);
-    bool HostCall(unsigned caller, Jet::DynamicBuffer& request, Jet::DynamicBuffer& reply, bool skipDiagnostics);
+    bool HostCall(unsigned caller, Jet::DynamicBuffer& request, Jet::DynamicBuffer& reply, uint8_t* flags = nullptr);
     struct Tasks;
     std::shared_ptr<Tasks> tasks;
     bool stop = false, draining = false;

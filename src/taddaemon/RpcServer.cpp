@@ -136,7 +136,7 @@ struct RpcServer::Tasks {
         switch (cmd) {
         case 20: case 21: case 23: case 28: case 29: case 48: case 70:
             return updates.info.Dispatch(cmd, id, store, input, output);
-        case 3: case 4: case 30: case 31: case 32: case 33: case 34: case 35: case 36: case 37:
+        case 3: case 4: case 30: case 31: case 32: case 33: case 34: case 35: case 36:
         case 39: case 40: case 41: case 49: case 61: case 62: case 63: case 64: case 65:
             return packages.Dispatch(cmd, id, store, input, output);
         case 6: case 7: case 24: case 25: case 47: case 58: case 59: case 73: case 74: case 90:
@@ -190,7 +190,7 @@ RpcServer::RpcServer(AssetStore& db, HostLauncher launch)
             ~Relock() { lock.lock(); }
         } restore{store->Mutex()};
         store->Mutex().unlock();
-        return HostCall(caller, request, reply, false);
+        return HostCall(caller, request, reply);
     };
 }
 
@@ -201,6 +201,7 @@ struct RpcServer::Session {
     bool host = false, waiting = false, retired = false;
     float idleSince = -1;
     unsigned diagnosticBytes = 0;
+    uint8_t diagnosticFlags = 0;
     std::atomic<bool> disconnected = false;
     std::optional<std::vector<uint8_t>> result;
     explicit Session(Connection s) : socket(std::move(s)) {}
@@ -208,13 +209,15 @@ struct RpcServer::Session {
 
 namespace {
 // 59CD80 / 573DB0: a versioned diagnostic list precedes the opcode-specific result.
-bool HostResult(TStream& input)
+bool HostResult(TStream& input, uint8_t& flags)
 {
     if (input.Read32() != 0) return false;
     const unsigned count = input.Read32();
     if (input.Failed() || count > (input.Size() - input.Position()) / 12) return false;
     for (unsigned i = 0; i < count; ++i) {
-        input.Read32();
+        const auto level = input.Read32(); // 59CC44: warning, error, fatal.
+        if (level == 2) flags |= 0x10;
+        if (level == 3 || level == 4) flags |= 8;
         input.ReadString();
         if (input.Read32()) {
             input.ReadString();
@@ -233,25 +236,65 @@ bool RpcServer::Validate(Pending& job, Jet::DynamicBuffer& output)
     Jet::DynamicBuffer request(payload.data(), static_cast<unsigned>(payload.size()), true);
     TBuffer input(request), reply(output);
     std::string package, path;
-    if (!Acs::ReadText(input, package) || !Acs::ReadText(input, path) || !input.AtEnd() ||
-        path.empty() || path.size() >= 260 ||
-        path.front() == '\\' || path.front() == '/' || path.find(':') != path.npos ||
-        path.find("..") != path.npos || (package != "local" && package != "original" && package != "editing"))
-        return false;
-    std::filesystem::path checked;
-    auto directory = path;
-    if (directory.ends_with('/') || directory.ends_with('\\')) directory.pop_back();
-    if (store && (directory.empty() || !store->PrivatePath(package + "/" + directory, checked))) return false;
+    const bool byId = job.request.command == 37;
+    KUID id{};
+    uint32_t token = 0;
+    if (byId) {
+        id = input.ReadKUID();
+        if (input.Failed() || !input.AtEnd()) return false;
+        std::lock_guard lock(store->Mutex());
+        const auto* row = index.Find(id);
+        if (!row || !PackageTasks::ValidationPath(*store, *row, package, path))
+            return reply.Write("\0", 1) == 1;
+        token = row->word10;
+    } else {
+        if (!Acs::ReadText(input, package) || !Acs::ReadText(input, path) || !input.AtEnd() ||
+            path.empty() || path.size() >= 260 ||
+            path.front() == '\\' || path.front() == '/' || path.find(':') != path.npos ||
+            path.find("..") != path.npos || (package != "local" && package != "original" && package != "editing"))
+            return false;
+        std::filesystem::path checked;
+        auto directory = path;
+        if (directory.ends_with('/') || directory.ends_with('\\')) directory.pop_back();
+        if (store && (directory.empty() || !store->PrivatePath(package + "/" + directory, checked))) return false;
+    }
     Jet::DynamicBuffer data;
     TBuffer body(data);
     if (body.Write32(0) != 4 || !body.WriteString(package) || !body.WriteString(path)) return false;
+    // ResultsLogRemote (444639, 4446AB): send the request ID and localized
+    // entries to this client only, before replying with the status byte.
     Jet::DynamicBuffer result;
-    if (HostCall(job.session->id, data, result, true))
-        return result.size == 1 && reply.Write(result.data, 1) == 1;
-    return reply.Write("\0", 1) == 1;
+    TBuffer report(result);
+    uint8_t flags = 0;
+    if (report.Write32(job.request.id) != 4 ||
+        !HostCall(job.session->id, data, result, &flags)) return reply.Write("\0", 1) == 1;
+    const uint8_t passed = result.data[result.size - 1];
+    if (result.size > 4 + 8 + 1) {
+        std::lock_guard writer(job.session->writes);
+        if (!job.session->socket.SendNotice(3, {result.data, result.size - 1})) return false;
+    }
+    if (byId && package != "editing") {
+        // A commit can replace the package while the host is running.
+        std::scoped_lock lock(store->Mutex(), store->EditGate());
+        auto& current = store->MutableIndex();
+        const auto* row = current.Find(id);
+        if (row && row->word10 == token && row->text5c.empty() &&
+            (package == "local" ? row->text68 == "local\\" + path :
+             row->text68.empty() && row->text64 == package && row->text60 == path)) {
+            if (!passed) flags |= 8;
+            auto& record = current.records[row - current.records.data()];
+            const auto prior = record.flags[5];
+            record.flags[5] = (prior & ~0x18) | 0x80 | flags;
+            if (prior != record.flags[5]) {
+                InvalidateDependencies(current);
+                if (!store->MarkDirty(2)) return false;
+            }
+        }
+    }
+    return reply.Write(&passed, 1) == 1;
 }
 
-bool RpcServer::HostCall(unsigned caller, Jet::DynamicBuffer& data, Jet::DynamicBuffer& reply, bool skipDiagnostics)
+bool RpcServer::HostCall(unsigned caller, Jet::DynamicBuffer& data, Jet::DynamicBuffer& reply, uint8_t* flags)
 {
     std::unique_lock lock(mutex);
     auto active = [&] {
@@ -311,13 +354,14 @@ bool RpcServer::HostCall(unsigned caller, Jet::DynamicBuffer& data, Jet::Dynamic
         hostReply.notify_all();
         if (peer->result) {
             auto bytes = std::move(*peer->result);
-            // 47698B consumes diagnostics on the host stream. 464D68 and 4653AB pass
-            // the caller's stream instead, leaving the archive reply at offset zero.
-            const auto offset = skipDiagnostics ? peer->diagnosticBytes : 0;
+            if (flags) {
+                if (bytes.size() != peer->diagnosticBytes + 1) return false;
+                *flags = peer->diagnosticFlags;
+            }
             lock.unlock();
             TBuffer output(reply);
-            const auto size = static_cast<unsigned>(bytes.size()) - offset;
-            return !size || output.Write(bytes.data() + offset, size) == size;
+            const auto size = static_cast<unsigned>(bytes.size());
+            return !size || output.Write(bytes.data(), size) == size;
         }
         // Do not attribute a late reply to a later request.
         peer->retired = true;
@@ -357,7 +401,7 @@ void RpcServer::Process(Pending& job)
         return;
     }
     const auto process = [&] {
-        if (tx.command == 38) return Validate(job, tx.output);
+        if (tx.command == 38 || (tx.command == 37 && store)) return Validate(job, tx.output);
         if (tx.command == 140) {
             if (!body.empty()) return false;
             std::lock_guard lock(mutex);
@@ -367,10 +411,12 @@ void RpcServer::Process(Pending& job)
         }
         if (tx.command == 141) {
             TBuffer input(tx.input);
-            if (!HostResult(input)) return false;
+            uint8_t flags = 0;
+            if (!HostResult(input, flags)) return false;
             std::lock_guard lock(mutex);
             if (session.waiting && !session.result) {
                 session.diagnosticBytes = input.Position();
+                session.diagnosticFlags = flags;
                 session.result.emplace(std::move(body));
                 hostReply.notify_all();
             }

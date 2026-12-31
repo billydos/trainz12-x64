@@ -207,10 +207,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
     // Even -notadclient requests language (102). Accept before cold package validation.
     if (!store.Open(game / "prebuilt", [&] {
         listener = std::jthread(AcceptClients, std::ref(store), std::ref(server));
-    })) {
-        std::fputs("open failed\n", stderr);
-        return 4;
-    }
+    })) return 4;
     Serve(store, server);
     listener.request_stop();
     listener.join();

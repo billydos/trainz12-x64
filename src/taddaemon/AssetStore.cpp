@@ -99,7 +99,13 @@ bool AssetStore::OpenSql(const fs::path& prebuilt, bool& rebuild)
     if (!PrivateFile(marker)) return false;
     const auto name = path.u8string();
     DependencyDatabase::OpenError error;
-    const auto open = [&] { return database.Open(reinterpret_cast<const char*>(name.c_str()), &error); };
+    const auto open = [&] {
+        if (database.Open(reinterpret_cast<const char*>(name.c_str()), &error)) return true;
+        using Error = DependencyDatabase::OpenError;
+        std::fprintf(stderr, "open sql=%s\n", error == Error::Connection ? "connection_failed" :
+                     error == Error::RecreateRequired ? "recreate_required" : "statement_failed");
+        return false;
+    };
     for (auto file : {"assets.sql", "assets.sql-wal", "assets.sql-shm", "assets.sql-journal"})
         if (!PrivateFile(root / file)) return false;
     const auto seed = [&] {
@@ -129,12 +135,21 @@ bool AssetStore::OpenSql(const fs::path& prebuilt, bool& rebuild)
 
 bool AssetStore::Open(const fs::path& prebuilt, const std::function<void()>& beforeScan)
 {
-    if (listener.Port() || root == root.root_path() || prebuilt.empty()) return false;
+    const auto started = GetTickCount64();
+    const auto failed = [&](const char* stage) {
+        std::fprintf(stderr, "open failed stage=%s elapsed_ms=%llu\n", stage, GetTickCount64() - started);
+        return false;
+    };
+    std::fprintf(stderr, "open begin build=61388 acp=%u root_chars=%zu\n", GetACP(), root.native().size());
+    if (listener.Port() || root == root.root_path() || prebuilt.empty()) return failed("arguments");
     gameRoot = fs::absolute(prebuilt).lexically_normal().parent_path();
-    for (auto p = root; p != p.root_path(); p = p.parent_path()) if (!PlainDirectory(p)) return false;
+    for (auto p = root; p != p.root_path(); p = p.parent_path())
+        if (!PlainDirectory(p)) return failed("profile_directory");
     const auto cache = root / "cache";
-    if (!PlainDirectory(cache) && !CreateDirectoryW(cache.c_str(), nullptr)) return false;
-    if (!PrivateFile(primary) || !PrivateFile(temp) || !PrivateFile(backup)) return false;
+    if (!PlainDirectory(cache) && !CreateDirectoryW(cache.c_str(), nullptr)) return failed("cache_directory");
+    if (!PrivateFile(primary)) return failed("primary_file");
+    if (!PrivateFile(temp)) return failed("temporary_file");
+    if (!PrivateFile(backup)) return failed("backup_file");
     auto name = primary.string();
     if (root == gameRoot / "UserData") {
         // The retail clients use a case-sensitive named mutex and a mixed-slash login path.
@@ -142,15 +157,20 @@ bool AssetStore::Open(const fs::path& prebuilt, const std::function<void()>& bef
         for (auto& c : name) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
         name += "/UserData/assets.tdx";
     }
-    if (name.size() >= MAX_PATH || !listener.Start(name.c_str())) return false;
+    if (name.size() >= MAX_PATH) return failed("path_length");
+    if (!listener.Start(name.c_str())) return failed("listener");
+    std::fputs("open stage=index\n", stderr);
     source = LoadIndex(root, prebuilt, index);
-    if (source == IndexSource::Unavailable) return false;
+    if (source == IndexSource::Unavailable) return failed("index_unavailable");
+    constexpr const char* sources[] = {"none", "primary", "temporary", "backup", "prebuilt"};
+    std::fprintf(stderr, "open stage=sql index=%s records=%zu elapsed_ms=%llu\n",
+                 sources[static_cast<unsigned>(source)], index.records.size(), GetTickCount64() - started);
     havePrimary = source == IndexSource::Primary;
     bool rebuild = false;
-    if (!OpenSql(prebuilt, rebuild)) return false;
+    if (!OpenSql(prebuilt, rebuild)) return failed("sql");
     index.dependencies = &database;
     // 46D800: never discard the only readable index while generating its replacement.
-    if (source == IndexSource::Temporary && !Replace(temp, backup)) return false;
+    if (source == IndexSource::Temporary && !Replace(temp, backup)) return failed("rescue_temporary");
     const bool recovered = !havePrimary;
     if (recovered || rebuild) {
         // 46D885 and 46DAA6 request normal repair. Only a failed BKU reaches 46DB8C.
@@ -159,18 +179,28 @@ bool AssetStore::Open(const fs::path& prebuilt, const std::function<void()>& bef
     }
     {
         std::lock_guard lock(Mutex());
+        // 46DBCF -> 46DBF5: a readable primary bypasses the recovery scan.
         if (beforeScan) beforeScan();
-        if (!packages.Scan(rebuild) || index.records.empty()) return false;
+        if (recovered || rebuild) {
+            std::fprintf(stderr, "open stage=scan rebuild_sql=%d recovery=%d elapsed_ms=%llu\n",
+                         rebuild, recovered, GetTickCount64() - started);
+            if (!packages.Scan(rebuild)) return failed("scan");
+        } else {
+            std::fputs("open stage=warm index=primary\n", stderr);
+        }
+        if (index.records.empty()) return failed("empty_index");
     }
-    if (rebuild && !Unlink(cache / "assets.sql.rebuild")) return false;
-    if (!recovered && !rebuild && !packages.Changed()) {
+    std::fprintf(stderr, "open stage=finalize records=%zu changed=%d elapsed_ms=%llu\n",
+                 index.records.size(), packages.Changed(), GetTickCount64() - started);
+    if (rebuild && !Unlink(cache / "assets.sql.rebuild")) return failed("clear_sql_marker");
+    if (!recovered && !rebuild) {
         active = true;
         return true;
     }
     index.tables.build = 61388;
-    if (!scheduler.MarkDirty(1, clock)) return false;
+    if (!scheduler.MarkDirty(1, clock)) return failed("mark_dirty");
     // Stock immediately republishes a rescued cache before accepting another write.
-    if (recovered && !scheduler.Flush()) return false;
+    if (recovered && !scheduler.Flush()) return failed("publish_recovered_index");
     active = true;
     return true;
 }

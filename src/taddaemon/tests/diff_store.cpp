@@ -1,4 +1,5 @@
 #undef NDEBUG
+#include "../AssetState.h"
 #include "../AssetStore.h"
 #include "../IndexWriter.h"
 #include "../RpcServer.h"
@@ -59,6 +60,41 @@ auto ConnectClient(AssetStore& store, RpcServer& server, const fs::path& primary
     auto peer = accept.get();
     assert(peer && client && client.SetTimeout(5000));
     return std::pair(std::move(client), std::async(std::launch::async, &RpcServer::Serve, &server, std::move(peer)));
+}
+
+void ValidationReport(AssetStore& store, const fs::path& primary)
+{
+    RpcServer server(store);
+    auto [client, a] = ConnectClient(store, server, primary, 0);
+    auto [host, b] = ConnectClient(store, server, primary, 1);
+    Frame reply;
+    assert(host.SendRequest({140, 1, {}}) && host.ReadReply(reply));
+    const std::vector<uint8_t> key{21, 0, 0, 0, 1, 0, 0, 0};
+    for (uint8_t valid : {0, 1}) {
+        assert(client.SendRequest({37, 73, key}) && host.ReadReply(reply));
+        assert(reply.command == NoticeType && reply.id == 1);
+        Jet::DynamicBuffer message;
+        TBuffer output(message);
+        output.Write32(0);
+        output.Write32(!valid);
+        if (!valid) {
+            output.Write32(3);
+            output.WriteString("missing mesh");
+            output.Write32(0);
+        }
+        std::vector<uint8_t> result(message.data, message.data + message.size);
+        result.push_back(valid);
+        assert(host.SendRequest({141, 2, result}) && host.ReadReply(reply));
+        if (!valid) {
+            std::vector<uint8_t> expected{73, 0, 0, 0};
+            expected.insert(expected.end(), result.begin(), result.end() - 1);
+            assert(client.ReadReply(reply) && reply.command == NoticeType && reply.id == 3 && reply.payload == expected);
+        }
+        assert(client.ReadReply(reply) && reply.command == ReplyType && reply.id == 73 &&
+               reply.payload == std::vector<uint8_t>{valid});
+        assert(IsFaulty(store.Index(), *store.Index().Find(asset)) == !valid);
+    }
+    assert(client.Disconnect() && host.Disconnect() && !a.get() && !b.get());
 }
 
 void QueuedRead(AssetStore& store, const fs::path& primary)
@@ -316,6 +352,18 @@ void Exercise(const fs::path& root, const fs::path& base)
         assert(store.Open(base) && !store.Dirty() && store.Index().Find(asset)->text50 == "Rescue");
         fs::path edit;
         assert(store.Edit(asset, edit) && store.Revert(asset) && store.Close());
+    }
+    // A normal reopen trusts the index; a requested repair still discovers new files.
+    const auto external = root / "local/hash-17/kuid 1 22";
+    fs::create_directories(external);
+    std::ofstream(external / "config.txt") << "kuid <kuid:1:22>\nkind \"library\"\ncategory-class \"YL\"\n"
+        "trainz-build 3.3\nusername \"Added outside the service\"\n";
+    {
+        AssetStore store(root);
+        constexpr KUID added{1, 22, 0};
+        assert(store.Open(base) && !store.Index().Find(added) && !store.Dirty());
+        ValidationReport(store, primary);
+        assert(store.Repair(100) && store.Index().Find(added) && store.Close());
     }
     fs::remove(root / "assets.sql");
     const auto failed = root / "local/hash-17/kuid 1 22";

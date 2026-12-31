@@ -97,19 +97,35 @@ struct Contents {
 // 457510 / 57F700: direct Jet entries have zero CRC; use _finddata.time_write.
 bool Walk(const fs::path& directory, Contents& files, uint32_t& token, unsigned depth)
 {
-    if (depth > 64) return false;
+    if (depth > 64) {
+        std::fputs("package walk failed reason=depth_limit\n", stderr);
+        return false;
+    }
     for (const auto& entry : fs::directory_iterator(directory)) {
         WIN32_FILE_ATTRIBUTE_DATA data;
-        if (!GetFileAttributesExW(entry.path().c_str(), GetFileExInfoStandard, &data) ||
-            (data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) return false;
+        if (!GetFileAttributesExW(entry.path().c_str(), GetFileExInfoStandard, &data)) {
+            std::fprintf(stderr, "package walk failed reason=attributes win32=%lu path_chars=%zu\n",
+                         GetLastError(), entry.path().native().size());
+            return false;
+        }
+        if (data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) {
+            std::fputs("package walk failed reason=reparse_point\n", stderr);
+            return false;
+        }
         if (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
             uint32_t child = 0;
             if (!Walk(entry.path(), files, child, depth + 1)) return false;
             token = std::rotl(token, 6) ^ (child + 11);
             continue;
         }
-        if (data.nFileSizeHigh || data.nFileSizeLow > UINT32_MAX - files.size ||
-            !entry.is_regular_file() || entry.hard_link_count() != 1) return false;
+        if (data.nFileSizeHigh || data.nFileSizeLow > UINT32_MAX - files.size) {
+            std::fputs("package walk failed reason=size_limit\n", stderr);
+            return false;
+        }
+        if (!entry.is_regular_file() || entry.hard_link_count() != 1) {
+            std::fputs("package walk failed reason=non_regular_or_shared_file\n", stderr);
+            return false;
+        }
         files.size += data.nFileSizeLow;
         const auto time = (uint64_t(data.ftLastWriteTime.dwHighDateTime) << 32) | data.ftLastWriteTime.dwLowDateTime;
         token = std::rotl(token, 5) ^ uint32_t(time / 10000000 - 11644473600ULL);
@@ -197,12 +213,20 @@ bool LocalPackages::Run(auto&& operation, RepairScan* scan)
     bool ok = false;
     try {
         if (outer) {
-            if (!SafePath(root) || !Attributes(root)) return Fail("Invalid private package root");
+            if (!SafePath(root) || !Attributes(root)) {
+                if (scan) std::fputs("scan reason=invalid_private_root\n", stderr);
+                return Fail("Invalid private package root");
+            }
             index.dependencies = &dependencies; // LoadIndex may have replaced the snapshot.
             running = true;
         }
         ok = operation();
+        // Scan failures end in a fixed Fail() reason. Earlier validation messages can contain user text.
+        if (scan && !ok && !diagnostics.errors.empty())
+            std::fprintf(stderr, "scan reason=%s\n", diagnostics.errors.back().c_str());
     } catch (const fs::filesystem_error& e) {
+        if (scan) std::fprintf(stderr, "scan reason=filesystem category=%s code=%d path_chars=%zu\n",
+                               e.code().category().name(), e.code().value(), e.path1().native().size());
         Fail(e.what());
     }
     if (!outer) return ok;
@@ -279,6 +303,16 @@ bool LocalPackages::Refresh(KUID id, bool local, bool original, const std::strin
     const auto localName = "local\\" + name;
     const bool builtin = before && !before->text60.empty() && !Original(*before);
     if (!edit.empty() && !SafeEdit(edit)) return Fail("Unsafe editing path");
+    // 4A2741 / 4A27C8: an open edit and its builtin source are independent.
+    // Never publish the draft's metadata or dependencies over the installed asset.
+    if (builtin && !local && !original && before->text68.empty() && SafeEdit(before->text5c)) {
+        if (edit == before->text5c) return true;
+        if (edit.empty()) {
+            index.records[before - index.records.data()].text5c.clear();
+            changed = true;
+            return true;
+        }
+    }
     if (before && ((!before->text68.empty() && before->text68 != localName) ||
                    (Original(*before) && before->text60 != name) ||
                    (builtin && (original || !local))))
@@ -324,7 +358,18 @@ bool LocalPackages::Refresh(KUID id, bool local, bool original, const std::strin
         r.text50 = before ? before->text50 : edit.substr(8);
         r.BuildSearchText();
     }
-    if (r.id != id) return Fail("Package KUID does not match its directory");
+    if (r.id != id) {
+        std::fprintf(stderr, "package expected=%d:%d:%d config=%d:%d:%d\n",
+                     id.author, id.asset, id.revision, r.id.author, r.id.asset, r.id.revision);
+        if (r.id == invalid && !diagnostics.errors.empty()) {
+            const auto& error = diagnostics.errors.front();
+            if (error == "Cannot read config.txt" || error.starts_with("Invalid config.txt near line ") ||
+                error == "Missing or invalid config.chump" || error == "Malformed ACS config tag" ||
+                error == "Invalid local file path" || error == "Missing or invalid kuid")
+                std::fprintf(stderr, "package reason=%s\n", error.c_str());
+        }
+        return Fail("Package KUID does not match its directory");
+    }
     bool valid = parsed && ValidateLocalScript(directory, diagnostics, root);
     if (publishing && !valid) return false;
     // Reject publication, but keep an existing bad package editable without poisoning every save.
@@ -378,18 +423,33 @@ bool LocalPackages::Scan(bool force)
 bool LocalPackages::Step(RepairScan& scan, bool force, unsigned batch)
 {
     auto& found = scan.pending;
+    const auto started = GetTickCount64();
+    auto last = started;
+    const char* phase = "index";
+    KUID current = invalid;
+    auto progress = [&] {
+        const auto now = GetTickCount64();
+        if (now - last < 5000) return;
+        std::fprintf(stderr, "scan stage=%s pending=%zu elapsed_ms=%llu\n", phase, found.size(), now - started);
+        last = now;
+    };
     auto discover = [&] {
         std::map<std::string, KUID> edits;
         for (const auto& r : index.records) {
-            if (!r.text60.empty() && !Original(r)) continue;
+            if (!r.text60.empty() && !Original(r) && !SafeEdit(r.text5c)) continue;
             if (!r.text68.empty() || Original(r) || !r.text5c.empty()) found.try_emplace(r.id);
-            if (SafeEdit(r.text5c) && !edits.emplace(r.text5c, r.id).second) return Fail("Duplicate editing path");
+            if (SafeEdit(r.text5c) && !edits.emplace(r.text5c, r.id).second) {
+                current = r.id;
+                return Fail("Duplicate editing path");
+            }
         }
         // 453400 scans hash-00..hash-FF under each of the two package roots.
         for (bool local : {false, true}) {
+            phase = local ? "local" : "original";
             const auto base = root / (local ? "local" : "original");
             if (!Attributes(base)) continue;
             for (unsigned i = 0; i < 256; ++i) {
+                progress();
                 char bucket[8];
                 std::snprintf(bucket, sizeof(bucket), "hash-%02x", i);
                 const auto folder = base / bucket;
@@ -399,14 +459,20 @@ bool LocalPackages::Step(RepairScan& scan, bool force, unsigned batch)
                     const auto leaf = entry.path().filename().string();
                     KUID id;
                     if (!PackageID(leaf, id)) continue;
-                    if (PackageName(id) != std::string(bucket) + "\\" + leaf) return Fail("Wrong package bucket");
+                    if (PackageName(id) != std::string(bucket) + "\\" + leaf) {
+                        current = id;
+                        std::fprintf(stderr, "scan bucket=%s\n", bucket);
+                        return Fail("Wrong package bucket");
+                    }
                     auto& slots = found[id];
                     (local ? slots.local : slots.original) = true;
                 }
             }
         }
+        phase = "editing";
         if (Attributes(root / "editing")) {
             for (const auto& entry : fs::directory_iterator(root / "editing")) {
+                progress();
                 if (!(Attributes(entry.path()) & FILE_ATTRIBUTE_DIRECTORY)) continue;
                 auto name = "editing\\" + entry.path().filename().string();
                 if (!SafeEdit(name)) continue;
@@ -422,11 +488,15 @@ bool LocalPackages::Step(RepairScan& scan, bool force, unsigned batch)
                     if (id == invalid) continue;
                 }
                 auto& slot = found[id].edit;
-                if (!slot.empty()) return Fail("Duplicate open edits");
+                if (!slot.empty()) {
+                    current = id;
+                    return Fail("Duplicate open edits");
+                }
                 slot = std::move(name);
             }
         }
         scan.total = found.size();
+        std::fprintf(stderr, "scan discovered=%zu elapsed_ms=%llu\n", scan.total, GetTickCount64() - started);
         return true;
     };
     const bool success = Run([&] {
@@ -439,12 +509,20 @@ bool LocalPackages::Step(RepairScan& scan, bool force, unsigned batch)
         live = found.size() > batch;
         while (batch-- && !found.empty()) {
             const auto& [id, slots] = *found.begin();
+            current = id;
+            phase = slots.local ? "refresh_local" : slots.original ? "refresh_original" :
+                    !slots.edit.empty() ? "refresh_editing" : "refresh_index";
+            progress();
             if (!Refresh(id, slots.local, slots.original, slots.edit, force)) return false;
             found.erase(found.begin());
         }
         return true;
     }, &scan);
     scan.generation = generation;
+    if (!success) {
+        std::fprintf(stderr, "scan failed stage=%s pending=%zu kuid=%d:%d:%d elapsed_ms=%llu\n",
+                     phase, found.size(), current.author, current.asset, current.revision, GetTickCount64() - started);
+    }
     return success;
 }
 

@@ -77,6 +77,9 @@ void Validation(Lab& lab, RpcServer& server)
         s.Write32(1); s.WriteString("key"); s.WriteString("value"); s.Write("\1", 1);
     });
     assert(other.SendRequest({141, 5, result}) && other.ReadReply(reply));
+    Bytes diagnostic{3, 0, 0, 0};
+    diagnostic.insert(diagnostic.end(), result.begin(), result.end() - 1);
+    assert(caller.ReadReply(reply) && reply.command == NoticeType && reply.id == 3 && reply.payload == diagnostic);
     assert(caller.ReadReply(reply) && reply.id == 3 && reply.payload == Bytes{1});
     assert(caller.SendRequest({38, 6, request}) && other.ReadReply(reply));
     server.Tick(1);

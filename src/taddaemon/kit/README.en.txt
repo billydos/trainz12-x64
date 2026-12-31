@@ -24,8 +24,10 @@ If startup fails, check the game version, original DLLs, TrainzUtil.exe,
 prebuilt, Builtin and UserData folders and write permissions. Tested on
 Windows x64. For missing MSVCP140 or VCRUNTIME140, install the official
 Microsoft Visual C++ Redistributable (x86), even on 64-bit Windows.
-After checking the version, the daemon creates bin\tad-<PID>-<start>.log. Report
-version, steps and error text. Keep personal paths, profiles and dumps private.
+If the asset list stays empty, wait for TADDaemon.exe to exit. From the latest
+bin\tad-<PID>-<start>.log send the open, scan and package lines, wait time and
+game build. KUID identifies an asset; -1:-1:127 means unknown. Keep paths,
+profiles and dumps private. Do not delete database files.
 
 With the original trainznativeinterface.dll, Trainz can crash on exit with
 0xC0000005. Both Trainz and the daemon exited normally in the latest U13

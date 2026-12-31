@@ -303,8 +303,9 @@ void TextureEdit(Client& client, const fs::path& local)
     fs::path edit;
     auto handle = client.Open(asset, true, edit);
     assert(handle != UINT64_MAX && !fs::exists(edit / "maps/face.texture") && fs::exists(edit / "maps/standalone.texture"));
-    client.in.WriteKUID(asset); client.Send(37);
-    assert(client.Result());
+    std::string mount, path;
+    assert(PackageTasks::ValidationPath(client.store, *client.store.Index().Find(asset), mount, path));
+    assert(mount == "editing" && client.store.Root() / mount / path == edit);
     client.Handle(33, handle, 9);
     assert(client.Result() && !fs::exists(edit));
     client.Handle(31, handle);
@@ -345,8 +346,7 @@ fs::path InstallAndEdit(const fs::path& root)
     assert(a.Open(missing, true, path) == UINT64_MAX && path.empty() && a.out.Size() == 17);
     a.Handle(34, 3);
     assert(!a.Result() && !a.Result());
-    a.in.WriteKUID(missing); a.Send(37);
-    assert(!a.Result());
+    assert(!store.Invalidate(missing));
     Config(root / "source", 10);
     for (auto unsafe : {"..\\source", "\\\\server\\share", "assets.tdx", "CON", "source:other"}) {
         a.Import(39, unsafe, 2);
@@ -384,8 +384,7 @@ fs::path InstallAndEdit(const fs::path& root)
     a.in.WriteKUID(asset); a.in.WriteString("custom"); a.request.Rewind();
     assert(store.Update(54, a.in, a.out));
     a.in.Clean();
-    a.in.WriteKUID(asset); a.Send(37);
-    assert(a.Result());
+    assert(store.Invalidate(asset) && store.Diagnostics().errors.empty());
     CheckKeywords(store);
     const auto abandoned = a.Open(asset, true, path);
     tasks.Disconnect(a.number);
@@ -448,8 +447,7 @@ void Exercise(const fs::path& root)
     indexForCheck.dependencies = attached;
     a.in.WriteKUID(asset); a.Send(62);
     assert(!store.Dirty());
-    a.in.WriteKUID(asset); a.Send(37);
-    assert(a.Result() && !IsFaulty(store.Index(), *store.Index().Find(asset)));
+    assert(store.Invalidate(asset) && !IsFaulty(store.Index(), *store.Index().Find(asset)));
     a.in.WriteKUID(asset); a.in.Write32(0); a.Send(49);
     const auto clone = a.out.ReadKUID();
     assert(clone != invalid && clone != asset && fs::exists(store.Directory(clone) / "config.txt"));

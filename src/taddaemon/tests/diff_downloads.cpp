@@ -281,6 +281,7 @@ int main()
     {
         AssetStore store(root);
         assert(store.Open(root / "base"));
+        assert(store.Repair(100)); // The four directories above were copied outside the service.
         InfoQueries info;
         DownloadQueue queue(info);
         queue.Tick(store);

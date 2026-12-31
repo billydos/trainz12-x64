@@ -411,6 +411,11 @@ and 832 original folders. It copies SQL, checks the warm scan, then starts with
 before and after writing and reopening. The 784,709-row warm profile includes other
 catalog data that cannot be rebuilt from those folders. Two local copies overlay
 builtins; their builtin locations must survive the scan.
+An indexed builtin may also have an open `editing` directory with no local
+override. The original checks the edit and installed paths separately
+(`4A2741`, `4A27C8`). Scanning preserves the installed metadata and dependency
+edges even for incomplete drafts. Reverting or losing the draft clears only
+the edit path; it does not uninstall the builtin.
 
 **U7.** `LocalPackages` checks directory stamps (`457510`, `57F700`), updates
 dependencies, and handles import, edit, commit, revert, removal and invalidation.
@@ -477,6 +482,24 @@ Use a short local path representable in the Windows ANSI code page. Both `bin`
 and `UserData` must be writable. Each launch creates `bin/tad-<PID>-<creation FILETIME>.log`.
 No repository, PowerShell or debugger is needed. The version check cannot tell
 a copy from a live installation. Never use a real profile or copy test data back.
+
+If Content Manager shows an empty list, collect the `open`, `scan` and `package`
+lines from the same run. A connection or language request (102) can precede
+catalogue readiness. Only `ready port=...` confirms startup. The trace reports
+the selected index, SQL rebuild, elapsed milliseconds and failure stage. During
+long scans the pending count grows during discovery and falls during refresh.
+`kuid=-1:-1:127` means no asset was identified. Do not send profile files or
+delete the database to diagnose an open failure.
+
+`open stage=warm` means the primary TDX and existing SQL store opened without
+a rebuild marker. As in `46DBCF`, this bypasses recovery. Use database repair
+to discover package changes made outside the service. Missing SQL, an interrupted
+rebuild or a recovered index still require scanning before the catalogue is ready.
+
+The faulty filter reads stored flags, not a saved list of diagnostic messages.
+Commands 37 (KUID) and 38 (path) use the retail command host to check the current
+files. `444639` / `4446AB` send notification 3 with the request ID and versioned
+results log before the one-byte reply. A draft does not change installed flags.
 
 Run the six additional `diff_*` programs above with no arguments in the same isolated
 Win32 fixture. `diff_downloads` uses a local gzip listing and a synthetic CDP, not an

@@ -149,6 +149,28 @@ void Exercise(const fs::path& root, const fs::path& source)
     fs::remove_all(original);
     assert(packages.Scan() && !IsInstalled(*index.Find(parent)));
     assert(packages.Scan() && !packages.Changed());
+    // A builtin can be open for edit without a committed local override.
+    const auto working = root / "editing/builtin edit";
+    auto& installedBuiltin = index.records[index.Find(builtin.id) - index.records.data()];
+    installedBuiltin.text5c = "editing\\builtin edit";
+    installedBuiltin.text50 = "Installed";
+    installedBuiltin.flags[4] = 0xc0;
+    assert(db.Replace(builtin.id, std::span(&child, 1)));
+    fs::create_directories(working);
+    std::ofstream(working / "config.txt") << "kuid <kuid:7:42>\nusername \"Draft\"\n";
+    assert(packages.Scan() && !packages.Changed() && packages.Directory(builtin.id) == working);
+    assert(packages.Scan(true) && !packages.Changed() && installedBuiltin.text50 == "Installed");
+    assert(db.Forward(builtin.id, edges) && edges == std::vector<KUID>{child});
+    fs::remove(working / "config.txt");
+    assert(packages.Scan() && packages.Directory(builtin.id) == working);
+    assert(packages.Revert(builtin.id) && packages.Changed() && !fs::exists(working));
+    assert(installedBuiltin.text5c.empty() && installedBuiltin.text60 == builtin.text60 &&
+           installedBuiltin.text64 == builtin.text64 && !IsModified(installedBuiltin));
+    assert(db.Forward(builtin.id, edges) && edges == std::vector<KUID>{child});
+    installedBuiltin.text5c = "editing\\missing";
+    assert(packages.Scan() && packages.Changed() && installedBuiltin.text5c.empty());
+    assert(IsInstalled(installedBuiltin) && !packages.Remove(builtin.id));
+
     // The local path can override an existing builtin without taking ownership of its files.
     const auto overlay = root / "local/hash-15/kuid2 4 17 3";
     auto& base = index.records[index.Find(parent) - index.records.data()];
