@@ -3,8 +3,8 @@
 ⚠️ THIS IS NOT FINAL WORK, I POSTED THAT PEOPLE COULD HELP MAKE IT FASTER!
 
 🎯 A 64-bit port of Trainz Simulator 2012 that keeps add-ons working. The approach: the game's Jet engine modules
-are rewritten one by one as drop-in 32-bit DLLs that run inside the original game. Each one is checked against
-the original in the same process (differential tests) and in game. The x64 targets are the game and its
+are rewritten one by one as drop-in 32-bit DLLs that run inside the original game. Differential tests
+use separate processes for shared state. Only modules loaded by a route get game coverage. The x64 targets are the game and its
 asset database service, `TADDaemon.exe`. The [daemon plan](PORT_PLAN.md#taddaemon-and-the-game-client)
 includes keeping periodic database saves off the frame path while retaining compatibility with the
 original 32-bit Content Manager.
@@ -33,20 +33,20 @@ The code-size figures cover the game process (Jet, `trainz.exe` and TNI), not th
 Measured by code size: a finished module counts whole, a partial one by the code behind the exports that are already ours (`tools/progress.py`, 2026-12-31).
 
 ```
-🌍 Whole game         █████████░░░░░░░░░░░░░░░░░░░░░  28.4 %   5,529 KB left of 7,719
+🌍 Whole game         █████████░░░░░░░░░░░░░░░░░░░░░  28.6 %   5,511 KB left of 7,719
 
-🧩 Jet engine         ██████████████████████████████  99.2 %      18 KB left of 2,208  17/19 modules
+🧩 Jet engine         ██████████████████████████████ 100.0 %       0 KB left of 2,208  19/19 modules
   🔧 Engine core      ██████████████████████████████ 100.0 %       0 KB left of   378  4/4 modules
   🎮 Input            ██████████████████████████████ 100.0 %       0 KB left of   103  3/3 modules
   🎨 Graphics         ██████████████████████████████ 100.0 %       0 KB left of 1,355  8/8 modules
   🪟 User interface   ██████████████████████████████ 100.0 %       0 KB left of   354  2/2 modules
-  🐞 Debug            ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░   0.0 %      18 KB left of    18  0/2 modules
+  🐞 Debug            ██████████████████████████████ 100.0 %       0 KB left of    18  2/2 modules
 
 🚂 Game               ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░   0.0 %   5,434 KB left of 5,434  0/2 modules
 💤 Not seen loaded    ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░   0.0 %      76 KB left of    76  0/2 modules
 ```
 
-Jet is Auran's general engine, a set of DLLs: core services, input, graphics and UI. The train simulation itself (physics, routes, sessions, Surveyor, TrainzScript, the asset system) is the game, `trainz.exe`, the biggest part, not started yet.
+Jet is Auran's general engine, a set of DLLs: core services, input, graphics, UI and diagnostics. The train simulation itself (physics, routes, sessions, Surveyor, TrainzScript, the asset system) is the game, `trainz.exe`, the biggest part, not started yet.
 
 | Group | What it is |
 |---|---|
@@ -86,8 +86,8 @@ Plan steps finished: 10 of 11 (`PORT_PLAN.md`). After the 32-bit replacement com
 | InterfaceSystem_7c | 319 KB | 3,358 | 2022/2022 | ✅ done |
 | InterfaceResources_7c | 34 KB | 345 | 169/169 | ✅ done |
 | 🐞 **Debug** | | | | |
-| DebugSupport_7c | 16 KB | 201 | 0/119 | ⬜ not started |
-| DebugInterface_7c | 3 KB | 50 | 0/38 | ⬜ not started |
+| DebugSupport_7c | 16 KB | 201 | 119/119 | ✅ done |
+| DebugInterface_7c | 3 KB | 50 | 38/38 | ✅ done |
 | 🚂 **Game** | | | | |
 | trainz.exe | 5,411 KB | 45,438 | - | ⬜ not started |
 | trainznativeinterface.dll | 23 KB | 369 | - | ⬜ not started |
@@ -95,7 +95,7 @@ Plan steps finished: 10 of 11 (`PORT_PLAN.md`). After the 32-bit replacement com
 | Lexer_7c | 18 KB | 233 | 0/185 | ⬜ not started |
 | DSMoviePlayer_7c | 58 KB | 728 | 0/1 | ⬜ not started |
 
-Local exports measure ownership, not behavioral parity. The Win32 DirectX 9 and OpenGL displays ran Elevated Railroad without their original DLLs. Extension passed standalone plugin tests but was not loaded by that route. Both UI modules ran QuickDrive and Elevated Railroad without their originals. See the [graphics](notes/Graphics.md) and [interface checks](notes/Interface.md).
+Local exports measure ownership, not behavioral parity. The Win32 DirectX 9 and OpenGL displays ran Elevated Railroad without their original DLLs. Extension passed standalone plugin tests but was not loaded by that route. Both UI modules ran QuickDrive and Elevated Railroad without their originals. DebugInterface loaded in both processes; DebugSupport was exercised separately. See the [graphics](notes/Graphics.md), [interface](notes/Interface.md) and [debug checks](notes/Debug.md).
 
 </details>
 <!-- progress:end -->
@@ -115,7 +115,7 @@ Local exports measure ownership, not behavioral parity. The Win32 DirectX 9 and 
     `Render3DFoundation_7c`, `Render3DExtension_7c`, `RenderOpenGL_7c` and `RenderDirectX9_7c`.
     See the [Win32 graphics checks](notes/Graphics.md).
   - `ui/`: `InterfaceResources_7c` and `InterfaceSystem_7c`. See the [interface fixtures](notes/Interface.md).
-  - `debug/` and `not_loaded/` appear when their first module is started.
+  - `debug/`: `DebugInterface_7c` and `DebugSupport_7c`. See [retail diagnostics](notes/DebugOverview.md).
   - 📐 `include/jet/`: our declarations of the Jet classes with their binary layouts.
   - 🧪 `tests/diff_*.cpp`: differential tests. Registry-dependent tests compare separate processes so the
     two plugin sets do not share a registry.
@@ -144,8 +144,9 @@ For the new graphics targets, include export tables for `Render3DFoundation_7c`,
 `Render3DExtension_7c` and `RenderDirectX9_7c`. For Win32 OpenGL also generate `cg.lib` and `cgGL.lib`
 with `tools/gen_implib.py` from the export tables of the game's `cg.dll` and `cgGL.dll`. The
 corresponding 32-bit DLLs must be in the test fixture. Keep game files and generated tables out of Git.
-See the [graphics fixture](notes/Graphics.md#win32-fixture) and [UI fixture](notes/Interface.md#win32-fixture)
-for the required dependencies and DLL names.
+Include export tables for both debug modules. See the [graphics](notes/Graphics.md#win32-fixture),
+[UI](notes/Interface.md#win32-fixture) and [debug](notes/Debug.md#win32-fixture) fixtures for
+dependencies and DLL names.
 
 Once per build 61388 fixture, extract `animatedLit` and the shadow, haze and water programs
 from your unmodified DLLs into the same private directory as the export tables.

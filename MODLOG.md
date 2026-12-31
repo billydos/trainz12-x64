@@ -4384,3 +4384,17 @@ numbered audit checklists.
   local Jet services and graphics for Elevated Railroad. Each exited without saving, with
   Trainz and TADDaemon returning zero. The initial mixed graphics control failed separately.
   Briefing scroll distance varied even within one process; fixed-update paging matched.
+
+## 2026-12-31 — Win32 debug cutover and water interpolation
+
+- [DebugInterface and DebugSupport](notes/Debug.md) own 38 and 119 exports. All 19
+  main Jet DLLs now build without their renamed originals. Twelve isolated probe runs
+  matched. All ten exported debug tables matched; four private table owners differ.
+- Both lab processes loaded DebugInterface. DebugSupport was exercised through its
+  factory outside the game. Driver's [performance statistics](notes/DebugOverview.md)
+  are implemented by Trainz itself. Quick Drive and Elevated Railroad passed, including
+  camera changes, acceleration, braking and exit without saving.
+- [FresWave](notes/WaterSystem.md#2026-12-31-freswave-flicker-in-quick-drive) had
+  reversed texture operands. The flash persisted with retail debug modules but not
+  with retail water. The new comparison rejects the old binary; the corrected DLL
+  passed both dependency configurations and the stationary camera check.

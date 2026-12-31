@@ -105,6 +105,10 @@ at 200% a 3840 × 2160 window should lay out the UI at 1920 × 1080 without redu
   and InterfaceSystem (2,022) passed paired menu, QuickDrive and Elevated Railroad checks.
   The integrated Jet run also reached Driver and exited without saving. Five private tables
   have different owners; the exported table checks do not cover that difference.
+- Phase 2, [debug](notes/Debug.md): both DLLs standalone. All 19 main Jet modules now own
+  their exports on Win32. The DX9 run loaded DebugInterface through Render3DCore, not
+  DebugSupport. Its controller and views need the dedicated fixture. See also the
+  [retail diagnostic controls](notes/DebugOverview.md). This is not a native x64 build.
 
 ## Next steps
 Read `MODLOG.md` first. Refresh the README with `python -I tools/progress.py --write`.
@@ -277,6 +281,8 @@ When export ownership changes, also pass `--exports DIR` with the full set of Je
    8h. ~~InterfaceResources_7c, then InterfaceSystem_7c.~~ Done 2026-12-31.
        Keep the [registry, live dispatch and scroll checks](notes/Interface.md) separate from
        the static export scan. Replace the x86-only control tail adapters before a native x64 build.
+   8i. ~~DebugInterface_7c and DebugSupport_7c.~~ Done 2026-12-31.
+       Preserve shared data imports and the separate-process [controller tests](notes/Debug.md).
 9. Reconstruct the game and its asset service on Win32.
    9a. Start with the [asset client and TADDaemon](#taddaemon-and-the-game-client).
    Restore stock behavior, then remove periodic save stalls before the x64 transition.

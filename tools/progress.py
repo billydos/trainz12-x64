@@ -172,7 +172,7 @@ def block():
         *(line(f"{EMOJI[g[0]]} {g[0]}", g[3], g[4], g[5], g[6]) for g in stats if g not in jet),
         "```",
         "",
-        "Jet is Auran's general engine, a set of DLLs: core services, input, graphics and UI. The train simulation "
+        "Jet is Auran's general engine, a set of DLLs: core services, input, graphics, UI and diagnostics. The train simulation "
         "itself (physics, routes, sessions, Surveyor, TrainzScript, the asset system) is the game, `trainz.exe`, "
         "the biggest part, not started yet.",
         "",
@@ -193,7 +193,8 @@ def block():
         "displays ran Elevated Railroad without their original DLLs. Extension passed standalone "
         "plugin tests but was not loaded by that route. "
         "Both UI modules ran QuickDrive and Elevated Railroad without their originals. "
-        "See the [graphics](notes/Graphics.md) and [interface checks](notes/Interface.md).",
+        "DebugInterface loaded in both processes; DebugSupport was exercised separately. "
+        "See the [graphics](notes/Graphics.md), [interface](notes/Interface.md) and [debug checks](notes/Debug.md).",
         "",
         "</details>",
         END,
