@@ -5,6 +5,7 @@
 // compiler-generated assignments are __thiscall (QAE/UAE).
 #pragma once
 
+#include <jet/DebugInterface.h>
 #include <jet/DynamicArray.h>
 #include <jet/KernelStandard.h>
 #include <jet/Math.h>
@@ -25,15 +26,6 @@ namespace Jet {
 class CollisionResult;
 class IndexedMeshInstance;
 class Light;
-
-class DebugAccess {
-protected:
-    friend class DebugRender;
-    friend class Cell;
-    static __declspec(dllimport) bool globalBoundingVolumes;
-    static __declspec(dllimport) unsigned long boundingVolumeMask;
-    static __declspec(dllimport) bool portalState;
-};
 
 // ---- Transformation (0x30 bytes): a row-vector 3x3 rotation then the translation ---------------------------------
 // +0x00..+0x24 Matrix3 (row-major), +0x24..+0x30 Vector3. Transform computes v * M + t; InverseTransform
