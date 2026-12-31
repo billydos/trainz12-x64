@@ -260,3 +260,35 @@ The four material type getters return the corresponding undecorated type nodes;
 the live check compares the address and text rather than relying on folded names.
 Both dependency configurations passed 2,130 checks. This covers calls and state,
 not pixel equivalence of water on every device.
+
+### 2026-12-31: FresWave flicker in Quick Drive
+
+The original stage initializers at RVAs `1A992–1A9CB` and `1AA64–1AAAD`
+push four references right to left. Reading them in push order made DX9
+select `TFACTOR` (the changing frame blend weight) instead of `TEXTURE`.
+An entire stretch of water pulsed at once, even with no diagnostics showing.
+The stage descriptions now use constructor argument order. The animation
+clock, shader programs and renderer options are unchanged.
+
+`diff_ws_u8a` compares the color and alpha operations and operands of all ten
+stage pairs and checks release. The preceding DLL failed only that comparison.
+The corrected one passed 2,137 checks with both retail and local dependencies;
+U7 passed 111 scenarios and standalone U5 passed 13 checks in each. All 490
+exports are local. FresWave's 50+2 material slots and six plugin slots match;
+the local-name audit still flags aliases on WaterAnimation, WaterManager and
+the WaterMaterial base. Private RTTI differences elsewhere remain.
+
+In the DX9 Municipal Transit Railroad Quick Drive starting view, dismiss the
+panel, leave the camera still and take 40 consecutive window captures. Average
+the green channel of 66 water pixels per frame (`x=421..701` step 28,
+`y=192..242` step 10 in the 1282×827 capture). Compare the largest absolute
+change between adjacent averages, on the 0–255 scale:
+
+| Stack | Largest step |
+|---|---:|
+| Before fix, Driver statistics on or off | 46.48 |
+| Before fix, only the two debug DLLs returned to retail | 46.48 |
+| Only WaterSystem returned to retail | 0.23 |
+| All local, corrected WaterSystem | 0.24 |
+
+This checks the reported synchronous flash, not frame-by-frame identity.

@@ -94,66 +94,49 @@ void TransposeMatrix(Matrix4& m)
     }
 }
 
+// 0x1001a970..0x1001b1ad: the four TexArg references are pushed right-to-left.
+// For interpolation the texture is the first input, the frame weight is the third.
+namespace WaveStages {
+const TexArg previous{false, {}, MODE_COLOR, static_cast<Source>(0)};
+const TexArg previousAlpha{false, {}, MODE_ALPHA, static_cast<Source>(0)};
+const TexArg primary{false, {}, MODE_COLOR, static_cast<Source>(1)};
+const TexArg primaryAlpha{false, {}, MODE_ALPHA, static_cast<Source>(1)};
+const TexArg inversePrimaryAlpha{true, {}, MODE_ALPHA, static_cast<Source>(1)};
+const TexArg texture{false, {}, MODE_COLOR, static_cast<Source>(2)};
+const TexArg textureAlpha{false, {}, MODE_ALPHA, static_cast<Source>(2)};
+const TexArg constant{false, {}, MODE_COLOR, static_cast<Source>(3)};
+const TexArg constantAlpha{false, {}, MODE_ALPHA, static_cast<Source>(3)};
+const TexArg unused{false, {}, MODE_NONE, static_cast<Source>(3)};
+const auto replace = static_cast<DTexFuncType>(0);
+const auto modulate = static_cast<DTexFuncType>(1);
+const auto interpolate = static_cast<DTexFuncType>(7);
+const auto dot3 = static_cast<DTexFuncType>(9);
 
-// The two texture-stage constructors the factory uses: each static TextureArgs the original builds in its
-// initializer functions. Sizes are 8-byte aligned as the original's statics are.
-struct WsTextureArgs {
-    alignas(8) unsigned char bytes[0x48];
+struct alignas(8) StageArgs {
+    TextureArgs args;
 };
-
-WsTextureArgs g_stageArgs[20];
-
-// The original's initializer table (0x1001a970..0x1001b1a0), in address order. Each entry is the TextureArgs
-// constructor call: stage, multiplier, mode, function, four TexArg operands.
-struct StageArgsDesc {
-    int slot;
-    int stage, multiplier, mode, fn;
-    int minus[4], argMode[4], loc[4];
+const StageArgs kStageArgs[] = {
+    {{0, 1, MODE_COLOR, replace, texture, unused, unused, unused}},
+    {{0, 1, MODE_ALPHA, replace, textureAlpha, unused, unused, unused}},
+    {{1, 1, MODE_COLOR, interpolate, texture, previous, constant, unused}},
+    {{1, 1, MODE_ALPHA, interpolate, textureAlpha, previousAlpha, constantAlpha, unused}},
+    {{0, 1, MODE_COLOR, interpolate, texture, primary, constant, unused}},
+    {{0, 1, MODE_ALPHA, replace, primaryAlpha, unused, unused, unused}},
+    {{0, 1, MODE_COLOR, replace, primary, unused, unused, unused}},
+    {{0, 1, MODE_ALPHA, interpolate, textureAlpha, inversePrimaryAlpha, constantAlpha, unused}},
+    {{1, 1, MODE_COLOR, interpolate, texture, primary, previousAlpha, unused}},
+    {{1, 1, MODE_ALPHA, replace, primaryAlpha, unused, unused, unused}},
+    {{0, 1, MODE_COLOR, dot3, texture, constant, unused, unused}},
+    {{0, 1, MODE_ALPHA, replace, primaryAlpha, unused, unused, unused}},
+    {{1, 1, MODE_COLOR, modulate, previous, primary, unused, unused}},
+    {{1, 1, MODE_ALPHA, replace, primaryAlpha, unused, unused, unused}},
+    {{0, 1, MODE_COLOR, replace, constant, unused, unused, unused}},
+    {{0, 1, MODE_COLOR, replace, texture, unused, unused, unused}},
+    {{0, 1, MODE_ALPHA, replace, primaryAlpha, unused, unused, unused}},
+    {{1, 1, MODE_COLOR, modulate, previous, texture, unused, unused}},
+    {{1, 1, MODE_ALPHA, replace, constantAlpha, unused, unused, unused}},
 };
-
-// (four TexArg operands per object; the values come from the original's FUN_1001a970..)
-const StageArgsDesc kStageArgs[] = {
-    {0, 0, 1, 0, 0, {0, 0, 0, 0}, {3, 3, 3, 0}, {3, 3, 3, 2}},
-    {1, 0, 1, 1, 0, {0, 0, 0, 0}, {3, 3, 3, 1}, {3, 3, 3, 2}},
-    {2, 1, 1, 0, 7, {0, 0, 0, 0}, {3, 0, 0, 0}, {3, 0, 0, 2}},
-    {3, 1, 1, 1, 7, {0, 0, 0, 0}, {3, 1, 1, 1}, {3, 0, 0, 2}},
-    {4, 0, 1, 0, 7, {0, 0, 0, 0}, {3, 0, 0, 0}, {3, 0, 1, 2}},
-    {5, 0, 1, 1, 0, {0, 0, 0, 0}, {3, 3, 3, 3}, {3, 3, 3, 1}},
-    {6, 0, 1, 0, 0, {0, 0, 0, 0}, {3, 3, 3, 3}, {3, 3, 3, 1}},
-    {7, 0, 1, 1, 7, {0, 0, 1, 0}, {3, 1, 1, 1}, {3, 0, 0, 2}},
-    {8, 1, 1, 0, 7, {0, 0, 0, 0}, {3, 1, 0, 0}, {3, 0, 1, 2}},
-    {9, 1, 1, 1, 0, {0, 0, 0, 0}, {3, 3, 3, 3}, {3, 3, 3, 1}},
-    {10, 0, 1, 0, 9, {0, 0, 0, 0}, {3, 3, 3, 0}, {3, 3, 3, 2}},
-    {11, 0, 1, 1, 0, {0, 0, 0, 0}, {3, 3, 3, 3}, {3, 3, 3, 1}},
-    {12, 1, 1, 0, 1, {0, 0, 0, 0}, {3, 3, 3, 0}, {3, 3, 1, 0}},
-    {13, 1, 1, 1, 0, {0, 0, 0, 0}, {3, 3, 3, 3}, {3, 3, 3, 1}},
-    {14, 0, 1, 0, 0, {0, 0, 0, 0}, {3, 3, 3, 3}, {3, 3, 3, 3}},
-    {15, 0, 1, 0, 0, {0, 0, 0, 0}, {3, 3, 3, 3}, {3, 3, 3, 2}},
-    {16, 0, 1, 1, 0, {0, 0, 0, 0}, {3, 3, 3, 3}, {3, 3, 3, 1}},
-    {17, 1, 1, 0, 1, {0, 0, 0, 0}, {3, 3, 3, 0}, {3, 3, 2, 0}},
-    {18, 1, 1, 1, 0, {0, 0, 0, 0}, {3, 3, 3, 3}, {3, 3, 3, 1}},
-};
-
-bool g_stageArgsReady;
-
-void BuildStageArgs()
-{
-    if (g_stageArgsReady) return;
-    // The original's statics were built by the module initializer; the imported constructor writes the fields.
-    for (const StageArgsDesc& d : kStageArgs) {
-        TextureArgs* const args = reinterpret_cast<TextureArgs*>(g_stageArgs[d.slot].bytes);
-        TexArg a[4];
-        for (int i = 0; i < 4; ++i) {
-            a[i].minus = d.minus[i] != 0;
-            a[i].pad[0] = a[i].pad[1] = a[i].pad[2] = 0;
-            a[i].mode = static_cast<ModeType>(d.argMode[i]);
-            a[i].loc = static_cast<Source>(d.loc[i]);
-        }
-        ::new (args) TextureArgs(d.stage, static_cast<unsigned int>(d.multiplier), static_cast<ModeType>(d.mode),
-                                 static_cast<DTexFuncType>(d.fn), a[0], a[1], a[2], a[3]);
-    }
-    g_stageArgsReady = true;
-}
+}  // namespace WaveStages
 
 const PString& NameEmpty() { static const PString s; return s; }
 
@@ -905,10 +888,8 @@ GeometryChunk* CreateOneTexGeometryChunk(unsigned int numVertices, unsigned int 
 // The factory's texture-stage nodes: Display slot 0x11c builds one from two static TextureArgs.
 void* CreateWaterStageNode(Display* display, int flag, int firstArg, int secondArg)
 {
-    BuildStageArgs();
-    const TextureArgs* const first = reinterpret_cast<const TextureArgs*>(g_stageArgs[firstArg].bytes);
-    const TextureArgs* const second = reinterpret_cast<const TextureArgs*>(g_stageArgs[secondArg].bytes);
-    return VCall<void*>(display, 0x11c, flag, first, second);
+    using WaveStages::kStageArgs;
+    return VCall<void*>(display, 0x11c, flag, &kStageArgs[firstArg].args, &kStageArgs[secondArg].args);
 }
 
 // 0x1000eb90: the wave stream is recognized at draw time by its registered vertex type.

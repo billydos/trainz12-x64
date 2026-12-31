@@ -429,6 +429,51 @@ static void* FactoryMaterial(int side, const std::string& type, FakeEnvironment&
     return material;
 }
 
+static void CheckFresWaveStages(FakeEnvironment& env)
+{
+    struct StageDisplay {
+        void** table;
+        int live;
+        std::vector<unsigned> operands;
+    };
+    void* slots[0x128 / 4]{};
+    slots[0x38 / 4] = reinterpret_cast<void*>(+[](StageDisplay*, void* type, int, int) {
+        Check(type != nullptr, "FresWave stage vertex registration");
+    });
+    slots[0x11c / 4] = reinterpret_cast<void*>(+[](StageDisplay* d, int index, void* color, void* alpha) {
+        ++d->live;
+        d->operands.push_back(index);
+        for (void* args : {color, alpha}) {
+            // TextureArgs: compare the operation and sources, not TexArg's three padding bytes.
+            for (unsigned offset : {0, 4, 8, 0x3c, 0x40}) d->operands.push_back(At<unsigned>(args, offset));
+            for (unsigned offset = 0xc; offset < 0x3c; offset += 12) {
+                d->operands.push_back(At<unsigned char>(args, offset));
+                d->operands.push_back(At<unsigned>(args, offset + 4));
+                d->operands.push_back(At<unsigned>(args, offset + 8));
+            }
+        }
+        return color;
+    });
+    slots[0x124 / 4] = reinterpret_cast<void*>(+[](StageDisplay* d, void*) { --d->live; });
+    StageDisplay displays[2]{{slots}, {slots}};
+    auto& active = At<void*>(env.kernel, 0x7c);
+    void* saved = active;
+    for (int side : {1, 0}) {
+        active = &displays[side];
+        alignas(void*) unsigned char factory[0x50];
+        using Lifetime = void(__thiscall*)(void*);
+        using Create = void(__thiscall*)(void*, void*);
+        Func<Lifetime>(side, "??0WaterMaterialFresWavePlugin@Jet@@QAE@XZ")(factory);
+        Func<Create>(side, "?CreatePluginResources@WaterMaterialFresWavePlugin@Jet@@IBEXPAVRenderKernel@2@@Z")(
+            factory, env.kernel);
+        Check(displays[side].live == 10, "FresWave stage pairs");
+        Func<Lifetime>(side, "??1WaterMaterialFresWavePlugin@Jet@@UAE@XZ")(factory);
+        Check(displays[side].live == 0, "FresWave releases all stages");
+    }
+    active = saved;
+    Check(displays[0].operands == displays[1].operands, "FresWave color and alpha texture operands");
+}
+
 struct MaterialDisplay {
     void** table;
     int detailQueries;
@@ -1594,6 +1639,7 @@ int main(int argc, char** argv)
     }
 
     MaterialScenario(env, true);
+    CheckFresWaveStages(env);
     for (int side : {1, 0}) {
         cur = side;
         void* base = Construct(side, "??0WaterMaterial@Jet@@QAE@PAVMaterialManager@1@@Z", 0xf0, env);
