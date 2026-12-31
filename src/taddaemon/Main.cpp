@@ -27,15 +27,20 @@ bool LabRoot(fs::path& game)
     return !(GetFileAttributesW((game / "prebuilt").c_str()) & FILE_ATTRIBUTE_REPARSE_POINT);
 }
 
-HANDLE StartUtil(const fs::path& game, std::wstring arguments, const fs::path& cwd)
+HANDLE StartUtil(const fs::path& game, std::wstring arguments, const fs::path& cwd, int hostShow = -1)
 {
     const auto exe = game / "bin/TrainzUtil.exe";
     if (GetFileAttributesW(exe.c_str()) & FILE_ATTRIBUTE_REPARSE_POINT) return nullptr;
     std::wstring command = L"\"" + exe.native() + L"\" " + arguments + L" -notadclient -nostarttaddaemon";
     STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
+    if (hostShow >= 0) {
+        startup.dwFlags = STARTF_USESHOWWINDOW;
+        startup.wShowWindow = static_cast<WORD>(hostShow);
+    }
     PROCESS_INFORMATION process{};
-    if (!CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW,
+    if (!CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, FALSE,
+                        hostShow >= 0 ? CREATE_NEW_CONSOLE : CREATE_NO_WINDOW,
                         nullptr, cwd.c_str(), &startup, &process)) return nullptr;
     CloseHandle(process.hThread);
     return process.hProcess;
@@ -55,7 +60,7 @@ bool FinishUtil(HANDLE process, DWORD timeout)
 
 HANDLE host;
 
-bool StartHost(const fs::path& game)
+bool StartHost(const fs::path& game, bool minimized)
 {
     // The idle disconnect may still be unwinding when the next request arrives.
     if (host) {
@@ -63,8 +68,10 @@ bool StartHost(const fs::path& game)
         host = nullptr;
         if (!closed) return false;
     }
-    host = StartUtil(game, L"tadcommandhost -jetlog", game);
-    if (host) std::fprintf(stderr, "command host pid=%lu\n", GetProcessId(host));
+    // 459F22 -> 47B3B5: launch flags 3 and 1 select hidden and minimized without activation.
+    const int show = minimized ? SW_SHOWMINNOACTIVE : SW_HIDE;
+    host = StartUtil(game, L"tadcommandhost -jetlog", game, show);
+    if (host) std::fprintf(stderr, "command host pid=%lu show=%d\n", GetProcessId(host), show);
     return host != nullptr;
 }
 

@@ -16,6 +16,7 @@ public:
 
     std::recursive_mutex& Mutex() { return index; }
     void Touch(float now);
+    // A zero notice mask still schedules a save at the age limit.
     bool MarkDirty(unsigned mask, float now);
     unsigned Dirty();
     unsigned TakeChanges();

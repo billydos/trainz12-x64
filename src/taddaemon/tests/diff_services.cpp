@@ -27,14 +27,9 @@ void Patch(IndexTree& tree, unsigned n, unsigned from, unsigned to)
     assert(Acs::SetTag(tree.data, {"patch-" + std::to_string(n), fields, 0}));
 }
 
-void Exercise(AssetStore& store)
+auto Caller(AssetStore& store, ServiceTasks& tasks)
 {
-    ServiceTasks tasks;
-    const auto empty = [](TStream&) {};
-    const auto zero = [](TStream& s) { s.Write32(0); };
-    const auto on = [](TStream& s) { s.Write("\1", 1); };
-    const auto name = [](TStream& s) { s.WriteString("local"); };
-    const auto call = [&](unsigned cmd, auto encode, std::string_view reply = {}, bool valid = true) {
+    return [&](unsigned cmd, auto encode, std::string_view reply = {}, bool valid = true) {
         Jet::DynamicBuffer request, response;
         TBuffer in(request), out(response);
         encode(in);
@@ -44,12 +39,16 @@ void Exercise(AssetStore& store)
         assert(!out.Failed() && response.size == reply.size());
         if (!reply.empty()) assert(std::string_view(reinterpret_cast<const char*>(response.data), response.size) == reply);
     };
-    call(220, on);
-    call(220, zero, {}, false);
-    assert(tasks.HostEnabled());
-    call(220, [](TStream& s) { s.Write("\0", 1); });
-    assert(!tasks.HostEnabled());
+}
 
+void Exercise(AssetStore& store)
+{
+    ServiceTasks tasks;
+    const auto call = Caller(store, tasks);
+    const auto empty = [](TStream&) {};
+    const auto zero = [](TStream& s) { s.Write32(0); };
+    const auto on = [](TStream& s) { s.Write("\1", 1); };
+    const auto name = [](TStream& s) { s.WriteString("local"); };
     call(252, zero, "\xff\xff\xff\xff"sv);
     call(250, [](TStream& s) { s.Write32(7); s.Write32(61349); });
     call(253, empty, "\x07\0\0\0" "61388,\0"sv);
@@ -64,6 +63,7 @@ void Exercise(AssetStore& store)
     call(251, [](TStream& s) { s.Write32(7); });
     call(252, [](TStream& s) { s.Write32(7); }, "\xff\xff\xff\xff"sv);
     call(253, empty, "\x0d\0\0\0" "61388,40000,\0"sv);
+    assert(store.Dirty() && !store.TakeChanges() && store.Flush());
 
     call(255, empty, "\0"sv);
     call(257, empty, "\0"sv);
@@ -159,6 +159,44 @@ int main()
         assert(response.size == 1 && response.data[0] == 1);
         assert(reopened.Close());
     }
+    const auto product = [](TStream& s) { s.Write32(7); };
+    const auto build = [&](TStream& s) { product(s); s.Write32(40000); };
+    const auto empty = [](TStream&) {};
+    const auto session = [&](auto run) {
+        AssetStore store(root);
+        assert(store.Open(root / "base") && !store.Dirty());
+        ServiceTasks tasks;
+        run(store, Caller(store, tasks));
+        assert(!store.TakeChanges() && store.Close());
+    };
+    session([&](AssetStore& store, auto call) {
+        call(250, product, {}, false);
+        call(251, product);
+        assert(!store.Dirty());
+        call(250, build);
+        assert(store.Dirty());
+    });
+    session([&](AssetStore& store, auto call) {
+        call(252, product, "\x40\x9c\0\0"sv);
+        call(250, build);
+        call(251, build, {}, false);
+        assert(!store.Dirty());
+        call(251, product);
+        assert(store.Dirty());
+    });
+    session([&](AssetStore& store, auto call) {
+        call(252, product, "\xff\xff\xff\xff"sv);
+        call(257, empty, "\1"sv);
+        call(256, product, {}, false);
+        assert(!store.Dirty());
+        call(256, empty);
+        assert(store.Dirty());
+    });
+    session([&](AssetStore& store, auto call) {
+        call(257, empty, "\0"sv);
+        call(256, empty);
+        assert(!store.Dirty());
+    });
     fs::remove_all(root);
-    std::puts("Service tasks: host, product order, patch replacement, offline requests and reopen passed");
+    std::puts("Service tasks: product order, patch replacement, offline requests and isolated reopen passed");
 }

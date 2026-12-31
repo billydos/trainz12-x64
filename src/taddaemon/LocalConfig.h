@@ -25,6 +25,10 @@ bool CompileLocalConfig(const std::filesystem::path& directory, std::string& byt
 namespace LocalAsset {
 std::string Lower(std::string_view text);
 bool ReadFileBytes(const std::filesystem::path& path, std::string& data);
+bool SameFile(const std::filesystem::path& a, const std::filesystem::path& b);
+bool DerivedTexture(const std::filesystem::path& path);
+// Omit derived textures from an edit, or restore unchanged ones on publication.
+bool StageTextures(const std::filesystem::path& staged, const std::filesystem::path& installed = {});
 bool ParseText(std::string_view input, std::string& body, bool listing = false);
 } // namespace LocalAsset
 

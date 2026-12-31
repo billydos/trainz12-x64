@@ -76,6 +76,18 @@ void Retry()
     assert(writes == 4 && rotations == 3 && publications == 2);
 }
 
+void SilentMetadata()
+{
+    int writes = 0;
+    SaveScheduler saves([&] { return ++writes != 1; }, Ok, Ok);
+    assert(saves.MarkDirty(0, 1) && !saves.TakeChanges());
+    assert(!saves.Tick(121, 6) && saves.Tick(Next(121), 6, true) && !saves.Wait());
+    assert(saves.Dirty() && !saves.TakeChanges() && !saves.Tick(125));
+    assert(saves.Tick(127) && saves.Wait() && !saves.Dirty());
+    assert(saves.MarkDirty(2, 128) && saves.MarkDirty(0, 129));
+    assert(saves.TakeChanges() == 2 && saves.Close() && writes == 3);
+}
+
 void Contention()
 {
     std::barrier phase(2);
@@ -142,6 +154,7 @@ int main()
     Activity();
     Gates();
     Retry();
+    SilentMetadata();
     Contention();
     Shutdown();
 }

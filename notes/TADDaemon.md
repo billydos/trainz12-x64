@@ -624,7 +624,8 @@ each. Percentiles use only the sampled intervals, not startup or shutdown.
 | U11 timer suppressed | 0.282 / 0.341 / 169.432 | 100.589 / 144.257 / 987.170 | none | none | 304 |
 | U12 batches, 3.7.10 | 0.283 / 0.319 / 16.467 | 57.647 / 86.837 / 562.585 | 1.073 / 0.304 | 51.784 / 61.894 | 51 |
 | Same code, 3.55.0 | 0.281 / 0.321 / 16.233 | 56.793 / 84.986 / 225.986 | 0.297 / 0.347 | 55.110 / 58.432 | 31 |
-| U12 after review, 3.55.0 | 0.284 / 0.314 / 15.555 | 101.097 / 141.351 / 970.258 | 0.288 / 0.266 | 92.730 / 151.100 | 320 |
+| U12 before audit fixes, 3.55.0 | 0.284 / 0.314 / 15.555 | 101.097 / 141.351 / 970.258 | 0.288 / 0.266 | 92.730 / 151.100 | 320 |
+| U12 after audit fixes, 3.55.0 | 0.294 / 0.326 / 0.566 | 56.848 / 87.316 / 643.524 | 0.309 / 0.312 | 102.945 / 85.823 | 65 |
 
 Save windows span observed creation through disappearance of the temporary
 file, padded by 18 ms on both sides and by the longest logged capture on the
@@ -634,78 +635,86 @@ last change was visible to clients but absent on disk until exit. No such
 switch ships. The matched SQLite pair predates the audit corrections: the
 large reduction in request stalls was already present **before** the upgrade.
 
-The final run reached 9 km/h, stopped at 12 m and sampled 8,207 lookups and
+The pre-fix run reached 9 km/h, stopped at 12 m and sampled 8,207 lookups and
 6,042 frames. Two in-session publications started near 121 and 241 seconds.
 Each wrote 144,809,847 bytes. Capture took 51.14 / 51.11 ms, writing took
 249.22 / 238.59 ms and backup moves took 8.409 / 7.211 ms. The separate first
 capture cost 399.55 ms. Five probes completed in the 151.1 ms frame, each
-under 0.22 ms. The worst frame was at 24.7 seconds, well outside publication.
-This shows continued lookup service, not that every Trainz thread avoided
-waiting, or that overall frame times improved. The run-to-run variation and
-long frames even with the timer suppressed preclude that conclusion.
+under 0.22 ms. PresentMon reports 0.665 ms inside the ending Present call.
+The worst frame was at 24.7 seconds, well outside publication. The matched
+SQLite-only comparison is **61.894 vs 58.432 ms** in save windows, not 61.894
+vs 151.100. Neither a cause for that later frame nor an improvement in
+overall frame times can be inferred from these single runs.
 
-### Independent audit: open issues
+The post-fix repeat reached 8 km/h and stopped at 12 m. It sampled 8,176
+lookups, 13 rating changes and 8,258 frames in 256 seconds. The temporary
+files appeared at 120.946 and 241.114 seconds. Capture took 51.35 / 49.74 ms,
+writing 351.65 / 347.85 ms and backup moves 9.271 / 8.528 ms. Both images
+were 144,809,847 bytes and reopened with 784,709 rows and rating 5.
+The first capture outside the sample took 897.26 ms, widening both windows
+under the same rule as above. The 102.945 ms frame ended 39 ms before the
+first temporary file appeared, overlapping the estimated capture. The 85.823 ms
+frame ended 851 ms before the second file appeared. The worst frame in the
+whole sample ended at 86.382 seconds, outside both saves. Lookups remained
+responsive even though both writes took longer than in the pre-fix run.
 
-Three source reviews covered storage, clients and local packages, including
-pre-U12 behavior. The cases below are static findings, not failures observed
-in the successful Driver runs. Paths are relative to `src/taddaemon` unless
-otherwise noted. Keep the service on disposable offline profiles.
+### Independent audit: fixes and verification
 
-**Must fix before wider use**
+The three reviews covered storage, clients and local packages, including
+pre-U12 behavior. Numbers match the findings recorded at `af9e59b561`.
 
-1. `../common/Transport.cpp:244`, `RpcServer.cpp:541`: a client that stops
-   reading a large reply can hold the per-session write lock indefinitely.
-   The next broadcast can stall the main loop, including saves and shutdown.
-   Bound sends separately from idle reads and disconnect only the stalled peer.
-2. `PackageTasks.cpp:315`, `LocalPackages.cpp:265`: if a later member of a
-   content package fails, removal of earlier members neither checks its result
-   nor restores the old records. Restore rows and edges, remove newly introduced
-   KUIDs, and report rollback failures. Test a conflict on the second member.
-3. `LocalPackages.cpp:304`: a failed second validation (e.g. GS compilation
-   after staging) can still publish a faulty row and close the working edit.
-   Reject failed final validation before `Store` on publication, while allowing
-   repair scans to represent existing faulty packages.
-4. `AssetUpdates.cpp:126`, `LocalPackages.cpp:313`: 54 followed by 37 can lose
-   custom keywords. Preserve user overrides when revalidating unchanged content;
-   verify 21 immediately and after reopening.
-5. `AssetState.cpp:103`, `IndexTasks.cpp:282`, `PackageTasks.cpp:624`: 47/74
-   or 62 can leave a cached parent dependency result valid after the graph
-   changes. Invalidate affected parents and their snapshot blocks; compare
-   filter 2 and path 23 before and after the edit.
-6. `AssetState.cpp:110`: a failed SQL lookup can look like an empty dependency
-   list. Propagate lookup failure instead of returning a verified path. Test
-   an uncached parent with a disconnected dependency database.
-7. `LocalConfig.cpp:107,280`: binary keys starting with `#` or `//` become
-   comments on text export and disappear on recompile. Reject unrepresentable
-   names before opening a lossy editable copy.
+1. **Stalled replies.** Limit server sends to five seconds per frame without
+   timing out idle reads. `diff_rpc` leaves a 16 MiB reply unread and checks
+   delivery to the other client. This bounds a stall, not all RPC latency.
+2. **Partial import.** Hold CDP rows until every member succeeds. A SQL
+   savepoint keeps dependency order intact on failure. Undo installed
+   directories and report rollback failures. `diff_tasks` and `diff_dependencies`
+   cover conflicts and failed writes, not power loss across SQL, files and TDX.
+3. **Final verification.** Reject a failed second validation before closing
+   an edit. `diff_packages` checks the previous files and edges. A scan can
+   still represent an installed faulty package for repair.
+4. **Keywords.** Revalidating unchanged content preserves user overrides,
+   including empty text. Check 54 → 37 → 21 and reopen in `diff_tasks`.
+5. **Dependency cache.** Changing mappings (47/74) or marking a dependency
+   faulty (62) clears stale parent results and invalidates saved blocks.
+   `diff_index_tasks` checks the filter and path; `diff_tasks` reopens a snapshot.
+6. **Failed dependency queries.** Do not treat an unavailable SQL result as
+   an empty list. `diff_state`, `diff_filters` and `diff_info` exercise errors.
+7. **Text export.** `diff_config` rejects binary keys starting with `#` or
+   `//` instead of silently turning them into comments.
+8. **Service metadata.** Changes by 250, 251 or 256 schedule a save without
+   extra notification bits. `diff_services` reopens after each command alone.
+9. **Display order.** Changing or clearing an override with 53 refreshes the
+   sort when the effective name changes. `diff_store` queries 2 after each edit.
+10. **Generator.** Read the author from the stored base KUID after settings
+    or section updates and on startup. `diff_store` compares 106 and 59.
+11. **Local URLs.** Return the directory actually checked for 230/232.
+    `diff_downloads` includes an edit without an installed copy. Supporting
+    that directory is an offline extension: stock `4BDD50` requires an
+    installed location at `+60` or `+68`.
+12. **Texture pairs.** Stage editable sources without conflicting derived
+    textures. Reuse compiled bytes only when the descriptor and images are
+    unchanged. `diff_tasks` also checks unchanged-only revert.
+13. **Large imports and repair.** Maintain KUID lookup and live ordering
+    between repair ticks instead of rebuilding the entire index per member
+    or batch. `diff_tasks` checks successful import, cancellation and restart.
+14. **Cold start.** Language-only clients skip package cleanup. `diff_store`
+    disconnects three such clients while the profile lock remains held.
+15. **Idle shutdown.** Only nonzero session flags count (`47272F`, `47286B`).
+    With a flag-zero helper still connected the daemon closed after 10.00 s
+    without a counted client. Close the counted socket: a four-byte prefix
+    alone does not finish a request header.
+16. **Command host.** 220 changes the next host's window mode, not the
+    validation algorithm. `45A310` stores the flag, `459F22` selects launch
+    flags 3/1 and `47B3B5` selects hidden/minimized without activation. For
+    220 → 38 with 0, 1, 0, both stock and replacement spawned three different
+    TrainzUtil processes with absent/present/absent main window handles.
+    All six validations returned success.
 
-**Should fix or qualify**
-
-8. `ServiceTasks.cpp:160,171`: 250/251/256 alone do not schedule persistence.
-   Confirm the intended lifetime and separate write scheduling from notices.
-   Reopen after each command alone, not after a subsequent 254.
-9. `AssetUpdates.cpp:125`, `AssetIndex.cpp:47`: 53 updates search text but not
-   display order. Refresh the permutation when the effective sort name changes.
-10. `AssetUpdates.cpp:71`: setting `kuid-generator/base-kuid` through 103 can
-    leave the generator author stale. Derive it from the stored value on every
-    setter, then compare 106 and 59 before and after restart.
-11. `InfoQueries.cpp:410`: 230/232 may check an editing path but return the
-    original path or no directory. Build the result from the checked location.
-12. `LocalConfig.cpp:531`, `LocalPackages.cpp:509`: valid installed texture
-    pairs can become duplicate errors when the config is exported to text.
-    Distinguish derived files when staging an edit; test unchanged recommit.
-13. `PackageTasks.cpp:364`, `LocalPackages.cpp:202`: imports rebuild and sort
-    the entire index per member; forced repair repeats it per batch. Maintain
-    KUID lookup incrementally and rebuild display order once per operation.
-14. `RpcServer.cpp:478`, `Main.cpp:127`: disconnected language-only clients
-    can wait on the entire cold scan for task cleanup. Skip cleanup for sessions
-    that could not acquire task resources.
-15. `RpcServer.cpp:490`: flag-zero helper sessions can keep the daemon alive
-    after the last counted client exits. Match the session-count rule above
-    and test the ten-second idle interval with a helper still connected.
-16. `ServiceTasks.cpp:150`, `RpcServer.cpp:254`: 220 stores a mode, but both
-    values lead to the same next host launch. Compare 220 followed by 38 against
-    stock before changing routing; the getter test does not prove behavior.
+The combined build passed the 20 Win32 component targets with both kernels,
+52 captured replies, 91 live replies in each session mode, 16 URL statuses,
+the GS success and type-error controls, and both Trainz/Content Manager
+exit orders. The scope remains disposable offline profiles, not a cutover.
 
 ## Reconstruction units
 
@@ -725,4 +734,4 @@ client/service as an oracle. Do not count registration labels as implemented com
 | U9 | Repair and error handling | Compare corrupt/truncated index, backup loss, interrupted replacement, disk full and restart. |
 | U10 | Remaining tasks and queues | Cover outstanding dispatch entries and offline download/commit lifecycle without live accounts. |
 | U11 | Standalone service cutover | No stock executable dependency. Game and retail Content Manager independently and together; reopen both ways. |
-| U12 | [Periodic persistence](#u12-periodic-persistence) | Win32 lab qualification, independent SQLite control and x64 storage checks. [Open audit findings](#independent-audit-open-issues) limit use. |
+| U12 | [Periodic persistence](#u12-periodic-persistence) | Win32 lab qualification, independent SQLite control, x64 storage checks and [audit fixes](#independent-audit-fixes-and-verification). |

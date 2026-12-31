@@ -1,6 +1,7 @@
 #undef NDEBUG
 #include "../AssetFilter.h"
 #include "../AssetIndex.h"
+#include "../DependencyDatabase.h"
 #include "Stream.h"
 
 #include <cassert>
@@ -180,6 +181,27 @@ void States(const AssetIndex& index)
     }, {alpha, delta});
 }
 
+void Disconnected(AssetIndex& index)
+{
+    DependencyDatabase db;
+    index.dependencies = &db;
+    index.records.back().flags[5] &= 0xbb;
+    for (unsigned key : {12, 13}) {
+        Jet::DynamicBuffer request, reply;
+        TBuffer in(request), out(reply);
+        Group(in, true, true, 1);
+        Flag(in, key);
+        in.Seek(0);
+        assert(!FilterAssets(index, in, out));
+        Check(index, [key](TStream& s) {
+            Group(s, true, false, 2);
+            Flag(s, key);
+            Flag(s, 1); // No local record needs the deferred lookup.
+        }, {});
+    }
+    index.dependencies = nullptr;
+}
+
 void Malformed(const AssetIndex& index)
 {
     Check(index, [](TStream& s) { s.Write32(0); }, {}, false);
@@ -205,5 +227,6 @@ int main()
     Values(index);
     States(index);
     Malformed(index);
+    Disconnected(index);
     std::puts("Command 2 filter fixtures passed");
 }

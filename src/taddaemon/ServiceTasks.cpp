@@ -25,19 +25,32 @@ bool SetWord(std::string& data, View name, unsigned value)
 }
 
 // 57A9E0 removes the old tag before appending. The order is visible in 253.
-bool ChangeBuild(std::string& data, View name, bool remove, unsigned build)
+bool ChangeBuild(AssetStore& store, std::string& data, View name, bool remove, unsigned build)
 {
     View rest = data;
+    auto start = data.size();
     while (!rest.empty()) {
-        const auto start = data.size() - rest.size();
+        const auto pos = data.size() - rest.size();
         Acs::Tag tag;
         if (!Acs::TakeTag(rest, tag)) return false;
         if (tag.name == name) {
-            data.erase(start, data.size() - rest.size() - start);
+            start = pos;
             break;
         }
     }
-    return remove || SetWord(data, name, build);
+    if (remove) {
+        if (start == data.size()) return true;
+        if (!store.MarkTablesDirty()) return false;
+        data.erase(start, data.size() - rest.size() - start);
+        return true;
+    }
+    std::string updated(data, 0, start);
+    updated.append(rest);
+    if (!SetWord(updated, name, build)) return false;
+    if (updated == data) return true;
+    if (!store.MarkTablesDirty()) return false;
+    data.swap(updated);
+    return true;
 }
 
 // 4B62E0: product zero first. Without it, report only the executable build.
@@ -113,7 +126,7 @@ bool ApplyPatches(AssetStore& store, IndexTree& current, IndexTree& incoming)
     return SetWord(current.data, "version", 0) && store.MarkDirty(0x80);
 }
 
-bool MarkPrompted(std::string& data, const PatchList& patches)
+bool MarkPrompted(AssetStore& store, std::string& data, const PatchList& patches)
 {
     View rest = data, pending = data;
     Acs::Tag tag;
@@ -132,6 +145,7 @@ bool MarkPrompted(std::string& data, const PatchList& patches)
     }
     if (!updated.empty()) {
         updated.append(pending);
+        if (!store.MarkTablesDirty()) return false;
         data.swap(updated);
     }
     return true;
@@ -147,17 +161,13 @@ bool ServiceTasks::Dispatch(unsigned cmd, unsigned, AssetStore& store, TStream& 
     uint8_t flag;
     std::string text;
     switch (cmd) {
-    case 220: // 45A310: daemon-wide launch mode; the RPC owner retires registered hosts.
-        if (input.Read(&flag, 1) != 1 || !done()) return false;
-        hostEnabled = flag != 0;
-        return true;
     case 250: case 251: case 252: {
         const auto id = input.Read32();
         const auto build = cmd == 250 ? input.Read32() : 0;
         if (!done()) return false;
         const auto key = "product_build_" + std::to_string(int(id));
         if (cmd == 252) return output.Write32(Word(tables.tree88.data, key, UINT_MAX)) == 4;
-        return ChangeBuild(tables.tree88.data, key, cmd == 251, build);
+        return ChangeBuild(store, tables.tree88.data, key, cmd == 251, build);
     }
     case 253:
         return done() && output.WriteString(BuildText(tables.tree88.data));
@@ -168,7 +178,7 @@ bool ServiceTasks::Dispatch(unsigned cmd, unsigned, AssetStore& store, TStream& 
     case 255: case 256: case 257: {
         if (!done()) return false;
         const auto patches = Patches(tables.treeC8.data);
-        if (cmd == 256) return MarkPrompted(tables.treeC8.data, patches);
+        if (cmd == 256) return MarkPrompted(store, tables.treeC8.data, patches);
         for (const auto& [n, patch] : patches) {
             if (cmd == 255 ? Word(patch, "patch-from") != Word(patch, "patch-to") : !Word(patch, "prompted"))
                 return Flag(output, true);

@@ -224,10 +224,7 @@ bool Section(AssetStore& store, TStream& input)
         while (Acs::TakeTag(body, tag))
             if (tag.type) index.settings.try_emplace(std::pair{name, std::string(tag.name)}, Acs::TagText(tag));
     }
-    if (name == generator) {
-        const auto id = index.tables.ReadKUID(generator, base);
-        index.generatorAuthor = id == invalid ? -2 : id.author;
-    }
+    if (name == generator) index.RefreshGenerator();
     return store.MarkDirty(0x40);
 }
 
@@ -271,13 +268,15 @@ bool Mappings(AssetStore& store, bool batch, TStream& input, TStream& output)
     const auto start = output.Position();
     unsigned requested = 0;
     if (batch && output.Write32(0) != 4) return false;
-    bool changed = false;
+    bool changed = false, invalidated = false;
     for (unsigned i = 0; i < count; ++i) {
         const auto from = input.ReadKUID(), to = input.ReadKUID();
         const auto size = batch ? input.Read32() : 0;
         if (input.Failed()) return false;
         auto* record = const_cast<AssetRecord*>(index.Find(to));
         if (from != invalid && to != invalid && from != to) {
+            if (!changed && !store.MarkTablesDirty(2)) return false;
+            changed = true;
             // 44F5A0: +4C is the second map on disk. +68 requires a usable local target.
             Redirect(index.secondaryMappings, tables.directSecondaryMappings, index.aliases,
                      from, to, ResolvePrimary(index, to));
@@ -287,18 +286,28 @@ bool Mappings(AssetStore& store, bool batch, TStream& input, TStream& output)
                     for (const auto& [key, target] : index.mappings)
                         if (count > 1 || target == from) secondary.emplace(target, key);
                 }
-                Redirect(index.mappings, tables.directMappings, secondary, from, to, ResolveSecondary(index, to));
+                const auto resolved = ResolveSecondary(index, to);
+                // Later entries in this batch already query the updated graph.
+                if (!invalidated && from != resolved && ResolveSecondary(index, from) != resolved) {
+                    if (!store.MarkDirty(2)) return false;
+                    InvalidateDependencies(index);
+                    invalidated = true;
+                }
+                Redirect(index.mappings, tables.directMappings, secondary, from, to, resolved);
                 if (auto* alias = const_cast<AssetRecord*>(index.Find(from)); alias && alias->flags[8]) {
                     alias->flags[8] = 0;
                     if (!store.MarkRowDirty(*alias, 2)) return false;
                 }
             }
-            changed = true;
         }
         if (!batch) continue;
         // 45F8C6 / 4BD810: inspect the resolved target, set the original target's size.
         const auto* target = index.Find(ResolvePrimary(index, to));
-        if (target && IsInstalled(*target) && !HasMissingDependencies(index, *target)) continue;
+        if (target && IsInstalled(*target)) {
+            const auto missing = HasMissingDependencies(index, *target);
+            if (!missing) return false;
+            if (!*missing) continue;
+        }
         if (output.Write32(i) != 4) return false;
         ++requested;
         if (record && record->word0c == UINT32_MAX) {
@@ -306,7 +315,6 @@ bool Mappings(AssetStore& store, bool batch, TStream& input, TStream& output)
             if (!store.MarkRowDirty(*record, 2)) return false;
         }
     }
-    if (changed && !store.MarkTablesDirty(2)) return false;
     if (batch) {
         const auto end = output.Position();
         output.Seek(static_cast<int>(start));

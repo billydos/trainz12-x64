@@ -33,6 +33,10 @@ struct AssetIndex {
     int generatorAuthor = -2;
 
     void Rebuild();
+    void RefreshDisplayOrder();
+    // Returns whether the final display permutation needs refreshing.
+    bool StorePackage(AssetRecord&& row, bool keepDisplaySorted);
+    void RefreshGenerator();
     const AssetRecord* Find(const KUID& id) const;
     std::span<const size_t> Versions(const KUID& id) const;
 

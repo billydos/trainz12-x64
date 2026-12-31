@@ -3,6 +3,7 @@
 #include "../LocalPackages.h"
 #include "../AssetState.h"
 #include "../DependencyDatabase.h"
+#include "../LocalScript.h"
 
 #include <windows.h>
 #include <cassert>
@@ -71,13 +72,13 @@ void Exercise(const fs::path& root, const fs::path& source)
     assert(fs::exists(source / "config.txt") && fs::exists(local / "config.chump"));
     std::vector<KUID> edges;
     assert(db.Reverse(child, edges) && edges == std::vector<KUID>{parent});
-    assert(HasMissingDependencies(index, *r));
+    assert(HasMissingDependencies(index, *r) == true);
     Config(source, "Child", false, true);
     index.records[r - index.records.data()].flags[5] |= 6; // cached missing
     assert(packages.Install(source, installed) && installed == child);
-    assert(!HasMissingDependencies(index, *index.Find(parent)));
+    assert(HasMissingDependencies(index, *index.Find(parent)) == false);
     assert(packages.Remove(child) && !IsInstalled(*index.Find(child)));
-    assert(HasMissingDependencies(index, *index.Find(parent)));
+    assert(HasMissingDependencies(index, *index.Find(parent)) == true);
 
     fs::path edit;
     assert(packages.Edit(parent, edit) && index.Find(parent)->text5c == "editing\\my asset");
@@ -92,12 +93,36 @@ void Exercise(const fs::path& root, const fs::path& source)
 
     assert(packages.Edit(parent, edit));
     Config(edit, "Revised");
+    std::ofstream(edit / "config.txt", std::ios::app) << "script \"Demo\"\n";
+    std::ofstream(edit / "Demo.gs") << "class Demo {};";
+    SetLocalScriptCompiler([](const fs::path&, std::span<const ScriptSource>, LocalConfig& config) {
+        static unsigned calls = 0;
+        if (++calls == 1) return true;
+        config.errors.emplace_back("Final compilation failed");
+        return false;
+    });
+    assert(!packages.Commit(parent) && !packages.Changed());
+    SetLocalScriptCompiler(nullptr);
+    assert(packages.Diagnostics().errors == std::vector<std::string>{"Final compilation failed"});
+    assert(index.Find(parent)->text50 == "My Asset" && index.Find(parent)->text5c == "editing\\my asset");
+    assert(db.Forward(parent, edges) && edges == std::vector<KUID>{child});
+    LocalConfig recovered;
+    assert(ReadLocalConfig(local, recovered) && recovered.record.text50 == "My Asset");
+    assert(ReadLocalConfig(edit, recovered) && recovered.script == "Demo" && fs::remove(edit / "Demo.gs"));
+    Config(edit, "Revised");
+    std::ofstream(edit / "config.txt", std::ios::app) << "category-keyword \"default\"\n";
     fs::create_directory(edit / "nested");
     std::ofstream(edit / "nested/source.gse") << "data";
     assert(packages.Commit(parent) && !fs::exists(edit));
     assert(index.Find(parent)->text50 == "Revised" && index.Find(parent)->flags[13]);
     assert(db.Forward(parent, edges) && edges.empty());
     assert(packages.Scan() && !packages.Changed());
+    assert(index.Find(parent)->text4c == "default");
+    auto& revised = index.records[index.Find(parent) - index.records.data()];
+    revised.text4c.clear();
+    revised.BuildSearchText();
+    assert(packages.Invalidate(parent) && packages.Scan(true));
+    assert(index.Find(parent)->text4c.empty() && index.Find(parent)->text58 == "revised");
     fs::remove(local / "nested/source.gse");
     assert(packages.Scan() && packages.Changed() && !index.Find(parent)->flags[13]);
     Config(local, "Faulty");

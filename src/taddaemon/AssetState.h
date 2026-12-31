@@ -1,6 +1,7 @@
 #pragma once
 
 #include "KUID.h"
+#include <optional>
 
 namespace Trainz {
 
@@ -23,8 +24,10 @@ bool IsArchived(const AssetIndex& index, const AssetRecord& record);
 // Read persisted validation results only; never open or validate a package.
 bool IsFaulty(const AssetIndex& index, const AssetRecord& record);
 bool HasWarnings(const AssetIndex& index, const AssetRecord& record);
-bool HasMissingDependencies(const AssetIndex& index, const AssetRecord& record);
-bool HasFaultyDependencies(const AssetIndex& index, const AssetRecord& record);
+void InvalidateDependencies(AssetIndex& index);
+// An uncached lookup that cannot read the graph is not a negative result.
+std::optional<bool> HasMissingDependencies(const AssetIndex& index, const AssetRecord& record);
+std::optional<bool> HasFaultyDependencies(const AssetIndex& index, const AssetRecord& record);
 
 bool IsAssetQuery(unsigned command);
 bool DispatchAssetQuery(unsigned command, const AssetIndex& index, TStream& input, TStream& output);

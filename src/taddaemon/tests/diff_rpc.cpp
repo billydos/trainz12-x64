@@ -1,6 +1,7 @@
 // Optional live comparison: supply the isolated daemon's exact assets.tdx spelling and verified port.
 #undef NDEBUG
 #include "RpcLab.h"
+#include "../Acs.h"
 #include "../DependencyDatabase.h"
 #include "RpcClient.h"
 #include "Stream.h"
@@ -10,6 +11,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <future>
 #include <utility>
 
@@ -195,6 +197,41 @@ void Failures(Lab& lab, RpcServer& server)
     }
 }
 
+void StalledReply(Lab& lab)
+{
+    AssetIndex index;
+    auto& section = index.tables.sections["large"];
+    assert(Acs::SetTag(section, {"data", std::string(16 * 1024 * 1024, 'x'), 4}));
+    RpcServer server(index);
+    std::jthread one([&](std::stop_token stop) { server.RunWorker(stop); });
+    std::jthread two([&](std::stop_token stop) { server.RunWorker(stop); });
+    auto connect = [&] {
+        // Unlike Lab::Pair, leave the accepted socket's production timeouts untouched.
+        auto accept = std::async(std::launch::async, [&] { return lab.listener.Accept(5000); });
+        auto client = Connect(lab.path.c_str());
+        auto peer = accept.get();
+        assert(client && peer && client.SetTimeout(9000));
+        return std::pair{std::move(client), std::async(std::launch::async, &RpcServer::Serve, &server, std::move(peer))};
+    };
+    auto [slow, stalled] = connect();
+    Frame reply;
+    assert(slow.SendRequest({0, 1, {}}) && slow.ReadReply(reply) && reply.id == 1);
+    auto [other, serving] = connect();
+    assert(other.SendRequest({0, 2, {}}) && other.ReadReply(reply) && reply.id == 2);
+
+    const Frame large{100, 3, Text("large")};
+    assert(slow.SendRequest(large) && slow.ReadReplyHeader(reply.command, reply.id));
+    assert(reply.command == ReplyType && reply.id == large.id);
+    // Leave the body unread. The other worker must broadcast through the same writer.
+    assert(slow.SendRequest({270, 0, {1}}));
+    assert(stalled.wait_for(8s) == std::future_status::ready && !stalled.get());
+    assert(other.ReadReply(reply) && reply.command == NoticeType && reply.payload == Bytes({0, 2, 0, 0}));
+    assert(other.SendRequest(large) && other.ReadReply(reply) && reply.id == large.id);
+    assert(reply.payload.size() == 16 + section.size() && !std::memcmp(reply.payload.data() + 16, section.data(), section.size()));
+    server.Shutdown();
+    assert(serving.wait_for(2s) == std::future_status::ready && !serving.get());
+}
+
 void ReplyGate(Lab& lab)
 {
     auto [socket, peer] = lab.Pair();
@@ -260,5 +297,6 @@ int main(int argc, char** argv)
     Validation(lab, server);
     Failures(lab, server);
     ReplyGate(lab);
+    StalledReply(lab);
     std::puts("RPC replay, interleaved clients, cancellation and pending replies passed");
 }

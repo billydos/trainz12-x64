@@ -1,6 +1,9 @@
 #undef NDEBUG
+#include "../AssetFilter.h"
 #include "../AssetStore.h"
 #include "../InfoQueries.h"
+#include "../IndexTasks.h"
+#include "../PackageTasks.h"
 #include "Stream.h"
 
 #include <windows.h>
@@ -62,6 +65,8 @@ void Exercise(const fs::path& dir)
     assert(store.Open(dir / "prebuilt"));
     auto& index = store.MutableIndex();
     assert(index.records.size() == 1 && index.records.front().id == asset);
+    // Put the child in a different snapshot block from its cached parent.
+    for (int i = 1; i < 256; ++i) index.records.emplace_back().id = {2, i, 0};
     auto& b = index.records.emplace_back();
     b.id = builtin;
     b.text64 = "builtin\\ts12a";
@@ -159,6 +164,68 @@ void Exercise(const fs::path& dir)
     rpc(70, [](TStream& s) { s.Write32(0); s.Write32(UINT_MAX); }, false);
     rpc(23, [](TStream& s) { s.WriteKUID(asset); }, false);
     rpc(20, [](TStream& s) { s.WriteKUID(asset); s.Write32(1); }, false);
+
+    DependencyDatabase graph;
+    constexpr KUID alias{42, 17, 0};
+    assert(graph.Open(":memory:") && graph.Replace(asset, {&alias, 1}));
+    const auto* attached = index.dependencies;
+    index.dependencies = &graph;
+    b.flags[4] = 0x81;
+    b.flags[5] = 0x81;
+    auto filter = [&](unsigned key, bool found) {
+        Jet::DynamicBuffer request, reply;
+        TBuffer in(request), out(reply);
+        in.Write32(0x626f6f6c); in.Write32(key); in.Seek(0);
+        assert(FilterAssets(index, in, out));
+        out.Seek(0);
+        assert(out.Read32() == unsigned(found));
+        if (found) assert(out.ReadKUID() == asset);
+        assert(out.AtEnd() && !out.Failed());
+    };
+    auto savedParent = [&] {
+        AssetIndex saved;
+        assert(store.Flush() && ReadIndex(root / "assets.tdx", saved));
+        assert(saved.Find(asset) && !(saved.Find(asset)->flags[5] & 0x44));
+    };
+    a.flags[5] = 0xe7; // Both dependency checks cached positive.
+    assert(store.MarkDirty(2) && store.Flush());
+    filter(12, true);
+    filter(13, true);
+    assert(call(23, asset) == noPath);
+    {
+        IndexTasks tasks;
+        Jet::DynamicBuffer request, reply;
+        TBuffer in(request), out(reply);
+        in.WriteKUID(alias); in.WriteKUID(builtin); in.Seek(0);
+        assert(tasks.Dispatch(47, 1, store, in, out));
+    }
+    filter(12, false);
+    filter(13, false);
+    const auto localPath = Text("local") + Text("hash-14\\kuid 1 21/");
+    assert(call(23, asset) == localPath);
+    savedParent();
+    a.flags[5] = 0xc5; // Both dependency checks cached negative.
+    assert(store.MarkRowDirty(a, 2) && store.Flush());
+    {
+        PackageTasks tasks;
+        Jet::DynamicBuffer request, reply;
+        TBuffer in(request), out(reply);
+        in.WriteKUID(builtin); in.Seek(0);
+        assert(tasks.Dispatch(62, 1, store, in, out));
+    }
+    filter(12, false);
+    filter(13, true);
+    assert(call(23, asset) == noPath);
+    savedParent();
+
+    graph.Close();
+    rpc(23, [](TStream& s) { s.WriteKUID(asset); s.Write("", 1); }, false);
+    assert(call(23, asset, 1) == localPath);
+    rpc(21, [](TStream& s) { s.WriteKUID(asset); s.Write32(128); }, false);
+    rpc(70, [](TStream& s) { s.Write32(8); s.Write32(1); s.WriteKUID(asset); }, false);
+    b.flags[5] |= 0x44;
+    rpc(21, [](TStream& s) { s.WriteKUID(builtin); s.Write32(8); }, false);
+    index.dependencies = attached;
     assert(store.Close());
 }
 } // namespace

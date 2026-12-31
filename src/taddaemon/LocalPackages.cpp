@@ -146,6 +146,7 @@ public:
         while (used) {
             auto& [from, to] = moves[--used];
             fs::rename(to, from, ec);
+            if (ec) std::fprintf(stderr, "Package rollback failed: %ls (%d)\n", to.c_str(), ec.value());
         }
         fs::remove_all(work / "incoming", ec); // only our unpublished copy, never a backup
         fs::remove(work, ec); // succeeds only for an empty staging directory
@@ -187,24 +188,35 @@ bool LocalPackages::Fail(const char* message)
     return false;
 }
 
-bool LocalPackages::Run(auto operation)
+bool LocalPackages::Run(auto&& operation, RepairScan* scan)
 {
     diagnostics = {};
-    changed = false;
+    // CDP members use the normal install and adopt paths under one outer operation.
+    const bool outer = !running;
+    if (outer) changed = reordered = live = false;
     bool ok = false;
     try {
-        if (!SafePath(root) || !Attributes(root)) return Fail("Invalid private package root");
-        index.dependencies = &dependencies; // LoadIndex may have replaced the snapshot.
+        if (outer) {
+            if (!SafePath(root) || !Attributes(root)) return Fail("Invalid private package root");
+            index.dependencies = &dependencies; // LoadIndex may have replaced the snapshot.
+            running = true;
+        }
         ok = operation();
     } catch (const fs::filesystem_error& e) {
         Fail(e.what());
     }
+    if (!outer) return ok;
+    running = false;
     if (changed) {
         ++generation;
-        // Invalidate both transitive dependency caches once per batch, including aliases and cycles.
-        for (auto& r : index.records) r.flags[5] &= 0xbb;
-        index.Rebuild();
+        // Repairs can span many ticks. Refreshed rows have no valid dependency caches.
+        if (!scan || !scan->invalidated) {
+            InvalidateDependencies(index);
+            if (scan) scan->invalidated = true;
+        }
     }
+    if (scan) scan->reordered |= reordered;
+    if ((!live || !ok) && (scan ? scan->reordered : reordered)) index.RefreshDisplayOrder();
     return ok;
 }
 
@@ -236,8 +248,18 @@ fs::path LocalPackages::Directory(KUID id) const
     return {};
 }
 
+struct LocalPackages::PendingPackage {
+    std::vector<AssetRecord> rows;
+    std::vector<DependencyDatabase::Update> updates;
+};
+
 bool LocalPackages::Store(KUID id, AssetRecord record, std::span<const KUID> edges)
 {
+    if (pending) {
+        pending->rows.push_back(std::move(record));
+        pending->updates.push_back({id, {edges.begin(), edges.end()}});
+        return true;
+    }
     std::vector<KUID> old;
     if (!dependencies.Forward(id, old)) return Fail("Cannot read package dependencies");
     if (!dependencies.Replace(id, edges)) {
@@ -245,8 +267,7 @@ bool LocalPackages::Store(KUID id, AssetRecord record, std::span<const KUID> edg
         if (!dependencies.Replace(id, old)) return Fail("Dependency database needs repair");
         return Fail("Cannot replace package dependencies");
     }
-    if (const auto* before = index.Find(id)) index.records[before - index.records.data()] = std::move(record);
-    else index.records.push_back(std::move(record));
+    reordered |= index.StorePackage(std::move(record), live);
     changed = true;
     return true;
 }
@@ -281,10 +302,13 @@ bool LocalPackages::Refresh(KUID id, bool local, bool original, const std::strin
     Contents files;
     if (!Inspect(directory, files)) return Fail("Unsafe or missing package directory");
     if (!local && !original) files.token = 0;
-    if (!force && before && before->word10 == files.token && local == !before->text68.empty() && original == Original(*before) &&
-        before->text5c == edit && (before->flags[5] & 0x80) && files.size == before->word0c) {
+    bool unchanged = !publishing && before && before->word10 == files.token && before->word0c == files.size &&
+                     local == !before->text68.empty() && original == Original(*before) &&
+                     (local || original || before->text5c == edit);
+    if (unchanged) {
         const auto [it, first] = stamps.try_emplace(id, files.stamp);
-        if (first || it->second == files.stamp) return true;
+        unchanged = first || it->second == files.stamp;
+        if (unchanged && !force && before->text5c == edit && (before->flags[5] & 0x80)) return true;
     }
     diagnostics = {};
     const bool parsed = ReadLocalConfig(directory, diagnostics);
@@ -302,6 +326,7 @@ bool LocalPackages::Refresh(KUID id, bool local, bool original, const std::strin
     }
     if (r.id != id) return Fail("Package KUID does not match its directory");
     bool valid = parsed && ValidateLocalScript(directory, diagnostics, root);
+    if (publishing && !valid) return false;
     // Reject publication, but keep an existing bad package editable without poisoning every save.
     for (auto* field : {&r.text50, &r.text4c, &r.text6c, &r.text70, &r.text74}) {
         if (field->size() <= 0xfffe && field->find('\0') == field->npos) continue;
@@ -311,6 +336,7 @@ bool LocalPackages::Refresh(KUID id, bool local, bool original, const std::strin
         valid = false;
     }
     if (before) {
+        if (unchanged) r.text4c = before->text4c; // Command 54 can explicitly clear the config keywords.
         r.text54 = before->text54;
         r.text48 = before->text48;
         r.rating = before->rating;
@@ -407,15 +433,17 @@ bool LocalPackages::Step(RepairScan& scan, bool force, unsigned batch)
         // A commit, edit or revert between ticks invalidates the captured folder choices.
         if (!scan.total || scan.generation != generation) {
             found.clear();
+            scan.invalidated = false;
             if (!discover()) return false;
         }
+        live = found.size() > batch;
         while (batch-- && !found.empty()) {
             const auto& [id, slots] = *found.begin();
             if (!Refresh(id, slots.local, slots.original, slots.edit, force)) return false;
             found.erase(found.begin());
         }
         return true;
-    });
+    }, &scan);
     scan.generation = generation;
     return success;
 }
@@ -462,6 +490,13 @@ bool LocalPackages::Publish(const fs::path& source, KUID* installed, bool keepEd
         if (!CompileLocalConfig(staged, bytes) || !WriteConfig(staged / "config.chump", bytes))
             return Fail("Cannot compile config.txt");
         fs::remove(staged / "config.txt");
+        if (!installed && (replace || Original(*before))) {
+            const auto previous = replace ? path : root / "original" / PackageName(id);
+            Contents original;
+            if (!replace && !Inspect(previous, original)) return Fail("Unsafe original package");
+            if (!fs::exists(previous / "config.txt") && !LocalAsset::StageTextures(staged, previous))
+                return Fail("Cannot restore compiled textures");
+        }
     }
     fs::create_directories(path.parent_path());
     if (replace) change.Move(path, change.work / "previous");
@@ -477,6 +512,61 @@ bool LocalPackages::Publish(const fs::path& source, KUID* installed, bool keepEd
 bool LocalPackages::Install(const fs::path& directory, KUID& installed)
 {
     return Run([&] { return Publish(directory, &installed, false); });
+}
+
+bool LocalPackages::ImportCdp(const std::function<bool()>& operation)
+{
+    return Run(operation);
+}
+
+bool LocalPackages::InstallPackage(const fs::path& staged, const fs::path& target, std::span<const KUID> ids)
+{
+    return Run([&] {
+        if (ids.empty() || target.parent_path() != root / "packages" || staged.parent_path().parent_path() != root ||
+            !staged.parent_path().filename().native().starts_with(L".package-") || !SafePath(staged) ||
+            !SafePath(target) || Attributes(target)) return Fail("Invalid content package paths");
+        for (auto id : ids)
+            if (const auto* row = index.Find(id); row && IsInstalled(*row)) return Fail("Already installed");
+        PendingPackage package;
+        package.rows.reserve(ids.size());
+        package.updates.reserve(ids.size());
+        fs::create_directory(target.parent_path());
+        fs::rename(staged, target);
+        // Only new local directories can be published. Leave old rows and caches untouched
+        // until every file is in place and the complete dependency update has committed.
+        pending = &package;
+        const bool ready = Run([&] {
+            for (auto id : ids) {
+                KUID installed;
+                if (!Publish(target / "content" / PackageLeaf(id), &installed, false)) return false;
+            }
+            return true;
+        });
+        pending = nullptr;
+        bool rollbackFailed = false;
+        if (ready) {
+            const auto result = dependencies.ReplacePackage(package.updates);
+            if (result == DependencyDatabase::PackageResult::Stored) {
+                for (auto& row : package.rows) reordered |= index.StorePackage(std::move(row), false);
+                changed = true;
+                return true;
+            }
+            rollbackFailed = result == DependencyDatabase::PackageResult::RollbackFailed;
+            Fail("Cannot store content package dependencies");
+        }
+        std::error_code ec;
+        for (const auto& row : package.rows) {
+            stamps.erase(row.id);
+            fs::rename(root / row.text68, staged.parent_path() / PackageLeaf(row.id), ec);
+            if (ec) rollbackFailed = true;
+        }
+        fs::rename(target, staged, ec);
+        if (ec || rollbackFailed) {
+            std::fprintf(stderr, "Content package rollback failed: %ls\n", target.c_str());
+            return Fail("Content package rollback failed; repair required");
+        }
+        return false;
+    });
 }
 
 bool LocalPackages::Edit(KUID id, fs::path& directory)
@@ -510,6 +600,7 @@ bool LocalPackages::Edit(KUID id, fs::path& directory)
             std::string text;
             if (!ExportLocalConfig(staged, text) || !WriteConfig(staged / "config.txt", text))
                 return Fail("Cannot export config.chump");
+            if (!LocalAsset::StageTextures(staged)) return Fail("Cannot prepare editable textures");
         }
         fs::remove(staged / "config.chump");
         change.Move(staged, target);

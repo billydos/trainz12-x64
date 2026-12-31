@@ -29,7 +29,7 @@ bool SaveScheduler::MarkDirty(unsigned mask, float now)
     if (!dirty) oldest = now;
     activity = now;
     changes |= mask;
-    dirty |= mask;
+    dirty |= mask ? mask : 0x100u;  // Internal only, outside the eight notice bits.
     return true;
 }
 

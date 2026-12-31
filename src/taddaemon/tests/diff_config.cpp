@@ -107,12 +107,13 @@ obsolete-table { 0 <kuid:1234:55> }
     Write(binary, legacy);
     check();
     assert(ExportLocalConfig(dir, exported) && exported.find("license\r\nauthor \"\"") != exported.npos);
-    auto oldName = legacy;
-    oldName.append("\x04\0\0\0\x02;\0\x05", 8);
-    Acs::FinishTag(oldName, 12);
-    Write(binary, oldName);
-    check();
-    assert(!ExportLocalConfig(dir, exported) && exported.empty());
+    for (const auto name : {";icense", "#icense", "//cense"}) {
+        auto oldName = legacy;
+        oldName.replace(oldName.find("license"), 7, name);
+        Write(binary, oldName);
+        check();
+        assert(!ExportLocalConfig(dir, exported) && exported.empty());
+    }
     legacy.append("\x10\0\0\0\x0athumbnail\0\x04\xff\xd8\xff\xd9", 20);
     Acs::FinishTag(legacy, 12);
     Write(binary, legacy);

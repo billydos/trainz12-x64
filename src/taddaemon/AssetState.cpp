@@ -92,23 +92,33 @@ bool HasWarnings(const AssetIndex& index, const AssetRecord& record)
            (author == -2 || (author != -1 && author == index.generatorAuthor) || IsModified(record));
 }
 
+void InvalidateDependencies(AssetIndex& index)
+{
+    // Redirects can affect transitive parents through aliases and cycles.
+    for (auto& r : index.records) {
+        r.flags[5] &= 0xbb; // missing and faulty dependencies
+        r.flags[6] &= 0xfb; // builtin dependency tree
+    }
+}
+
 namespace {
 // 459210 / 4596D0 mark a record visited before descending. Keep the equivalent
 // state per query so cycles terminate without modifying the shared snapshot.
-bool DependencyIssue(const AssetIndex& index, const AssetRecord& root, bool faulty)
+std::optional<bool> DependencyIssue(const AssetIndex& index, const AssetRecord& root, bool faulty)
 {
     if (!IsLocal(index, root)) return false;
     const unsigned value = faulty ? 0x20 : 2;
     const unsigned valid = value << 1;
     if (root.flags[5] & valid) return (root.flags[5] & value) != 0;
-    if (!index.dependencies) return false;
 
     std::unordered_set<const AssetRecord*> seen;
     std::vector<KUID> edges, pending;
     const auto* record = &root;
     for (;;) {
-        if (seen.insert(record).second && record->id != invalid && index.dependencies->Forward(record->id, edges))
+        if (record->id != invalid && seen.insert(record).second) {
+            if (!index.dependencies || !index.dependencies->Forward(record->id, edges)) return std::nullopt;
             pending.insert(pending.end(), edges.rbegin(), edges.rend());
+        }
         for (;;) {
             if (pending.empty()) return false;
             const auto id = ResolveSecondary(index, pending.back());
@@ -204,12 +214,12 @@ bool QuerySets(unsigned command, const AssetIndex& index, TStream& input, TStrea
 }
 }  // namespace
 
-bool HasMissingDependencies(const AssetIndex& index, const AssetRecord& record)
+std::optional<bool> HasMissingDependencies(const AssetIndex& index, const AssetRecord& record)
 {
     return DependencyIssue(index, record, false);
 }
 
-bool HasFaultyDependencies(const AssetIndex& index, const AssetRecord& record)
+std::optional<bool> HasFaultyDependencies(const AssetIndex& index, const AssetRecord& record)
 {
     return DependencyIssue(index, record, true);
 }

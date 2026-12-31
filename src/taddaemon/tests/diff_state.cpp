@@ -111,17 +111,17 @@ void Dependencies(AssetIndex& index)
     assert(child.id == leaf);
     replace(root, {base});
     replace(local, {root, leaf});
-    assert(!HasMissingDependencies(index, parent) && !HasFaultyDependencies(index, parent));
+    assert(HasMissingDependencies(index, parent) == false && HasFaultyDependencies(index, parent) == false);
     child.flags[5] = 0x88;
-    assert(!HasMissingDependencies(index, parent) && HasFaultyDependencies(index, parent));
+    assert(HasMissingDependencies(index, parent) == false && HasFaultyDependencies(index, parent) == true);
     child.text60.clear();
-    assert(HasMissingDependencies(index, parent) && !HasFaultyDependencies(index, parent));
+    assert(HasMissingDependencies(index, parent) == true && HasFaultyDependencies(index, parent) == false);
     replace(local, {root, absent});
-    assert(HasMissingDependencies(index, parent) && HasFaultyDependencies(index, parent));
+    assert(HasMissingDependencies(index, parent) == true && HasFaultyDependencies(index, parent) == true);
     child.text60 = "package";
     child.flags[5] = 0x46;  // cached missing, cached no faulty dependencies
     replace(local, {leaf});
-    assert(HasMissingDependencies(index, parent) && !HasFaultyDependencies(index, parent));
+    assert(HasMissingDependencies(index, parent) == true && HasFaultyDependencies(index, parent) == false);
     replace(root, {leaf, base});
     replace(legacy, {gap});
     Query(index, 42, {root, invalid, local, root}, {base, leaf, leaf, base, leaf});
@@ -133,7 +133,12 @@ void Dependencies(AssetIndex& index)
     Query(index, 60, {latest}, {}, 1);
     Query(index, 60, {root}, {}, 0);
     Query(index, 60, {}, {}, 0);
+    db.Close();
+    assert(!HasMissingDependencies(index, parent).has_value() && !HasFaultyDependencies(index, parent).has_value());
+    assert(HasMissingDependencies(index, child) == true && HasFaultyDependencies(index, child) == false);
     index.dependencies = nullptr;
+    assert(!HasMissingDependencies(index, parent).has_value() && !HasFaultyDependencies(index, parent).has_value());
+    assert(HasMissingDependencies(index, *index.Find(latest)) == false);
 }
 
 void InvalidInput(const AssetIndex& index)

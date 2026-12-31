@@ -23,6 +23,9 @@ void Seed(const fs::path& path, const char* text)
     r.text50 = text;
     r.text60 = "hash-14\\kuid 1 21";
     r.text64 = "builtin\\ts12a";
+    auto& other = index.records.emplace_back();
+    other.id = {2, 87, 0};
+    other.text50 = "Middle";
     index.tables.build = 61388;
     index.tables.state = 0;
     assert(WriteIndex(path, index));
@@ -49,19 +52,20 @@ void Rating(AssetStore& store, bool value)
     assert(Change(store, 50, [=](TStream& s) { s.WriteKUID(asset); s.Write(&value, 1); }));
 }
 
+auto ConnectClient(AssetStore& store, RpcServer& server, const fs::path& primary, unsigned flag)
+{
+    auto accept = std::async(std::launch::async, [&] { return store.Endpoint().Accept(5000); });
+    auto client = Connect(primary.string().c_str(), nullptr, flag);
+    auto peer = accept.get();
+    assert(peer && client && client.SetTimeout(5000));
+    return std::pair(std::move(client), std::async(std::launch::async, &RpcServer::Serve, &server, std::move(peer)));
+}
+
 void QueuedRead(AssetStore& store, const fs::path& primary)
 {
     RpcServer server(store);
-    auto connect = [&] {
-        auto accept = std::async(std::launch::async, [&] { return store.Endpoint().Accept(5000); });
-        auto client = Connect(primary.string().c_str(), nullptr, 1);
-        auto peer = accept.get();
-        assert(peer && client && client.SetTimeout(5000));
-        return std::pair(std::move(client), std::async(std::launch::async,
-            [&, peer = std::move(peer)]() mutable { return server.Serve(std::move(peer)); }));
-    };
-    auto [editor, a] = connect();
-    auto [reader, b] = connect();
+    auto [editor, a] = ConnectClient(store, server, primary, 1);
+    auto [reader, b] = ConnectClient(store, server, primary, 1);
     // A main-queue acknowledgement proves the edit is already ahead of the read.
     const std::vector<uint8_t> from{22, 0, 0, 0, 1, 0, 0, 0}, to{21, 0, 0, 0, 1, 0, 0, 0};
     auto mapping = from;
@@ -88,14 +92,31 @@ void QueuedRead(AssetStore& store, const fs::path& primary)
     assert(editor.Disconnect() && reader.Disconnect() && !a.get() && !b.get());
 }
 
+void Sessions(AssetStore& store, const fs::path& primary)
+{
+    RpcServer server(store);
+    auto [helper, a] = ConnectClient(store, server, primary, 0);
+    Frame reply;
+    assert(helper.SendRequest({102, 1, std::vector<uint8_t>(8)}) && helper.ReadReply(reply));
+    assert(!server.HasClients());
+    auto [host, b] = ConnectClient(store, server, primary, 1);
+    assert(host.SendRequest({140, 2, {}}) && host.ReadReply(reply) && server.HasClients());
+    assert(helper.SendRequest({220, 3, {1}}) && helper.ReadReply(reply) && reply.id == 3);
+    assert(!host.ReadReply(reply) && !b.get() && !server.HasClients());
+    assert(helper.SendRequest({220, 4, {0, 0}}) && !helper.ReadReply(reply) && !a.get());
+    std::lock_guard validating(store.Mutex());
+    for (unsigned i = 0; i != 3; ++i) {
+        auto [language, done] = ConnectClient(store, server, primary, 0);
+        assert(language.SendRequest({102, 1, std::vector<uint8_t>(8)}) && language.ReadReply(reply));
+        assert(language.Disconnect() && done.wait_for(std::chrono::seconds(2)) == std::future_status::ready);
+        assert(!done.get());
+    }
+}
+
 void Settings(AssetStore& store, const fs::path& primary)
 {
     RpcServer server(store);
-    auto accept = std::async(std::launch::async, [&] { return store.Endpoint().Accept(5000); });
-    auto client = Connect(primary.string().c_str(), nullptr, 0);
-    auto peer = accept.get();
-    assert(peer && client && client.SetTimeout(5000));
-    auto worker = std::async(std::launch::async, [&] { return server.Serve(std::move(peer)); });
+    auto [client, worker] = ConnectClient(store, server, primary, 0);
     unsigned serial = 0;
     auto call = [&](unsigned command, auto encode, auto check) {
         Jet::DynamicBuffer message;
@@ -132,6 +153,28 @@ void Settings(AssetStore& store, const fs::path& primary)
     assert(!server.Tick(15) && client.ReadReply(notice) && notice.command == NoticeType && !notice.id);
     assert((notice.payload == std::vector<uint8_t>{0x40, 0, 0, 0}));
     call(106, [&](TStream& s) { key(s, "id"); }, [](TStream& s) { assert(s.ReadKUID() == asset); });
+    const auto generator = [](TStream& s) { s.WriteString("kuid-generator"); s.WriteString("base-kuid"); };
+    const auto author = [&](KUID id, int expected) {
+        call(106, generator, [&](TStream& s) { assert(s.ReadKUID() == id); });
+        call(59, empty, [&](TStream& s) { assert(s.Read32() == unsigned(expected)); });
+    };
+    call(103, [&](TStream& s) { generator(s); s.WriteString("<kuid:31:99>"); }, empty);
+    author({31, 99, 0}, 31);
+    call(105, [&](TStream& s) { generator(s); s.Write32(73); }, empty);
+    author({-1, 73, 127}, -1);
+    call(103, [&](TStream& s) { generator(s); s.WriteString("none"); }, empty);
+    author({-1, -1, 127}, -2);
+    call(103, [&](TStream& s) { generator(s); s.WriteString("<kuid2:19:80:2>"); }, empty);
+    author({19, 80, 2}, 19);
+    const auto all = [](TStream& s) { s.Write32(0x67727570); s.Write("\0\0", 2); s.Write32(0); };
+    for (const char* name : {"Ahead", "", "Again"}) {
+        call(53, [&](TStream& s) { s.WriteKUID(asset); s.WriteString(name); }, empty);
+        call(2, all, [&](TStream& s) {
+            assert(s.Read32() == 2);
+            assert((s.ReadKUID() == asset) == (*name != 0));
+            assert((s.ReadKUID() == asset) == (*name == 0));
+        });
+    }
     call(8, [](TStream& s) { s.Write32(150); }, empty);
     call(8, [](TStream& s) { s.Write32(100); }, empty);
     call(5, empty, [](TStream& s) { assert(s.Read32() == 150); });
@@ -185,6 +228,8 @@ void Exercise(const fs::path& root, const fs::path& base)
         assert(!store.Tick(10));
         if (first) Settings(store, primary);
         else {
+            assert(store.Index().generatorAuthor == 19 && store.Index().displayOrder.front()->id == asset);
+            assert((store.Index().tables.ReadKUID("kuid-generator", "base-kuid") == KUID{19, 80, 2}));
             assert(store.Index().settings.at({"local-settings", "label"}) == "blue");
             assert(store.Index().tables.ReadWord("local-settings", "count", 3) == 0);
             assert(store.Index().tables.ReadKUID("local-settings", "id") == asset);
@@ -305,6 +350,7 @@ void Exercise(const fs::path& root, const fs::path& base)
     {
         AssetStore store(root);
         assert(store.Open(base) && store.Source() == IndexSource::Primary);
+        Sessions(store, primary);
         QueuedRead(store, primary);
         assert(store.Index().Find(asset)->text50 == "Rescue" && store.Close());
     }

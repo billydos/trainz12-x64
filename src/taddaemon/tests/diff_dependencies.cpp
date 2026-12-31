@@ -117,10 +117,18 @@ void Writes(const std::string& path)
     }
     assert(db.Open(path.c_str()));
     const KUID edges[]{{0, 7, 0}, {0, 9, 0}, {0, 11, 0}};
+    constexpr KUID other{0, 4, 0};
+    const KUID shared[]{ids[0]};
+    assert(db.Replace(other, shared));
+    const DependencyDatabase::Update package[]{{parent, {edges[0]}}, {other, {edges[1], edges[2]}}};
+    assert(db.ReplacePackage(package) == DependencyDatabase::PackageResult::Failed);
+    Ids out;
+    assert(db.Forward(parent, out) && (out == Ids{ids[0], ids[2], ids[3]}));
+    assert(db.Forward(other, out) && out == Ids{ids[0]});
+    assert(db.Reverse(ids[0], out, true) && out == Ids{parent});
     assert(!db.Replace(parent, edges));
     db.Close();
     assert(db.Open(path.c_str()));
-    Ids out;
     assert(db.Forward(parent, out) && (out == Ids{edges[0], edges[2]}));
 }
 

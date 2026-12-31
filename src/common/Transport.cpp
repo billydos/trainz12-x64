@@ -42,6 +42,11 @@ sockaddr_in Loopback(uint16_t port)
     return address;
 }
 
+bool SetSocketTimeout(SOCKET s, int option, DWORD milliseconds)
+{
+    return setsockopt(s, SOL_SOCKET, option, reinterpret_cast<const char*>(&milliseconds), sizeof(milliseconds)) == 0;
+}
+
 bool Receive(SOCKET s, void* data, size_t size)
 {
     auto* p = static_cast<char*>(data);
@@ -240,8 +245,9 @@ Connection Listener::Accept(int timeoutMs)
     const auto length = flagAndSize[1];
     if (length >= sizeof(path) || !Receive(s, path, length)) return {};
     path[length] = 0;
+    // Clients may idle indefinitely, but a stalled reply must release the session writer.
     if (!Jet::File::Path::IsEqual(root_, path) || !Send(s, &ServerSignature, sizeof(ServerSignature)) ||
-        !peer.SetTimeout(0)) return {};
+        !SetSocketTimeout(s, SO_RCVTIMEO, 0)) return {};
     return peer;
 }
 
@@ -287,9 +293,7 @@ Connection::~Connection()
 
 bool Connection::SetTimeout(uint32_t milliseconds)
 {
-    const auto* value = reinterpret_cast<const char*>(&milliseconds);
-    return setsockopt(socket_, SOL_SOCKET, SO_RCVTIMEO, value, sizeof(milliseconds)) == 0 &&
-           setsockopt(socket_, SOL_SOCKET, SO_SNDTIMEO, value, sizeof(milliseconds)) == 0;
+    return SetSocketTimeout(socket_, SO_RCVTIMEO, milliseconds) && SetSocketTimeout(socket_, SO_SNDTIMEO, milliseconds);
 }
 
 void Connection::Shutdown()
@@ -355,8 +359,15 @@ bool Connection::ReadReply(Frame& reply)
 bool Connection::SendFrame(uint32_t command, uint32_t id, std::span<const uint8_t> body)
 {
     if (body.size() > MaxPayload) return false;
-    const uint32_t header[]{command, id, static_cast<uint32_t>(body.size())};
-    if (!Send(socket_, header, sizeof(header)) || !Send(socket_, body.data(), body.size())) return Fail();
+    // One blocking send gives the entire frame one SO_SNDTIMEO budget, even on partial progress.
+    uint32_t header[]{command, id, static_cast<uint32_t>(body.size())};
+    WSABUF parts[]{
+        {sizeof(header), reinterpret_cast<char*>(header)},
+        {header[2], reinterpret_cast<char*>(const_cast<uint8_t*>(body.data()))}
+    };
+    DWORD sent;
+    if (WSASend(socket_, parts, body.empty() ? 1 : 2, &sent, 0, nullptr, nullptr) ||
+        sent != sizeof(header) + body.size()) return Fail();
     return true;
 }
 

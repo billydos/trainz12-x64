@@ -74,6 +74,26 @@ void Exercise(AssetStore& store, bool reopen)
             s.WriteKUID({5, 7, 0}); s.WriteKUID(missing); s.Write32(99);
         }, [](TStream& s) { assert(s.Read32() == 2 && s.Read32() == 1 && s.Read32() == 2); });
         call(74, word(0), expectWord(0));
+        {
+            // Resolve the target's missing dependency within the same batch.
+            constexpr KUID alias{5, 9, 0};
+            DependencyDatabase db;
+            assert(db.Open(":memory:") && db.Replace(asset, {&alias, 1}));
+            auto& mutableIndex = store.MutableIndex();
+            const auto* attached = index.dependencies;
+            mutableIndex.dependencies = &db;
+            auto& target = mutableIndex.records[index.Find(asset) - index.records.data()];
+            target.flags[5] |= 6;
+            call(74, [&](TStream& s) {
+                s.Write32(1); s.WriteKUID(alias); id(s); s.Write32(42);
+            }, expectWord(0));
+            assert(HasMissingDependencies(index, target) == false);
+            db.Close();
+            call(74, [&](TStream& s) {
+                s.Write32(1); id(s); id(s); s.Write32(42);
+            }, empty, false);
+            mutableIndex.dependencies = attached;
+        }
         call(47, [&](TStream& s) { id(s); s.WriteKUID(old); }, empty);
         assert(ResolvePrimary(index, asset) == asset);
         call(47, [&](TStream& s) { s.WriteKUID({5, 8, 0}); s.WriteKUID(old); }, empty);

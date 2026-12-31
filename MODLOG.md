@@ -4531,5 +4531,17 @@ These runs do not isolate a particular DLL or implicate the new server library.
 - Measured the change on 3.7.10 before moving to pinned 3.55.0. Both Win32
   fixtures, both shared-client exit orders, stock reopen and the x64
   [storage checks](notes/TADDaemon.md#u12-compatibility-and-recovery) passed.
-  No full x64 service or copy-on-write. The [independent audit](notes/TADDaemon.md#independent-audit-open-issues)
-  identifies outstanding client and package risks. Keep profiles disposable.
+  No full x64 service or copy-on-write. Keep profiles disposable.
+
+## TADDaemon — U12 audit corrections
+
+- [Addressed all 16 findings](notes/TADDaemon.md#independent-audit-fixes-and-verification)
+  across client lifetime, host mode, imports, repairs, dependency results,
+  configuration export and persistence. Rollback on a reported import error
+  is not an atomic transaction across TDX, SQL and the file system.
+- Stock and replacement agreed on 220 → 38 in both window modes. A helper
+  alone no longer prevents idle exit. Both shared-client exit orders passed.
+- Repeated [Elevated Railroad](notes/TADDaemon.md#u12-driver-measurements)
+  after the fixes. Two saves completed in 256 seconds. Peak lookup latency
+  in the save windows was 0.312 ms. The longest frame (643.524 ms) fell
+  outside both windows; one run does not establish a frame-time improvement.

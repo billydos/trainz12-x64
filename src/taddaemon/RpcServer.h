@@ -20,7 +20,7 @@ class AssetStore;
 class RpcServer {
 public:
     explicit RpcServer(const AssetIndex& index) : index(index) {}
-    using HostLauncher = bool (*)(const std::filesystem::path&);
+    using HostLauncher = bool (*)(const std::filesystem::path&, bool minimized);
     explicit RpcServer(AssetStore& store, HostLauncher launch = nullptr);
 
     void Ready();
@@ -50,6 +50,8 @@ private:
     HostLauncher launchHost = nullptr;
     bool ready = false;
     bool starting = false;
+    bool hostMinimized = false;
+    size_t counted = 0;
     std::vector<std::shared_ptr<Session>> sessions;
     std::condition_variable hostReply;
     double lastNotice = 0;

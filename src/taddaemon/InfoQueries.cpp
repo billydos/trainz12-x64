@@ -38,7 +38,7 @@ View Category(View tokens)
 }
 
 // 459370 / 4BF930: a cached +26:02, otherwise an unmodified builtin with only builtin dependencies.
-bool BuiltinTree(const AssetIndex& index, const AssetRecord& root)
+std::optional<bool> BuiltinTree(const AssetIndex& index, const AssetRecord& root)
 {
     std::unordered_set<const AssetRecord*> visited;
     std::vector<KUID> edges, pending;
@@ -49,8 +49,8 @@ bool BuiltinTree(const AssetIndex& index, const AssetRecord& root)
             if (!(r->flags[6] & 2)) return false;
         } else {
             if (!(r->flags[4] & 0x80) || !r->text68.empty() || !IsLocal(index, *r)) return false;
-            if (index.dependencies && visited.insert(r).second) {
-                if (!index.dependencies->Forward(r->id, edges)) return false;
+            if (visited.insert(r).second) {
+                if (!index.dependencies || !index.dependencies->Forward(r->id, edges)) return std::nullopt;
                 pending.insert(pending.end(), edges.begin(), edges.end());
             }
         }
@@ -70,12 +70,18 @@ bool WriteInfo(const AssetIndex& index, KUID id, unsigned options, TStream& out)
     if (!hit) options = 0;
     const auto f = r.flags[4], g = r.flags[12];
     const bool state = options & 8, deps = options & 0x88;
+    const auto missing = deps ? HasMissingDependencies(index, r) : false;
+    if (!missing) return false;
+    const auto faulty = state ? HasFaultyDependencies(index, r) : false;
+    if (!faulty) return false;
+    const auto builtin = deps ? BuiltinTree(index, r) : false;
+    if (!builtin) return false;
     const uint8_t flags[] = {
         !state || PrimaryMatchesSecondary(index, r), state && IsObsolete(index, r), IsModified(r), IsInstalled(r),
         bool(f & 0x80), IsLocal(index, r), bool(f & 0x40), bool(f & 0x20),
         (options & 16) && IsArchived(index, r), !r.text5c.empty(), state && IsFaulty(index, r),
-        state && HasWarnings(index, r), deps && HasMissingDependencies(index, r), state && HasFaultyDependencies(index, r),
-        deps && BuiltinTree(index, r), bool(g & 1), bool(g & 2), bool(g & 8), bool(g & 4), bool(g & 16), bool(g & 32),
+        state && HasWarnings(index, r), *missing, *faulty, *builtin,
+        bool(g & 1), bool(g & 2), bool(g & 8), bool(g & 4), bool(g & 16), bool(g & 32),
     };
     const uint8_t attributes[] = {bool(f & 1), bool(f & 2), bool(f & 4)};
     const uint8_t found = hit != nullptr;
@@ -110,8 +116,15 @@ bool PathPair(InfoQueries& queries, const AssetStore& store, const AssetRecord* 
     const auto& index = store.Index();
     if (!r || !(r->flags[5] & 1) || !IsLocal(index, *r)) return WritePath(out);
     if (!force && r->text64 != "base" && !HasToken(r->text6c, "RT") && !HasToken(r->text6c, "SC") &&
-        !HasToken(r->text6c, "SS") && (IsFaulty(index, *r) || HasFaultyDependencies(index, *r) ||
-                                    HasMissingDependencies(index, *r))) return WritePath(out);
+        !HasToken(r->text6c, "SS")) {
+        if (IsFaulty(index, *r)) return WritePath(out);
+        const auto faulty = HasFaultyDependencies(index, *r);
+        if (!faulty) return false;
+        if (*faulty) return WritePath(out);
+        const auto missing = HasMissingDependencies(index, *r);
+        if (!missing) return false;
+        if (*missing) return WritePath(out);
+    }
     // 4A5490 also drops the pair when no config with a usable KUID can be loaded.
     if (!force) {
         const auto config = queries.ReadConfig(store, *r);
@@ -416,10 +429,13 @@ bool InfoQueries::Resource(const AssetStore& store, View url, std::string& path,
         if (!Mounted(dir) && !store.PrivatePath(file, checked)) return false;
         Jet::File handle;
         if (!Open(handle, file) || !handle.Size()) return false;
-        if (!row->text68.empty()) {
-            if (!row->text68.starts_with("local\\")) return false;
-            base = "local";
-            path = row->text68.substr(6);
+        if (!Mounted(dir)) {
+            // A private edit may be the only copy, or take precedence over an original.
+            const auto relative = fs::path(dir).lexically_relative(store.Root()).string();
+            const auto sep = relative.find('\\');
+            if (sep == relative.npos) return false;
+            base.assign(relative, 0, sep);
+            path.assign(relative, sep + 1);
         } else {
             base = row->text64;
             path = row->text60;
@@ -428,6 +444,8 @@ bool InfoQueries::Resource(const AssetStore& store, View url, std::string& path,
         path += url;
         return true;
     } catch (const Jet::FileEx&) {
+        return false;
+    } catch (const fs::filesystem_error&) {
         return false;
     }
 }

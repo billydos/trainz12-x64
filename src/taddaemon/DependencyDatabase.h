@@ -24,6 +24,10 @@ public:
     // As in 474780, a failed insert does not undo the other edges.
     bool Replace(KUID parent, std::span<const KUID> dependencies);
 
+    struct Update { KUID parent; std::vector<KUID> edges; };
+    enum class PackageResult { Stored, Failed, RollbackFailed };
+    PackageResult ReplacePackage(std::span<const Update> updates);
+
     // Replace out with a KUID set in unsigned order. firstOnly stops at the first SQL row.
     bool Forward(KUID parent, std::vector<KUID>& out, bool firstOnly = false) const;
     bool Reverse(KUID dependency, std::vector<KUID>& out, bool firstOnly = false) const;
@@ -34,6 +38,7 @@ private:
     enum Statement { Erase, Insert, ByParent, ByDependency, ByRange, Count };
     OpenError Initialize(const char* path);
     void Disconnect();
+    bool ReplaceRows(KUID parent, std::span<const KUID> dependencies, bool atomic);
     bool ReadRows(Statement query, KUID low, KUID high, std::vector<KUID>& out, bool firstOnly) const;
 
     mutable std::mutex mutex;

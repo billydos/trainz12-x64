@@ -142,6 +142,7 @@ bool ConfigBytes(const fs::path& folder, std::string& bytes)
 bool Editable(const fs::path& path, const std::string& bytes)
 {
     std::string text;
+    if (!fs::exists(path / "config.txt") && !LocalAsset::StageTextures(path)) return false;
     if (!WriteFileBytes(path / "config.chump", bytes) || !ExportLocalConfig(path, text) ||
         !WriteFileBytes(path / "config.txt", text)) return false;
     return fs::remove(path / "config.chump");
@@ -177,12 +178,13 @@ bool Clone(AssetStore& store, KUID source, unsigned mode, KUID& result)
 }
 
 // 4B9EF9 / 4BA1F0: "unchanged only" must not discard an edited file, even at identical size.
-bool SameFiles(const fs::path& a, const fs::path& b)
+bool SameFiles(const fs::path& a, const fs::path& b, bool editing = false)
 {
     if (!PlainTree(a) || !PlainTree(b)) return false;
     std::string first, second;
     if (!ConfigBytes(a, first) || !ConfigBytes(b, second) || first != second) return false;
-    auto includes = [](const fs::path& dir, const fs::path& other, bool compare) {
+    const bool exported = editing && !fs::exists(b / "config.txt");
+    auto includes = [exported](const fs::path& dir, const fs::path& other, bool compare) {
         for (const auto& entry : fs::recursive_directory_iterator(dir)) {
             const auto leaf = entry.path().lexically_relative(dir);
             if (leaf == "config.txt" || leaf == "config.chump") continue;
@@ -191,16 +193,12 @@ bool SameFiles(const fs::path& a, const fs::path& b)
                 if (!fs::is_directory(copy)) return false;
                 continue;
             }
+            if (exported && !compare && LocalAsset::DerivedTexture(entry.path())) {
+                if (fs::exists(copy)) return false;
+                continue;
+            }
             if (!fs::is_regular_file(copy) || entry.file_size() != fs::file_size(copy)) return false;
-            if (!compare) continue;
-            std::ifstream x(entry.path(), std::ios::binary), y(copy, std::ios::binary);
-            char left[8192], right[8192];
-            do {
-                x.read(left, sizeof(left));
-                y.read(right, sizeof(right));
-                if (x.gcount() != y.gcount() || std::memcmp(left, right, static_cast<size_t>(x.gcount()))) return false;
-            } while (x && y);
-            if (!x.eof() || !y.eof() || x.bad() || y.bad()) return false;
+            if (compare && !LocalAsset::SameFile(entry.path(), copy)) return false;
         }
         return true;
     };
@@ -306,20 +304,7 @@ bool InstallPackage(AssetStore& store, const fs::path& folder, View identifier)
     std::vector<KUID> ids;
     bool built;
     if (!Manifest(store, folder, ids, built) || !built) return false;
-    for (auto id : ids) if (const auto* row = store.Index().Find(id); row && IsInstalled(*row)) return false;
-    fs::create_directory(target.parent_path());
-    fs::rename(folder, target);
-    size_t installed = 0;
-    for (auto id : ids) {
-        KUID result;
-        if (!store.Install(target / "content" / PackageLeaf(id), result)) {
-            while (installed) store.Remove(ids[--installed]);
-            fs::rename(target, folder);
-            return false;
-        }
-        ++installed;
-    }
-    return true;
+    return store.InstallPackage(folder, target, ids);
 }
 
 bool ExtractFiles(const fs::path& folder, View body, unsigned& budget)
@@ -361,11 +346,14 @@ unsigned InstallCdp(AssetStore& store, const fs::path& path, unsigned flags, boo
     }
     if (!table.empty()) return 0;
     unsigned count = 0;
-    for (const auto& folder : staged) {
-        KUID id;
-        if (Install(store, folder, flags, prompt, id)) ++count;
-    }
-    return count;
+    const bool ok = store.ImportCdp([&] {
+        for (const auto& folder : staged) {
+            KUID id;
+            if (Install(store, folder, flags, prompt, id)) ++count;
+        }
+        return count != 0;
+    });
+    return ok ? count : 0;
 }
 
 // 496170 / 491A70: content/<kuid>, config.txt and the build-specific script library directory.
@@ -556,7 +544,7 @@ bool PackageTasks::Dispatch(unsigned cmd, unsigned connection, AssetStore& store
                         if (!row->text68.empty()) {
                             if (!store.PrivatePath(row->text68, source)) return false;
                         } else if (row->text64 != "original" || !store.PrivatePath("original\\" + row->text60, source)) return false;
-                        if (!SameFiles(edit, source)) return false;
+                        if (!SameFiles(edit, source, true)) return false;
                     }
                     return store.Revert(handle.id);
                 });
@@ -619,11 +607,12 @@ bool PackageTasks::Dispatch(unsigned cmd, unsigned connection, AssetStore& store
         if (cmd == 41) {
             if (record.word0c != UINT32_MAX || word == UINT32_MAX) return true;
             record.word0c = word;
-        } else {
-            if (record.flags[5] & 8) return true;
-            record.flags[5] |= 8;
+            return store.MarkRowDirty(record, 2);
         }
-        return store.MarkRowDirty(record, 2);
+        if (record.flags[5] & 8) return true;
+        record.flags[5] |= 8;
+        InvalidateDependencies(store.MutableIndex());
+        return store.MarkDirty(2);
     }
     if (cmd != 39 && cmd != 40 && cmd != 61 && cmd != 63 && cmd != 64 && cmd != 65) return false;
     std::string mount, name;

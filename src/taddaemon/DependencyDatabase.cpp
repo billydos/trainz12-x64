@@ -81,10 +81,11 @@ DependencyDatabase::OpenError Schema(sqlite3* db, bool fresh)
 }
 
 // 47486E/7E, 474A4C/5C: the second step runs the write again (auto-reset at 531BD1).
-bool WriteTwice(sqlite3_stmt* statement)
+bool WriteTwice(sqlite3_stmt* statement, bool atomic)
 {
     const int first = sqlite3_step(statement);
-    const int second = sqlite3_step(statement);
+    // An error may already have rolled back the entire package savepoint.
+    const int second = atomic && first != SQLITE_DONE ? first : sqlite3_step(statement);
     sqlite3_reset(statement);
     return first == SQLITE_DONE && second == SQLITE_DONE;
 }
@@ -162,6 +163,34 @@ void DependencyDatabase::Close()
 
 bool DependencyDatabase::Replace(KUID parent, std::span<const KUID> dependencies)
 {
+    std::lock_guard lock(mutex);
+    if (!db || !Exec(db, "SAVEPOINT save0")) return false;
+    const bool ok = ReplaceRows(parent, dependencies, false);
+    // 474ABC: release even after a failed edge, not ROLLBACK TO.
+    if (Exec(db, "RELEASE SAVEPOINT save0")) return ok;
+    if (!sqlite3_get_autocommit(db)) Disconnect();
+    return false;
+}
+
+DependencyDatabase::PackageResult DependencyDatabase::ReplacePackage(std::span<const Update> updates)
+{
+    std::lock_guard lock(mutex);
+    if (!db || !Exec(db, "SAVEPOINT package")) return PackageResult::Failed;
+    // Reinserting the old edges would change rowid order for first-only queries.
+    bool ok = true;
+    for (const auto& update : updates) {
+        ok = ReplaceRows(update.parent, update.edges, true);
+        if (!ok) break;
+    }
+    if (ok && Exec(db, "RELEASE package")) return PackageResult::Stored;
+    if (sqlite3_get_autocommit(db) || Exec(db, "ROLLBACK TO package; RELEASE package"))
+        return PackageResult::Failed;
+    Disconnect();
+    return PackageResult::RollbackFailed;
+}
+
+bool DependencyDatabase::ReplaceRows(KUID parent, std::span<const KUID> dependencies, bool atomic)
+{
     // 474780 iterates a KUID set. Avoid copying inputs already in that order.
     std::vector<KUID> ordered;
     if (!std::is_sorted(dependencies.begin(), dependencies.end(), KUIDLess{})) {
@@ -169,24 +198,20 @@ bool DependencyDatabase::Replace(KUID parent, std::span<const KUID> dependencies
         std::sort(ordered.begin(), ordered.end(), KUIDLess{});
         dependencies = ordered;
     }
-    std::lock_guard lock(mutex);
-    if (!db || !Exec(db, "SAVEPOINT save0")) return false;
     const auto key = Pack(parent);
     auto* remove = statements[Erase];
     auto* insert = statements[Insert];
-    bool ok = sqlite3_bind_int64(remove, 1, key) == SQLITE_OK && WriteTwice(remove);
+    bool ok = sqlite3_bind_int64(remove, 1, key) == SQLITE_OK && WriteTwice(remove, atomic);
     const KUID* previous = nullptr;
     for (const KUID& id : dependencies) {
+        if (atomic && !ok) break;
         if (previous && *previous == id) continue;
         previous = &id;
         if (sqlite3_bind_int64(insert, 1, key) != SQLITE_OK ||
             sqlite3_bind_int64(insert, 2, Pack(id)) != SQLITE_OK ||
-            sqlite3_bind_int64(insert, 3, Pack(Base(id))) != SQLITE_OK || !WriteTwice(insert)) ok = false;
+            sqlite3_bind_int64(insert, 3, Pack(Base(id))) != SQLITE_OK || !WriteTwice(insert, atomic)) ok = false;
     }
-    // 474ABC: release even after a failed edge, not ROLLBACK TO.
-    if (Exec(db, "RELEASE SAVEPOINT save0")) return ok;
-    if (!sqlite3_get_autocommit(db)) Disconnect();
-    return false;
+    return ok;
 }
 
 bool DependencyDatabase::ReadRows(Statement query, KUID low, KUID high, std::vector<KUID>& out, bool firstOnly) const

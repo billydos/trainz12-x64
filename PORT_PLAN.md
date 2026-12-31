@@ -345,9 +345,9 @@ Trace the index critical section and the client's receive gate before changing s
 **U12: isolated Win32 checks passed; not a production cutover.** Keep the
 [measurement and recovery checks](notes/TADDaemon.md#u12-periodic-persistence)
 below as regression criteria. The 3.7.10 control is opt-in; the default is
-3.55.0. Only the storage tests have been qualified for x64. Resolve the
-[independent audit findings](notes/TADDaemon.md#independent-audit-open-issues)
-before expanding beyond disposable profiles.
+3.55.0. Only the storage tests have been qualified for x64. Keep the
+[audit regression cases](notes/TADDaemon.md#independent-audit-fixes-and-verification)
+in the disposable-profile checks.
 
 - **Reproduce the patch in source only after step 9.** In a controlled comparison, suppress
   only the scheduled call, not explicit saves or shutdown. Check whether stalls disappear

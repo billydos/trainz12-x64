@@ -37,7 +37,7 @@ public:
     bool SetKUID(std::string_view section, std::string_view key, KUID id);
     std::filesystem::path Directory(KUID id) const { return packages.Directory(id); }
     bool MarkDirty(unsigned mask);
-    bool MarkTablesDirty(unsigned mask);
+    bool MarkTablesDirty(unsigned noticeMask = 0);
     bool MarkRowDirty(const AssetRecord& row, unsigned mask);
     bool RepairStep(LocalPackages::RepairScan& scan, bool force)
     {
@@ -48,6 +48,9 @@ public:
 
     bool Repair(unsigned level);
     bool Install(const std::filesystem::path& directory, KUID& id);
+    bool ImportCdp(const std::function<bool()>& operation);
+    bool InstallPackage(const std::filesystem::path& staged, const std::filesystem::path& target,
+                        std::span<const KUID> ids);
     bool Edit(KUID id, std::filesystem::path& directory);
     bool AdoptEdit(KUID id, const std::string& edit);
     bool Commit(KUID id, bool keepEdit = false);

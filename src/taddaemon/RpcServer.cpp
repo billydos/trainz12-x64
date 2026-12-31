@@ -149,7 +149,7 @@ struct RpcServer::Tasks {
         case 57: case 135: case 136: case 150: case 160: case 161: case 230: case 231: case 232:
         case 235: case 236: case 240: case 241: case 245:
             return downloads.Dispatch(cmd, id, store, input, output);
-        case 220: case 250: case 251: case 252: case 253: case 254: case 255: case 256: case 257:
+        case 250: case 251: case 252: case 253: case 254: case 255: case 256: case 257:
         case 280: case 281: case 282: case 283: case 290: case 303: case 304: case 305: case 306:
         case 307: case 308: case 309: case 310: case 311:
             return services.Dispatch(cmd, id, store, input, output);
@@ -276,8 +276,9 @@ bool RpcServer::HostCall(unsigned caller, Jet::DynamicBuffer& data, Jet::Dynamic
         if (it == sessions.end()) {
             // 459E70 / 45A040: let the utility connect and register while CreateProcess runs.
             starting = true;
+            const bool minimized = hostMinimized;
             lock.unlock();
-            const bool launched = launchHost(store->GameRoot());
+            const bool launched = launchHost(store->GameRoot(), minimized);
             lock.lock();
             const bool registered = launched && hostReply.wait_for(lock, std::chrono::seconds(180), [&] {
                 return !active() || available() != sessions.end();
@@ -286,6 +287,11 @@ bool RpcServer::HostCall(unsigned caller, Jet::DynamicBuffer& data, Jet::Dynamic
             hostReply.notify_all();
             if (!registered || !active()) break;
             it = available();
+            if (minimized != hostMinimized) {
+                (*it)->retired = true;
+                (*it)->socket.Shutdown();
+                continue;
+            }
         }
         auto peer = *it;
         peer->waiting = true;
@@ -370,6 +376,16 @@ void RpcServer::Process(Pending& job)
             }
             return true;
         }
+        if (tx.command == 220) {
+            if (body.size() != 1) return false;
+            std::lock_guard queue(mutex);
+            hostMinimized = body[0] != 0;
+            for (auto& peer : sessions) if (peer->host) {
+                peer->retired = true;
+                peer->socket.Shutdown();
+            }
+            return true;
+        }
         if (tx.command == 270) return body.size() == 1;
         if (!store) return Dispatch(index, nullptr, tx);
         if (tx.command == 102) {
@@ -391,12 +407,7 @@ void RpcServer::Process(Pending& job)
             // Capture starts under the index lock. No gate needed during callbacks or host RPC.
         }
         if (tx.command == 22) store->Touch();  // 4B6DD0 -> 44E6F0; unrelated reads do not defer saving.
-        if (session.disconnected || !tasks->Run(*store, tx)) return false;
-        if (tx.command == 220) {
-            std::lock_guard queue(mutex);
-            for (auto& peer : sessions) if (peer->host) peer->socket.Shutdown();
-        }
-        return true;
+        return !session.disconnected && tasks->Run(*store, tx);
     };
     if (store) std::fprintf(stderr, "rpc peer=%u id=%u cmd=%u bytes=%zu\n", tx.connection, tx.id, tx.command, body.size());
     if (!process()) {
@@ -439,9 +450,11 @@ size_t RpcServer::Serve(Connection socket)
         if (stop) return 0;
         session->id = ++nextConnection;
         sessions.push_back(session);
+        if (session->socket.SessionFlag()) ++counted; // 47272F / 47286B
     }
     Frame request;
     unsigned long started;
+    bool needsCleanup = false;
     while (session->socket.ReadRequest(request, &started)) {
         Pending job{session, std::move(request), started};
         if (job.request.command != 102 && launchHost) {
@@ -449,6 +462,8 @@ size_t RpcServer::Serve(Connection socket)
             hostReply.wait(lock, [&] { return ready || stop; });
             if (stop) break;
         }
+        // Language-only compiler clients can finish while Open still owns the profile.
+        if (job.request.command != 102) needsCleanup = true;
         if (!session->socket.SessionFlag() || job.request.command == 140 || job.request.command == 141 ||
             (launchHost && job.request.command == 102)) {
             Process(job);
@@ -468,6 +483,7 @@ size_t RpcServer::Serve(Connection socket)
     std::unique_lock lock(mutex);
     session->disconnected = true;
     std::erase(sessions, session);
+    if (session->socket.SessionFlag()) --counted;
     hostReply.notify_all();
     const auto cancelled = std::erase_if(pending, [&](const Pending& job) {
         if (job.session != session) return false;
@@ -475,7 +491,7 @@ size_t RpcServer::Serve(Connection socket)
         return true;
     });
     lock.unlock();
-    if (store) {
+    if (store && needsCleanup) {
         std::lock_guard profile(store->Mutex());
         tasks->downloads.Disconnect(session->id);
         tasks->packages.Disconnect(session->id);
@@ -487,13 +503,13 @@ size_t RpcServer::Serve(Connection socket)
 bool RpcServer::HasClients()
 {
     std::lock_guard lock(mutex);
-    return std::any_of(sessions.begin(), sessions.end(), [](const auto& peer) { return !peer->host; });
+    return counted != 0;
 }
 
 bool RpcServer::Stopping()
 {
     std::lock_guard lock(mutex);
-    return stop || (draining && sessions.size() <= 1);
+    return stop || (draining && counted <= 1);
 }
 
 void RpcServer::Shutdown()

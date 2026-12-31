@@ -42,6 +42,18 @@ bool ReadFileBytes(const Path& path, std::string& data)
     return bool(file.seekg(0).read(data.data(), static_cast<std::streamsize>(size)));
 }
 
+bool SameFile(const Path& a, const Path& b)
+{
+    std::ifstream x(a, std::ios::binary), y(b, std::ios::binary);
+    char left[8192], right[8192];
+    do {
+        x.read(left, sizeof(left));
+        y.read(right, sizeof(right));
+        if (x.gcount() != y.gcount() || std::memcmp(left, right, static_cast<size_t>(x.gcount()))) return false;
+    } while (x && y);
+    return x.eof() && y.eof() && !x.bad() && !y.bad();
+}
+
 } // namespace LocalAsset
 
 namespace {
@@ -93,6 +105,8 @@ KUID ParseID(View s)
     return id;
 }
 
+bool Comment(View text) { return text.starts_with("//") || text.starts_with(';') || text.starts_with('#'); }
+
 // Asset config.txt is the daemon's tag/value grammar, not Jet ConfigParser's versioned
 // SCFG assignments. Emit the same ACS tags as installed assets for a single validation path.
 struct TextReader {
@@ -104,7 +118,7 @@ struct TextReader {
     {
         for (;;) {
             in.remove_prefix(std::min(in.size(), in.find_first_not_of(" \t\r\n")));
-            if (!in.starts_with("//") && !in.starts_with(';') && !in.starts_with('#')) return;
+            if (!Comment(in)) return;
             in.remove_prefix(std::min(in.size(), in.find_first_of("\r\n")));
         }
     }
@@ -277,7 +291,7 @@ bool Export(View body, unsigned version, std::string& text, unsigned depth)
         Tag t;
         if (!Next(body, t) || text.size() > maxSize) return false;
         // Binary names are length-prefixed. Text delimiters and embedded blobs cannot round-trip.
-        if (t.type == 4 || t.name.find_first_of(" \t\r\n{},\";") != View::npos) return false;
+        if (t.type == 4 || Comment(t.name) || t.name.find_first_of(" \t\r\n{},\";") != View::npos) return false;
         text.append(depth, '\t').append(t.name);
         if (!t.type) {
             text += "\r\n";
@@ -438,10 +452,11 @@ bool Bitmap(const Path& path, View ext, Dimensions& dimensions)
 }
 
 // TET 54D870 checks primary and alpha relative to the descriptor, not to config.txt.
-bool TextureSource(const Path& path)
+bool TextureSource(const Path& path, const Path& edited = {})
 {
     std::string text;
     if (!ReadFileBytes(path, text) || text.find('\0') != text.npos) return false;
+    if (!edited.empty() && !LocalAsset::SameFile(path, edited)) return false;
     unsigned primary = 0, alpha = 0;
     Dimensions size;
     const auto source = [&](View key, View name) {
@@ -452,6 +467,7 @@ bool TextureSource(const Path& path)
         Dimensions current;
         if (file.empty() || !Bitmap(file, Extension(name), current) ||
             !std::has_single_bit(current.width) || !std::has_single_bit(current.height)) return false;
+        if (!edited.empty() && !LocalAsset::SameFile(file, LocalFile(edited.parent_path(), name))) return false;
         if (!size.width) size = current;
         return size == current;
     };
@@ -502,6 +518,12 @@ bool LodSource(const Path& path)
            LodMeshes(path.parent_path(), parser.Root(), 0, found) && found;
 }
 
+bool CompiledTexture(const Path& path)
+{
+    const auto& leaf = path.native();
+    return leaf.size() >= 8 && !_wcsicmp(leaf.c_str() + leaf.size() - 8, L".texture");
+}
+
 struct Metadata {
     const Path& directory;
     LocalConfig& result;
@@ -523,7 +545,7 @@ struct Metadata {
             }
             if (attributes & FILE_ATTRIBUTE_DIRECTORY) continue;
             const auto& leaf = path.native();
-            const bool compiled = leaf.size() >= 8 && !_wcsicmp(leaf.c_str() + leaf.size() - 8, L".texture");
+            const bool compiled = CompiledTexture(path);
             if (!compiled && (leaf.size() < 12 || _wcsicmp(leaf.c_str() + leaf.size() - 12, L".texture.txt"))) continue;
             const auto name = path.lexically_relative(directory).generic_u8string();
             const std::string file(reinterpret_cast<const char*>(name.data()), name.size());
@@ -808,6 +830,29 @@ struct Metadata {
     }
 };
 } // namespace
+
+bool LocalAsset::DerivedTexture(const Path& path)
+{
+    return CompiledTexture(path) && TextureSource(path.native() + L".txt") && BinaryResource(path, "texture");
+}
+
+bool LocalAsset::StageTextures(const Path& staged, const Path& installed)
+{
+    const auto& source = installed.empty() ? staged : installed;
+    for (const auto& entry : std::filesystem::recursive_directory_iterator(source)) {
+        const auto& path = entry.path();
+        if (!CompiledTexture(path) || !entry.is_regular_file()) continue;
+        if (installed.empty()) {
+            if (DerivedTexture(path) && !std::filesystem::remove(path)) return false;
+        } else {
+            const auto target = staged / path.lexically_relative(source);
+            // Never revive stale mipmaps after edits to the descriptor or its bitmap inputs.
+            if (TextureSource(path.native() + L".txt", target.native() + L".txt") && BinaryResource(path, "texture") &&
+                !std::filesystem::copy_file(path, target)) return false;
+        }
+    }
+    return true;
+}
 
 bool LocalAsset::ParseText(std::string_view input, std::string& body, bool listing)
 {

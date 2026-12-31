@@ -278,6 +278,18 @@ bool AssetStore::Install(const fs::path& directory, KUID& id)
     return active && PackageResult(packages.Install(directory, id));
 }
 
+bool AssetStore::ImportCdp(const std::function<bool()>& operation)
+{
+    std::lock_guard lock(Mutex());
+    return active && PackageResult(packages.ImportCdp(operation));
+}
+
+bool AssetStore::InstallPackage(const fs::path& staged, const fs::path& target, std::span<const KUID> ids)
+{
+    std::lock_guard lock(Mutex());
+    return active && PackageResult(packages.InstallPackage(staged, target, ids));
+}
+
 bool AssetStore::Edit(KUID id, fs::path& directory)
 {
     std::lock_guard lock(Mutex());

@@ -79,8 +79,7 @@ bool Decode(IndexStream& in, AssetIndex& index)
     staged.records.resize(count);
     for (auto& r : staged.records) if (!ReadAssetRecord(in, in.version, r)) return false;
     if (!ReadIndexTables(in, in.version, staged)) return false;
-    const auto generator = staged.tables.ReadKUID("kuid-generator", "base-kuid");
-    if (generator != KUID{-1, -1, 127}) staged.generatorAuthor = generator.author;
+    staged.RefreshGenerator();
     staged.Rebuild();
     index = std::move(staged);
     return true;

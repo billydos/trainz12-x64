@@ -44,12 +44,20 @@ void AssetIndex::Rebuild()
         return KUIDLess{}(records[a].id, records[b].id);
     });
 
+    for (auto& record : records) record.BuildSearchText();
+    RefreshDisplayOrder();
+
+    aliases.clear();
+    aliases.reserve(secondaryMappings.size());
+    for (const auto& [from, to] : secondaryMappings) aliases.emplace(to, from);
+}
+
+void AssetIndex::RefreshDisplayOrder()
+{
+    // Always start from file order: equal names can change places in VC80 qsort.
     displayOrder.clear();
     displayOrder.reserve(records.size());
-    for (auto& record : records) {
-        record.BuildSearchText();
-        displayOrder.push_back(&record);
-    }
+    for (auto& record : records) displayOrder.push_back(&record);
 #if defined(_WIN64)
     // The display permutation is not serialized. Only Win32 reproduces VC80 ties.
     using std::qsort;
@@ -59,10 +67,47 @@ void AssetIndex::Rebuild()
 #endif
     if (displayOrder.size() > 1)
         qsort(displayOrder.data(), displayOrder.size(), sizeof(displayOrder[0]), CompareNames);
+}
 
-    aliases.clear();
-    aliases.reserve(secondaryMappings.size());
-    for (const auto& [from, to] : secondaryMappings) aliases.emplace(to, from);
+bool AssetIndex::StorePackage(AssetRecord&& row, bool keepDisplaySorted)
+{
+    row.BuildSearchText();
+    const auto it = std::lower_bound(byId.begin(), byId.end(), row.id, [&](size_t pos, KUID key) {
+        return KUIDLess{}(records[pos].id, key);
+    });
+    const AssetRecord* current;
+    if (it != byId.end() && records[*it].id == row.id) {
+        auto& old = records[*it];
+        current = &old;
+        const auto* incoming = &row;
+        const bool moved = CompareNames(&current, &incoming) != 0;
+        old = std::move(row);
+        if (!moved) return false;
+        if (keepDisplaySorted) displayOrder.erase(std::find(displayOrder.begin(), displayOrder.end(), current));
+    } else {
+        // A multi-tick repair must keep existing display pointers valid across vector growth.
+        std::vector<size_t> positions;
+        if (keepDisplaySorted && records.size() == records.capacity()) {
+            positions.reserve(displayOrder.size());
+            for (auto* ptr : displayOrder) positions.push_back(ptr - records.data());
+        }
+        byId.insert(it, records.size());
+        records.push_back(std::move(row));
+        for (size_t i = 0; i < positions.size(); ++i) displayOrder[i] = &records[positions[i]];
+        current = &records.back();
+    }
+    if (keepDisplaySorted) {
+        const auto pos = std::upper_bound(displayOrder.begin(), displayOrder.end(), current,
+            [](const AssetRecord* a, const AssetRecord* b) { return CompareNames(&a, &b) < 0; });
+        displayOrder.insert(pos, current);
+    }
+    return true;
+}
+
+void AssetIndex::RefreshGenerator()
+{
+    const auto id = tables.ReadKUID("kuid-generator", "base-kuid");
+    generatorAuthor = id == KUID{-1, -1, 127} ? -2 : id.author;
 }
 
 const AssetRecord* AssetIndex::Find(const KUID& id) const

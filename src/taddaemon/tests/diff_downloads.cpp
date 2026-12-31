@@ -151,6 +151,26 @@ void Transfers(DownloadQueue& queue, AssetStore& store)
     Call(queue, store, 232, handle, empty, false);
 }
 
+void Resources(DownloadQueue& queue, AssetStore& store)
+{
+    auto check = [&](const char* url, const char* base, const char* path) {
+        uint64_t id;
+        auto status = [&](TStream& s) {
+            assert(Byte(s) == 1 && !s.Read32() && !s.Read32() && !s.Read32());
+            assert(s.ReadString() == path && s.ReadString() == base);
+            assert(fs::is_regular_file(store.Root() / base / path));
+        };
+        Call(queue, store, 230, [&](TStream& s) { Request(s, url); }, [&](TStream& s) {
+            assert(s.Read(&id, 8) == 8);
+            status(s);
+        });
+        Call(queue, store, 232, [&](TStream& s) { s.Write(&id, 8); }, status);
+    };
+    check("file://trainz/asset/<kuid:9:1>/draft.bin", "editing", "draft/draft.bin");
+    check("file://trainz/asset/<kuid:9:2>/edit.bin", "editing", "overlay/edit.bin");
+    check("file://trainz/asset/<kuid:9:3>/source.bin", "original", "hash-0a\\kuid 9 3/source.bin");
+}
+
 void Uploads(DownloadQueue& queue, AssetStore& store)
 {
     unsigned id;
@@ -248,6 +268,16 @@ int main()
         assert(store.Close());
     }
     Listing(root / "cache/list.gz");
+    auto package = [&](const char* directory, int number, const char* file) {
+        const auto path = root / directory;
+        assert(fs::create_directories(path));
+        std::ofstream(path / "config.txt") << "kuid <kuid:9:" << number << ">\nkind \"library\"\ntrainz-build 3.3\n";
+        std::ofstream(path / file) << "resource";
+    };
+    package("editing/draft", 1, "draft.bin");
+    package("editing/overlay", 2, "edit.bin");
+    package("original/hash-0b/kuid 9 2", 2, "source.bin");
+    package("original/hash-0a/kuid 9 3", 3, "source.bin");
     {
         AssetStore store(root);
         assert(store.Open(root / "base"));
@@ -258,6 +288,7 @@ int main()
         assert(row && !IsInstalled(*row) && row->text50 == "Listing name" && row->text6c == "CMP;MESH;");
         assert(row->word0c == 999 && row->value40 == 55 && row->build == 3.4f && (row->flags[4] & 0x20));
         assert(store.Index().Find(asset)->text50 == "Local package" && store.Index().Find(asset)->value40 == 42);
+        Resources(queue, store);
         Services(queue, store);
         assert(store.Close());
     }

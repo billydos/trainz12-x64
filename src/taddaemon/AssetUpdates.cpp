@@ -73,6 +73,7 @@ bool AssetStore::SetSetting(unsigned command, TStream& input)
         std::lock_guard lock(settingsMutex);
         index.settings[name] = Acs::TagText({key, value, type});
     }
+    if (section == "kuid-generator" && key == "base-kuid") index.RefreshGenerator();
     return scheduler.MarkDirty(0x40, clock);
 }
 
@@ -89,8 +90,7 @@ bool AssetStore::SetKUID(std::string_view section, std::string_view key, KUID id
         std::lock_guard settingsLock(settingsMutex);
         index.settings[std::move(name)] = Acs::TagText(tag);
     }
-    if (section == "kuid-generator" && key == "base-kuid")
-        index.generatorAuthor = id == KUID{-1, -1, 127} ? -2 : id.author;
+    if (section == "kuid-generator" && key == "base-kuid") index.RefreshGenerator();
     return scheduler.MarkDirty(0x40, clock);
 }
 
@@ -122,7 +122,14 @@ bool AssetStore::Update(unsigned command, TStream& input, TStream& output)
     case 50: row->rating = byte ? 5 : 0xff; break;
     case 51: row->flags[4] = (row->flags[4] & ~1u) | (byte != 0); break;
     case 52: row->text48 = std::move(text); break;
-    case 53: row->text54 = std::move(text); row->BuildSearchText(); break;
+    case 53: {
+        const bool reorder = (row->text54.empty() ? row->text50 : row->text54) !=
+                             (text.empty() ? row->text50 : text);
+        row->text54 = std::move(text);
+        row->BuildSearchText();
+        if (reorder) index.RefreshDisplayOrder();
+        break;
+    }
     case 54: row->text4c = std::move(text); row->BuildSearchText(); break;
     case 55:
         if (byte > 5) return true;

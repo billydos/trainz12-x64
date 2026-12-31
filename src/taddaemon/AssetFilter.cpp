@@ -84,7 +84,7 @@ std::string_view Name(const AssetRecord& r)
 }
 
 // 4A7F70, key names at 4A61B0.
-bool Flag(unsigned key, const AssetIndex& index, const AssetRecord& r)
+std::optional<bool> Flag(unsigned key, const AssetIndex& index, const AssetRecord& r)
 {
     const unsigned f = r.flags[4];
     switch (key) {
@@ -190,18 +190,21 @@ bool MatchValue(const Element& e, const AssetRecord& r)
 
 // 447AD0 / 44E520: avoid dependency and validation queries until the cheap
 // predicates have had a chance to decide the entire expression (4A6B00).
-enum Match { No, Deferred, Yes };
+enum Match { No, Deferred, Yes, LookupFailed };
 
 Match Evaluate(const Element& e, const AssetIndex& index, const AssetRecord& r, bool resolve)
 {
     if (e.tag == Boolean) {
         if (!resolve && ((e.key >= 12 && e.key <= 14) || e.key == 19)) return Deferred;
-        return Flag(e.key, index, r) ? Yes : No;
+        const auto value = Flag(e.key, index, r);
+        if (!value) return LookupFailed;
+        return *value ? Yes : No;
     }
     if (e.tag != Group) return MatchValue(e, r) ? Yes : No;
     Match result = e.first || e.children.empty() ? Yes : No;
     for (const auto& child : e.children) {
         const Match value = Evaluate(child, index, r, resolve);
+        if (value == LookupFailed) return LookupFailed;
         result = e.first ? std::min(result, value) : std::max(result, value);
         if (result == (e.first ? No : Yes)) break;
     }
@@ -224,6 +227,7 @@ bool FilterAssets(const AssetIndex& index, TStream& input, TStream& output)
     for (const auto* record : index.displayOrder) {
         Match result = Evaluate(root, index, *record, false);
         if (result == Deferred) result = Evaluate(root, index, *record, true);
+        if (result == LookupFailed) return false;
         if (result != Yes) continue;
         if (output.WriteKUID(record->id) != 4 || output.Failed()) return false;
         ++count;
