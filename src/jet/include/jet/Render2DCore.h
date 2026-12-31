@@ -18,6 +18,9 @@ public:
         Node* link;  // the next node's `link` field, or null
         const Node* Next() const { return link ? reinterpret_cast<const Node*>(reinterpret_cast<const char*>(link) - 0x10) : nullptr; }
     };
+
+    RectList() = default;
+    explicit RectList(const Node* first) : head(first) {}
     const Node* First() const { return head; }
 
 private:

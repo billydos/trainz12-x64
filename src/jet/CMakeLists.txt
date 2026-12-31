@@ -14,7 +14,7 @@ get_filename_component(TOOLS "${CMAKE_CURRENT_SOURCE_DIR}/../../tools" ABSOLUTE)
 set(EXPORTS "D:/trainz12-decomp/exports" CACHE PATH "Jet export lists from dump_exports.py")
 set(IMPLIB "D:/trainz12-decomp/implib" CACHE PATH "Jet import libraries from gen_implib.py")
 
-# module sources sit in a folder per README group: core/, input/, graphics/ (later ui/, debug/)
+# Module sources sit in a folder per README group.
 function(jet_module name)
     file(GLOB dir LIST_DIRECTORIES true "${CMAKE_CURRENT_SOURCE_DIR}/*/${name}")
     set(def "${CMAKE_CURRENT_BINARY_DIR}/${name}.def")
@@ -101,13 +101,27 @@ target_sources(KernelStandard_7c PRIVATE ${SCFG_TABLES})
 # step 5, small Jet modules: drop-in proxies, replaced module by module (the rest forwards to <module>_orig.dll)
 foreach(m KernelResource_7c KernelResources_7c Render2DCore_7c InputSystem_7c InputWin32_7c RenderSystem_7c
           Render3DCore_7c Render3DFoundation_7c Render3DExtension_7c WaterSystem_7c RenderOpenGL_7c
-          RenderDirectX9_7c InputDirectX_7c)
+          RenderDirectX9_7c InputDirectX_7c InterfaceResources_7c InterfaceSystem_7c)
     jet_module(${m})
     target_compile_definitions(${m} PRIVATE _CRT_SECURE_NO_WARNINGS)
     # each calls the other Jet modules by their original names (our proxies or the originals)
     target_link_libraries(${m} PRIVATE "${IMPLIB}/KernelStandard_7c.lib" "${IMPLIB}/Kernel_7c.lib")
 endforeach()
 target_link_libraries(KernelResources_7c PRIVATE "${IMPLIB}/KernelResource_7c.lib")
+target_sources(InterfaceResources_7c PRIVATE core/Kernel_7c/KernelStandardRuntime.cpp)
+target_link_libraries(InterfaceResources_7c PRIVATE "${IMPLIB}/KernelResource_7c.lib"
+                      "${IMPLIB}/KernelResources_7c.lib" gdi32)
+target_link_libraries(InterfaceSystem_7c PRIVATE InterfaceResources_7c "${IMPLIB}/KernelResource_7c.lib"
+                      "${IMPLIB}/KernelResources_7c.lib" "${IMPLIB}/RenderSystem_7c.lib"
+                      "${IMPLIB}/Render2DCore_7c.lib" "${IMPLIB}/InputSystem_7c.lib")
+get_filename_component(JET_BIN "${ORIG_KS}" DIRECTORY)
+set(ORIG_UI "${JET_BIN}/InterfaceSystem_7c.dll" CACHE FILEPATH "Original InterfaceSystem_7c.dll for the 8a font")
+add_custom_command(
+    OUTPUT "${GEN}/OSDFont8aData.h"
+    COMMAND ${PY} -I "${TOOLS}/extract_data.py" "${ORIG_UI}" 8fce8 22854 u8 OSD_FONT8A "${GEN}/OSDFont8aData.h"
+    DEPENDS "${TOOLS}/extract_data.py" "${ORIG_UI}" VERBATIM)
+target_sources(InterfaceSystem_7c PRIVATE "${GEN}/OSDFont8aData.h")
+target_include_directories(InterfaceSystem_7c PRIVATE "${GEN}")
 target_link_libraries(Render2DCore_7c PRIVATE "${IMPLIB}/KernelResource_7c.lib" "${IMPLIB}/RenderSystem_7c.lib")
 foreach(m Render3DFoundation_7c Render3DExtension_7c)
     target_include_directories(${m} PRIVATE "${EXPORTS}")
@@ -350,6 +364,15 @@ add_executable(diff_ws_u7 tests/diff_ws_u7.cpp)
 add_executable(diff_ws_u8a tests/diff_ws_u8a.cpp)
 # WaterSystem U9: WaterTile, Water, WaterTiled, WaterSurface
 add_executable(diff_ws_u9 tests/diff_ws_u9.cpp)
+foreach(test diff_ui_resources diff_ui_font diff_ui_tags diff_ui_handles diff_ui_event diff_ui_sprite diff_ui_osd)
+    add_executable(${test} tests/${test}.cpp)
+    target_include_directories(${test} PRIVATE include)
+    target_compile_options(${test} PRIVATE /EHsc /GR /Zc:wchar_t- /Zp8)
+    target_compile_definitions(${test} PRIVATE _CRT_SECURE_NO_WARNINGS)
+    target_link_libraries(${test} PRIVATE "${IMPLIB}/KernelStandard_7c.lib" "${IMPLIB}/Kernel_7c.lib"
+                          "${IMPLIB}/KernelResource_7c.lib" "${IMPLIB}/KernelResources_7c.lib")
+endforeach()
+target_link_libraries(diff_ui_resources PRIVATE InterfaceResources_7c)
 add_executable(diff_iw32 tests/diff_iw32.cpp)
 add_executable(diff_is_obs tests/diff_is_obs.cpp)
 add_executable(diff_is_dev tests/diff_is_dev.cpp)
