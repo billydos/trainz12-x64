@@ -4,8 +4,10 @@
 
 🎯 A 64-bit port of Trainz Simulator 2012 that keeps add-ons working. The approach: the game's Jet engine modules
 are rewritten one by one as drop-in 32-bit DLLs that run inside the original game. Each one is checked against
-the original in the same process (differential tests) and in game. Once nothing original is left, the code is
-built for x64.
+the original in the same process (differential tests) and in game. The x64 targets are the game and its
+asset database service, `TADDaemon.exe`. The [daemon plan](PORT_PLAN.md#taddaemon-and-the-game-client)
+includes keeping periodic database saves off the frame path while retaining compatibility with the
+original 32-bit Content Manager.
 
 🔒 This repository holds **only our own work**. It contains no game files, no original DLLs, no decompiled code and
 no Jet SDK files. The modules in `src/jet/` are a clean C++ rewrite made by studying the game's binaries. You need
@@ -24,6 +26,8 @@ Main goal also is save compatibility with addons
 https://discord.gg/DmqMJGtCZ
 
 ## 📊 Progress
+
+The code-size figures cover the game process (Jet, `trainz.exe` and TNI), not the separate TADDaemon process.
 
 <!-- progress:start -->
 Measured by code size: a finished module counts whole, a partial one by the code behind the exports that are already ours (`tools/progress.py`, 2026-12-31).

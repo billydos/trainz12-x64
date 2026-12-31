@@ -1,12 +1,14 @@
 # Trainz 2012 → 64-bit: port plan
 
-Goal: the game process (`trainz.exe` + Jet modules) rebuilt from reconstructed C++ source as x64, loading the
-same content (.ja, .im/.kin, .texture, config.txt, TrainzScript .gs) so every installed add-on keeps working.
+Goal: rebuild the game process (`trainz.exe` + Jet modules) and its asset database service
+(`TADDaemon.exe`) from reconstructed C++ source as x64. Keep installed add-ons working
+(.ja, .im/.kin, .texture, config.txt, TrainzScript .gs) and support the original Win32
+Content Manager as a client. Rebuilding Content Manager itself is out of scope.
 
 Method: **incremental reimplementation inside the running 32-bit game**, the way re3 (GTA III) and OpenRCT2
 were done. Each reconstructed function or module replaces the original in the real game and is checked there
-before the next one. The x64 build is only attempted once nothing original is left. This gives a playable game
-at every step and catches mistakes while they are small.
+before the next one. Use the same Win32-first approach for the separate daemon, comparing
+each process against build 61388 before moving it to x64.
 
 ## Phase 0: infrastructure
 - Ghidra project with every native module of the game process, auto-analysed.
@@ -21,7 +23,8 @@ at every step and catches mistakes while they are small.
 
 ## Phase 2: replace module by module (still 32-bit, still playable)
 - Order: smallest, best-named Jet modules first (Kernel, Lexer, KernelResources, Render2DCore, Input*),
-  then Render*, Interface, Water, then trainz.exe subsystems (asset DB, GS compiler/VM, train physics, world).
+  then Render*, Interface, Water, then the trainz.exe asset client and TADDaemon together,
+  followed by the GS compiler/VM, train physics and world.
 - Each rebuilt module is a drop-in DLL with the **same exports**, so the original exe loads it unchanged.
 - trainz.exe functions are replaced in place through a loader DLL that patches calls to the new code.
 - Verification per module: game starts, a fixed test route loads, the same JetLog output, the same frame
@@ -33,6 +36,10 @@ at every step and catches mistakes while they are small.
   the launcher picks one), so it is ported too.
 
 ## Phase 3: x64
+- Build both the game and TADDaemon for x64. Keep Win32 dependencies separate for retail
+  tools. Verify client discovery, requests, replies and shutdown with the x64 game and
+  Win32 Content Manager against the same x64 daemon. Check field widths and alignment
+  on the wire and in any shared memory, not just in files.
 - Fix 64-bit hazards in the source: pointer-sized fields in on-disk structs, `int`↔pointer casts,
   32-bit handles in the GS VM, inline asm/x87 maths.
   Keep Win32 as the differential oracle. Separate x86 calling-convention adapters from math that
@@ -270,7 +277,37 @@ When export ownership changes, also pass `--exports DIR` with the full set of Je
    8h. ~~InterfaceResources_7c, then InterfaceSystem_7c.~~ Done 2026-12-31.
        Keep the [registry, live dispatch and scroll checks](notes/Interface.md) separate from
        the static export scan. Replace the x86-only control tail adapters before a native x64 build.
-9. trainz.exe subsystems through the loader DLL: asset DB, GS compiler/VM, physics, world.
+9. Reconstruct the game and its asset service on Win32.
+   9a. Start with the [asset client and TADDaemon](#taddaemon-and-the-game-client).
+   Restore stock behavior, then remove periodic save stalls before the x64 transition.
+   9b. Continue trainz.exe subsystems through the loader DLL: GS compiler/VM, physics, world.
+
+## TADDaemon and the game client
+
+The build 61388 lag investigation (`REPORT_TADDaemon_patch_RU.md`, private) reports
+0.3–1.6 s Driver pauses every 45–90 s during index writes and backup rotation. Skipping
+periodic writes eliminated gaps over 600 ms in one nine-minute run, but left unsaved
+metadata at risk until shutdown. The [lab daemon](notes/agents/cutover.md#in-game-checks-build-61388)
+has that patch. It is a diagnostic control, not the reference or the proposed fix.
+
+- **Reconstruct first.** Trace a game request through the daemon while a save runs.
+  Identify the waiting thread and what releases it; distinguish a blocking request from
+  a shared lock or a stalled request queue. Map `AssetIndex::WriteDatabase`, the roles of
+  `assets.sql`, `cache/assets.tdx` and `cache/assets.bku`, and the periodic, explicit save
+  and shutdown paths. Compare the rebuilt Win32 service with the unmodified daemon on
+  identical disposable data: replies, visible asset states, persisted changes and recovery.
+- **Then change scheduling.** Keep periodic persistence, but let frame-critical requests
+  proceed during writes and backup rotation. A worker holding a lock needed by readers
+  would still stall the game. Keep new changes visible and pending if they arrive during
+  a write. Bound the age of unsaved changes, retain failed writes for retry, and report
+  explicit save or shutdown failures rather than acknowledging unwritten data.
+- **Prove responsiveness and durability together.** On isolated copies, replay Elevated
+  Railroad with stock, patched and rebuilt daemons. Correlate frame gaps and client waits
+  with several completed periodic saves and backup rotations. Require no frame waits on
+  those operations; count unrelated streaming stalls separately. Check concurrent changes,
+  disk-full errors, clean exit, client loss and daemon interruption during write or rotation.
+  Reopen each copy and verify the last successful save, recovery from backup and asset
+  visibility in the game and retail Content Manager. Never use a real profile.
 
 ## Win32 ABI audit before further cutover
 

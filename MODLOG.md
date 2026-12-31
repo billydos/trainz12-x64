@@ -913,8 +913,9 @@ Full plan in `D:\trainz12-decomp\notes\KernelStandard.md` (private; reproducible
 | libeay32/ssleay32 0.9.8e | OpenSSL x64 (API migration needed) |
 | ijl10.dll (Intel JPEG) | libjpeg-turbo (who imports it: TODO) |
 
-Tools that are separate processes and can stay 32-bit: Launcher, ContentManager (CMP), CCP, TADDaemon,
-TrainzUtil, TrainzDiag, JAConverter, XCrashReport.
+Separate tools that can stay 32-bit: Launcher, ContentManager (CMP), CCP, TrainzUtil, TrainzDiag,
+JAConverter, XCrashReport. TADDaemon is a separate process too, but is now an
+[x64 target alongside the game](PORT_PLAN.md#taddaemon-and-the-game-client).
 
 ### KernelStandard_7c U6, small platform (2026-10-21): 308/1762 exports ours
 - `Platform.cpp`, 66 exports: DynamicLibrary, Events / Events::Event, SharedMemory, SharedScratchPad, Job, Jobs.
