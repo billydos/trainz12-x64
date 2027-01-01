@@ -1150,8 +1150,8 @@ Both executables share the same server:
   file version (1.5.0.61388). It requires neither the lab path nor its environment.
   `Release/TADDaemon-61388-Win32-Release.zip` contains only that EXE and separate
   Russian and English instructions and comparisons with the unpatched daemon
-  ([English](../src/taddaemon/kit/Architecture.en.md),
-  [Russian](../src/taddaemon/kit/Architecture.ru.md)). Use `-Portable -DaemonHash $hash`
+  ([English](taddaemon/kit/Architecture.en.md),
+  [Russian](taddaemon/kit/Architecture.ru.md)). Use `-Portable -DaemonHash $hash`
   for this build in the lab, on **both** clients of a shared run.
 - `lab/Release/TADDaemon.exe` requires `TRAINZ_TAD_LAB` matching its own
   `.scratch/game61388/game` root. Use `-DaemonHash $hash` without `-Portable`.
@@ -1375,6 +1375,17 @@ Exit without saving the session. Both processes exited 0 in each measured run.
 | Stock `7b066f745b65` | 5,788 | 106.934 / 174.978 / 1547.862 | 5,426 | 16.202 / 16.624 / 1597.152 |
 | Three fixes, WarmStart-Validation `f7681703a4e7` | 6,821 | 77.429 / 112.805 / 923.846 | 8,218 | 0.271 / 0.302 / 0.460 |
 | FP6, extracted Release `74cf252aa311` | 8,064 | 57.157 / 89.073 / 196.604 | 8,182 | 0.283 / 11.487 / 13.280 |
+
+The same samples below include all frames, including save windows. FPS is
+the frame count divided by 256 s. RPC 23 counts cover only the paced probe,
+not game traffic. RPC 50 measures the reply to each of the 13 rating edits,
+not the time to persist the change.
+
+| Executable | FPS | Frames >100 / >250 ms | RPC 23 p50 (ms) | RPC 23 >10 / >100 ms | RPC 50 p50 / max (ms) |
+|---|---:|---|---:|---|---|
+| Stock | 22.61 | 363 / 16 | 15.559 | 5,425 / 2 | 0.139 / 0.179 |
+| Three fixes | 26.64 | 146 / 6 | 0.207 | 0 / 0 | 0.218 / 0.263 |
+| FP6 | 31.50 | 66 / 0 | 0.210 | 135 / 0 | 0.225 / 0.309 |
 
 | Executable | Temporary file appeared (s) | Worst frame per save (ms) | Worst RPC per save (ms) | Frames >100 ms outside saves |
 |---|---|---|---|---:|

@@ -7,7 +7,7 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 exe = Path(sys.argv[1])
 if sys.argv[2] != 'Release' or exe.name != 'TADDaemon.exe':
     raise SystemExit('Build TADDaemonZip with --config Release')
-kit = Path(__file__).resolve().parents[1] / 'src/taddaemon/kit'
+kit = Path(__file__).resolve().parents[1] / 'notes/taddaemon/kit'
 files = [exe, kit / 'README.ru.txt', kit / 'README.en.txt',
          kit / 'TADDaemon.ru.md', kit / 'TADDaemon.en.md',
          kit / 'Architecture.ru.md', kit / 'Architecture.en.md']

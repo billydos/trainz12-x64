@@ -4701,6 +4701,6 @@ These runs do not isolate a particular DLL or implicate the new server library.
 ## TADDaemon — FP6.1 portable build
 
 - Package the post-FP6 validation change with a tester's comparison against
-  unpatched 61388 in [English](src/taddaemon/kit/Architecture.en.md) and
-  [Russian](src/taddaemon/kit/Architecture.ru.md). Distinguish the earlier
+  unpatched 61388 in [English](notes/taddaemon/kit/Architecture.en.md) and
+  [Russian](notes/taddaemon/kit/Architecture.ru.md). Distinguish the earlier
   Driver runs from the FP6.1 component measurements.
