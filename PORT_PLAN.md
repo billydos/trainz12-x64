@@ -435,7 +435,7 @@ on disposable offline profiles. Do not call back into the original daemon.
 | Stage | Work and exit evidence |
 |---|---|
 | FP0 — inventory (complete) | [Reproducible stock map and limitations](notes/TADDaemon.md#fp0--functional-parity-inventory): 5,691 candidates, 5,688 C bodies (489 with warnings), three instruction-flow fallbacks. Keep the project, listings and pseudocode local. |
-| FP1 — correspondence | Map each candidate VA to C++ symbols and tests, allowing many-to-many links. Record unknown, decompiled, identified, partial, matched, differentially verified, divergent or intentionally different. Keep unclassified helpers visible. |
+| FP1 — correspondence (complete) | [Static register and open questions](notes/TADDaemon.md#fp1--correspondence): all 5,691 candidates, including 148 RPC handlers and every direct handler target. Reviewed C++/test links, structural roles and unresolved ownership are distinct. Carry unknowns and discrepancies into FP2–FP6; no behavioral match inferred. |
 | FP2 — RPC | Trace all 148 registrations through their callees. Compare payloads, result logs, notification recipients and ordering, state changes, errors, queues, cancellation and disconnects. Mark operations outside offline scope explicitly. |
 | FP3 — asset lifecycle | Compare state transitions for builtins, edits, overrides, versions, faulty and missing dependencies, validation, import, clone, commit, revert, removal and repair. Check both the displayed state and the underlying records. |
 | FP4 — persistence | Compare warm and cold starts, TDX/SQL updates, schema changes, temporary and backup selection, periodic saves, shutdown and reopen. Exercise failed writes and interrupted recovery on copies. |

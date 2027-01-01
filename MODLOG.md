@@ -4576,3 +4576,14 @@ These runs do not isolate a particular DLL or implicate the new server library.
 - The [parity plan](PORT_PLAN.md#taddaemon-functional-parity) now tracks 5,691
   candidate entries. 489 bodies have warnings; three have instruction flows
   instead of C. No change to the standalone daemon or the Win32 replacement count.
+
+## TADDaemon — FP1 static correspondence
+
+- Added the [reviewed helper catalogue](tools/tad_correspondence.tsv) and
+  [local register generator](tools/tad_correspondence.py) for all 5,691 FP0
+  candidates. Distinguish symbol and test links, structural evidence, unresolved
+  roles and deliberate departures. The register includes every RPC and its
+  immediate callees. No generated listing or original program is required in Git.
+- [Open comparisons](notes/TADDaemon.md#findings-for-the-differential-passes)
+  include background revalidation, shutdown ordering, request notices, repair,
+  archive handling and persisted metadata. No runtime change or new parity claim.

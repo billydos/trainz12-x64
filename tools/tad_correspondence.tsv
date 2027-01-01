@@ -1,0 +1,1067 @@
+entries	symbols	tests	state	evidence
+401020 401030 401060 401100 4011c0 401210 591a70			identified	Reference-counted text: data at +0C with length at +04; not the PString cache.
+4015d0 59e320			identified	Compiler runtime helper outside the CRT band.
+4016d0	common/Stream:TStream::Write	stream	identified	
+401780	common/Stream:TStream::Read32	stream	identified	
+4017e0 5859e0	common/Stream:TStream::Read	stream	identified	
+401890	common/Stream:TStream::Seek	stream	identified	
+401910	common/Stream.h:TStream::Fail	stream	identified	Assign the first error only, at +100C.
+401930 401fe0	jet/include/jet/PString.h:PString::PString	ks_pstring	identified	Create through cache or retain a node with the cache lock.
+401980 401fa0	jet/include/jet/PString.h:PString::PString	ks_pstring	identified	PString assignment and copy: increment node +10 and cache +4 under lock.
+401a20 590b20	common/Transport:Send	transport	identified	Buffered write and slot 7 send; no equivalent CXStream buffer object.
+402970 4029b0 4447f0			identified	Message pipe connect, disconnect and dispatch.
+402fd0 40cce0			identified	Flag at +4 gates object release through virtual slot 4.
+403370 59ca50			identified	Append a local diagnostic. No general daemon-side remote log in C++.
+403560 4445b0			identified	At 4445BA unlink a node only if +8 is non-null; repair both neighboring links and clear the node.
+403c60 577990 577e20			identified	Protected reference-count maintenance for shared objects.
+403d40	AssetState:DispatchAssetQuery ArchiveTasks:ArchiveTasks::Dispatch	state archives	identified	Append three words to a segmented list (0x60C allocation); vectors in C++.
+404b30	common/Stream:TBuffer::Clean	stream	identified	
+404b50	common/Stream.h:TBuffer::IsOpen	stream	identified	
+404b60 57ee80	common/Stream:TBuffer::~TBuffer	stream	identified	
+405b60 57d290 57d2b0 57d2e0 57d3b0 57d440 57d4a0	IndexReader:ReadIndex IndexWriter:WriteIndex	index writer	identified	TFile virtual file operations; replacement uses local file streams.
+406f20			identified	406F20: ACSChunk slot 0 resets vtable to 5DCAE8 then deletes only on flag bit zero.
+406f90 4085f0			identified	406F90: Container ordering 4085F0 performs three comparisons via 406F90 on name bytes at +18, conditionally swapping via 408650.
+406ff0			identified	406FF0: Container factory used by 575E30 and 57A630 sets refcount one, installs TDBContainerTag vtable 5DCB3C and zeroes child vector.
+407040 4072c0 57a280			identified	407040: Container slot 0 calls 57A280; 4072C0 walks eight-byte entries via 407160 and frees vector before optional object delete.
+407070 4070a0			identified	407070: TDBDataTag slot 0 invokes 4070A0 to release referenced data and restore ReferenceCountMP before optional delete.
+407160 4076b0			identified	407160: Name/chunk pair teardown and copy used by container sorting 408650 release or retain child and cached name respectively.
+4071e0 57a1b0			identified	57A1B0: Container slot 9 prepares retained name/child pair, appends via 4071E0 with capacity check and releases temporary via 407160.
+407240 579450			identified	579450: Container slot 10 finds child by pointer and calls 407240 to shift subsequent entries via 407C50 and release trailing pair.
+4072a0 407400 40a360			identified	4072A0: Child insertion paths 4071E0/40A1C0 use 407400/40A360 to grow eight-byte pair ranges; 4072A0 destroys old pairs via 407160.
+407690			identified	Follow object-relative displacement, then tail through IAT 5CA6F8 on non-null +28.
+407790 40aa80			identified	40AA80: 575F20 retains backing reference through 40AA80 and installs materialized result through 407790 after releasing previous reference.
+4077e0 5792f0			identified	5792F0: Container slot 8 scans eight-byte entries for two distinct child indices then calls 4077E0 on child field of second entry.
+407a80 408950 40a760			identified	407A80: Child insertion 407400 calls 407A80 to forward to 408950; it and reserve transfer 40A760 copy pairs at eight-byte stride via 4076B0.
+407b80 57a8d0			identified	57A8D0: Container slot 7 computes eight-byte element count and calls recursive ordering helper 407B80 with begin, end and count.
+407c50 407d00 40a6b0			identified	407C50: Pair vector erase 407240 uses 407C50 for forward assignment; insertion 407400 fills via 407D00 and shifts backward via 40A6B0 with reference updates.
+407df0 4081b0			identified	407DF0: Container sort 407B80 partitions eight-byte pairs via 407DF0, using 4081B0 for pivot sampling and 408650 for swaps.
+408250 4082a0			identified	408250: 407B80 heap fallback builds from halfway down via 408730 then repeatedly shrinks end by eight and extracts via 408C70.
+408300 408bb0			identified	408300: 407B80 small-range sort compares name bytes and shifts pairs backward via 408BB0 before inserting saved pair.
+408650			identified	408650: Container ordering swap copies temporary pair via 4076B0, assigns two names via 401980 and destroys temporary via 407160.
+408730 4089d0 408c70			identified	408730: Heap extraction 408C70 invokes 408730 to compare children starting at twice index plus two; 4089D0 walks parents by halving.
+409740 577790			identified	409740: ACSRawDataCore slot 0 invokes 577790, tests ownership at +10, releases data/backing reference and optionally deletes self.
+4097d0 577680	IndexTables:Acs::TextWord	tables	partial	4097D0: TextInt uses 577680 numeric grammar then %d for four bytes. Local parser requires leading digit after optional minus; stock grammar can accept a leading decimal point.
+409910			identified	409910: TextFloat converter slot 1 uses 577680 grammar and %f, allocates four bytes and wraps via 577B70.
+409a50	IndexTables:Acs::TextKUID	tables	partial	409A50: TextKUID converter calls 5854A0 in non-strict mode, masks author to 25 bits and packs revision above it. Local returns fields rather than raw ACS storage.
+409b40 409cb0	IndexTables:Acs::TagText	tables	partial	409B40: IntText/FloatText iterate length divided by four and append numeric strings; 409CB0 checks decimal point and trims digits. Local uses standard numeric formatting.
+409c80			identified	409C80: Shared ACS converter slot 0 installs 5DCC24, calls 411180 on +4 and tests delete flag.
+409f00	IndexTables:Acs::TagText IndexTables:Acs::TagKUID	tables	partial	409F00: KUIDText requires eight bytes, splits 25-bit author and high revision and calls 585330. Local formats unpacked fields directly.
+40a0b0			identified	40A0B0: 578310 reserve helper checks count against 0x1FFFFFFF, transfers eight-byte entries via 40A760 and releases old pairs.
+40a1c0			identified	40A1C0: 576500 and 578310 append eight-byte pair via 40A630 or grow storage through 40A360.
+40a230			identified	40A230: 576500 and 578310 construct a temporary name/child pair by copying interned key and retaining child.
+40a2c0			identified	40A2C0: Enumeration paths 576500/578310 erase an eight-byte pair range via 407C50 and release trailing entries through 407160.
+40a330 40a630			identified	40A330: Child insertion 407400 invokes 40A330 for range construction via 40A630, copying each eight-byte pair with 4076B0.
+40a8d0 575930			identified	40A8D0: TDBBinaryFile slot 0 calls 575930 to drain records via 574960, destroy vector elements and free storage before optional delete.
+40a900 574660			identified	40A900: TDBBinarySoup slot 0 invokes 574660 to release its backing reference and restore ReferenceCountMP before optional delete.
+40a930 40a960			identified	40A930: TDBDataChunk slot 0 calls 40A960 to release two references and restore ReferenceCountMP before optional delete.
+40a9f0 40afa0			identified	40A9F0: TDB auxiliary record destructor and copy for 40AB60 release or retain chunk and cached name references.
+40aae0			identified	40AAE0: 574B70 adds a 16-byte auxiliary record to linked 0x10C blocks using copy helper 40AFA0.
+40ab60			identified	40AB60: 574960 erases 16-byte auxiliary records, destroying via 40A9F0 and moving via 40AFA0.
+40aca0			identified	40ACA0: 575A00 initializes TDBBinaryFile index with zero count and 0x61 buckets.
+40ad80			identified	40AD80: 574960 removes an index entry by decrementing count and calling bucket erase 40B1C0 and cursor setup 40B030.
+40ae40 40b110			identified	40AE40: Soup scan lookup 40AE40 and 574B70 insertion hash 40B110 select buckets by XOR of two keys modulo bucket count.
+40aee0 40af50 40b2c0			identified	40AEE0: 575F20 text decode helpers resize, reserve and append a byte respectively, growing in 128-byte units and copying via 542542.
+40b030			identified	40B030: 40AD80 cursor reset selects bucket by four-byte index and sets first item to block +C when present.
+40b090			identified	40B090: 575930 releases linked record blocks, walking entries at 16-byte stride through 40A9F0.
+40b140			identified	40B140: 574B70 bucket insertion allocates 0x40 blocks and appends pointer at +C plus count times four.
+40b1c0			identified	40B1C0: 40AD80 erases pointer entry with four-byte indexing and frees exhausted storage through 401000.
+40cd80 411cb0 412920 414500	PackageTasks:Build	tasks	identified	Input string collection management around 4660AA/4660C7 and release at 466126/46627B.
+40cfa0 590bc0 590ec0	common/Transport:Connection::~Connection common/Transport:Connection::Shutdown	transport	identified	
+40d220 472ed0 473670 473740			identified	C++ runtime error, callable exception or vector length guard.
+418bb0 58e5f0			identified	418BB0: TETLib::Tag slot 0 calls 58E5F0 to restore tag vtable and release members before optional delete.
+418be0	jet/include/jet/PString.h:PString::~PString	ks_pstring	identified	Null-checked cache release.
+418c60			identified	418C60: Compiler path setup in 4C3090/4CC170 constructs Jet path and locks the string cache for name references.
+418d10			identified	418D10: Returns global 627300 used by both 4C3090 and 4CC170 around compiler entry 418D20.
+418d20	LocalScript:Validate	script	partial	418D20: Called by 4C3090 and 4CC170; sets up 419380, compiles through 4195A0 and writes output via 419AC0. Local validation only delegates actual compilation to an optional callback.
+418f90			identified	418F90: Compiler cleanup called by 4C3090 and 4CC170 calls 418FF0 then frees allocations.
+418ff0			identified	418FF0: Compiler path cleanup in 418F90 destroys cached string reference at +108 if cache and reference are present.
+4190b0 4190e0			identified	4190B0: Compiler message queue constructor and teardown in 4CC170 install Queue<char*,1> at +18 and manage frame memory.
+419150			identified	419150: 4CC170 resets queue counters at +28/+2C/+30 and calls 43C3B0.
+419170			identified	419170: Compiler log sink from 424C90 allocates through 43C2F0 and grows full message queue via 419270.
+4191f0			identified	4191F0: Compiler queue pop in 4C3090/4CC170 returns null if empty, wraps index at capacity and decrements +28.
+419220			identified	419220: Compiler message queue slot 0 restores Queue<char*,1> vtable 5F315C from 4190B0, frees buffer, zeros indices and optionally deletes.
+419270			identified	419270: 419170 queue growth allocates four bytes per entry and copies wrapped spans via 542542.
+419300			identified	419300: Symbol iterator used by 424830 advances chain via +4 or scans next nonempty bucket, setting index -1 at end.
+419380			identified	419380: 418D20 compiler context initialization invokes symbol table constructor 4240B0 and 424AA0.
+419400 4194e0			identified	419400: 418D20 teardown calls reset 4194E0 (also used by 4195A0) and destroys symbol table via 424190; reset releases +230 storage.
+4195a0			identified	4195A0: 418D20 compilation stage resets via 4194E0, runs 419790 and reports code generation failure through 424C90.
+419790	LocalScript:Translation::Import	script	partial	419790: CompileTranslation parses via 41A800, creates dependency symbols, reenters itself and invokes 41FDC0. Local recursion gathers and checks sources only.
+419ac0			identified	419AC0: Output stage in 418D20 allocates buffers and invokes 41A1F0, 41A3D0 and 41A6A0 before releasing storage.
+419db0			identified	419DB0: Compiler output helper for 41A1F0 probes +224 via 42B750 and on successful insertion via 42B670 returns and increments +220 index.
+419e20			identified	419E20: Compiler output section in 419AC0 iterates symbols via 43C540/419300 and backpatches byte count through saved cursor.
+419f70			identified	419F70: Compiler output stage 419AC0 allocates four bytes per +220 string index and iterates +224 table to record string offsets and copy text.
+41a1f0 41a3d0			identified	41A1F0: 419AC0 output helpers read class and function counts +19C/+1A0 respectively, iterate via 43C540/419300 and backpatch output.
+41a6a0			identified	41A6A0: Output pass from 419AC0 checks list at +21C, invokes 41B050 and backpatches section length.
+41a7b0			identified	41A7B0: Compiler reset 4194E0 iterates buckets at +C in reverse, deletes chains via +8, zeroes bucket heads and +14 count.
+41a800	LocalScript:Load LocalScript:Parser::Parse	script	partial	41A800: Checks EF BB BF and reports unreadable files or UTF-8 input; initializes 4255B0 and calls 425BC0. Local loading and BOM rejection do not implement the retail parser.
+41ae30			identified	41AE30: GSFunctionSymbolExt deleting destructor installs 5F3278 and frees only when low flag bit set.
+41ae50 41c900			identified	41AE50: 41C900 constructs GSCClass via 41AE50 (vtable 5F3270), links it at compiler +218 and calls 41C2C0 for class contents.
+41af40 41af70			identified	41AF40: GSCClass slot 0 calls 41AF70 to release class arrays and reset vtables before optional deletion.
+41b950			identified	41B950: Recursive function comparison uses 423C30 and logs Wrong return type on function via 419170.
+41c1b0 424a40			identified	41C1B0: Compiler list cleanup paths free nodes and restore sentinel; 424A40 also deletes payloads, unlike 41C1B0 used by 423570.
+41c250			identified	41C250: Compilation stage in 4195A0 checks +1F8 and +1FC, resets working fields and calls 41C2C0 on root.
+41ca00			identified	41CA00: Resolves function via 4288E0/4244F0, tests native flag 2 and reports unexpected or missing implementation.
+41ce40 41ced0			identified	41CE40: Compiler Break and Continue paths pass enclosing labels at +30/+1C respectively, diagnostic name and line to 428BE0.
+41cf60			identified	41CF60: Compiler named branch uses 428B20 then queues no matching label and source line through 428BE0.
+41d010 41d160			identified	41D010: Control-flow helpers allocate two labels via 428AB0, check condition types against 4/5/12/6 and define positions via 428B80.
+41d270			identified	41D270: Compares switch case values against earlier entries and reports duplicate value with line via 424CD0.
+41f940			partial	Computed switch at 41F948; incomplete target recovery and log-only invalid read at 03020100.
+41fdc0			identified	41FDC0: Traversal from 419790 dispatches 41FF70/420040, checks 0x80 stack bounds and reports excessive code nesting.
+41ff70			identified	41FF70: Declaration dispatcher from 41FDC0 calls 420A60, 420BD0 or 421100 for class, function or variable.
+420040	LocalScript:Parser::Statement	script	partial	420040: Semantic dispatch calls 421420/60/A0 and 4214E0 and reports wait without on. Local syntax checks do not infer general expression types.
+420230 4208f0			identified	420230: 421A10 constant folding dispatches binary and unary operators respectively; rewrites arithmetic on literals into typed values and clears consumed links.
+420a60	LocalScript:Parser::Parse	script	partial	420A60: Tests class specifiers with 0x93, probes 4244F0 for redeclaration and calls 424710. Local map does not allocate compiler symbols.
+420bd0	LocalScript:Parser::Member LocalScript:Translation::Bind	script	partial	420BD0: Tests 0x1C4 and native/thread flags, checks prototypes, return type and final overrides. Local subset lacks full function type resolution.
+421100	LocalScript:Parser::Declare LocalScript:Parser::Member	script	partial	421100: Tests 0x15E/0x1DF by context and checks duplicate variables via 424460; local scope sets and member flags cover part.
+4212d0	LocalScript:Parser::Type LocalScript:Translation::Bind	script	partial	4212D0: Looks up object names via 4244F0 and requires symbol kind 4; local references bind later.
+421330	LocalScript:Parser::Variables	script	partial	421330: Checks flag 0x80, assignment compatibility via 422FD0 and const assignment for define. Local parsing checks initializer presence only.
+421420 421460 4214a0			identified	421420: 420040 condition checks compare type with 6 and 12 then diagnose invalid if, while or for respectively via 424CD0.
+4214e0	LocalScript:Parser::Statement	script	partial	4214E0: Checks switch for default, integral type and case. Local label tracking omits full type checks.
+421580	LocalScript:Parser::Statement	script	partial	421580: Walks enclosing nodes and checks constant integral case expressions. Local parser checks case placement only.
+421620	LocalScript:Parser::Statement	script	partial	421620: Checks enclosing switch and tests 0x400000 for duplicate default. Local labels track the corresponding syntax errors.
+4216b0	LocalScript:Parser::Statement	script	partial	4216B0: Uses 428860 and 423C30 for return compatibility including object casts. Local checks cover simple return expressions.
+4217b0	LocalScript:Parser::Block	script	partial	4217B0: Checks function end, formats expected return type through 428030 and calls 424BF0. Local block checks the final statement only.
+421890 421900	LocalScript:Parser::Statement	script	partial	421890: Enclosing-node walk permits kinds 4/5/12 for continue and additionally 6 for break (421890). Local parser tracks loop, wait and switch context.
+421960	LocalScript:Parser::Statement	script	partial	421960: Checks message constants and object target for on; local parser checks string literals without general target typing.
+421a10			identified	421A10: Operator checker from 420040 indexes tables at 5DCEBC/5DCFA4 and formats invalid operand or l-value via 428140.
+421cd0			identified	421CD0: Member access checker tests receiver type, resolves class via 423E10 and diagnoses inaccessible members.
+421f70 422020			identified	421F70: Slice and subscript checks from 420040 use 428770 and diagnose non-array receivers or nonintegral indices.
+4220b0			identified	4220B0: Explicit cast check delegates to 422C40 and names incompatible types via 4280D0.
+422140	LocalScript:Parser::Expression	script	partial	422140: Calls 422FD0 and checks assignability with flag 0x40000000. Local parser recognizes a subset of invalid left sides.
+4221b0			identified	4221B0: Array size operator checks receiver type against 4, 12 and 6 then reports through 424CD0.
+422200	LocalScript:Translation::Bind	script	partial	422200: Requires object type 5 and looks up isclass target as symbol kind 4. Local binding checks class existence only.
+422280			identified	422280: Array copy checker validates both operands and calls 4287E0 for compatibility.
+422320			identified	422320: 420040 expression dispatch maps subtype +24 values 1,2,3 to +34 type codes 2,3,4; otherwise zero.
+422360	LocalScript:Translation::Bind	script	partial	422360: Resolves variables with 4244F0/423D10, reports unknown names or nonstatic class. Local binding searches members and classes only.
+422510	LocalScript:Translation::Bind	script	partial	422510: Checks inherited, missing and ambiguous calls via symbol lookup; local binding checks method names, not overload resolution.
+422c40			identified	422C40: Cast predicate for 4220B0 consults 5DD220 and tries class relationship checks via 423C30 in both directions.
+422d70			identified	422D70: Call check 422510 builds replacement nodes via 424BF0, copying links and source metadata.
+422e40	LocalScript:Parser::Expression	script	partial	422E40: Reports me invalid in static through 424CD0 and performs 4244F0 lookup. Local check uses class flags.
+422e90	LocalScript:Parser::Expression LocalScript:Translation::Bind	script	partial	422E90: Checks new type, unnamed object, array extent and class eligibility. Local checks do not type arbitrary extents.
+422fd0	LocalScript:Translation::Bind	script	partial	422FD0: Checks conversion table at 5DD220 and class derivation via 423C30. Local cast diagnostics only cover unresolved classes.
+4230d0			identified	4230D0: GSSymbol slot 5 default returns false and pops one argument, unlike class/table unlink overrides.
+4230e0			identified	4230E0: GSSymbol slot 0 restores 5F4220 and conditionally deletes on flag bit zero.
+423110			identified	423110: Symbol slot 1 walks the name at +8, multiplying the accumulator by three and adding signed bytes until NUL.
+423140			identified	423140: Symbol slot 2 compares names at +8 case-insensitively when both kinds at +24 equal 1, otherwise bytewise.
+4231d0			identified	4231D0: GSDependentSymbol slot 3 formats a dependency name and two numeric checksum fields for 419170.
+423260 423340			identified	423260: Variable/function symbol slot 3 formats type and flags via 428030/4285B0, including optional object name, then logs via 419170.
+423420 424710			identified	423420: Class declaration 420A60 calls symbol factory 424710, which allocates from compiler storage and invokes 423420 to install GSClassSymbol vtable 5F424C.
+423570			identified	423570: GSClassSymbol slot 0 releases members at +44 and +30 through 41C1B0 then optionally deletes.
+4235b0			identified	4235B0: GSClassSymbol slot 3 formats class header, declaration flags and related names into 419170.
+423700			identified	423700: Recursive class traversal from 423E10 iterates via 43C540/419300 and recurses on related entries.
+423900			identified	423900: Class declaration 420A60 obtains name via 43C360 and appends an allocated pair to class list at +44.
+423960 423a10			identified	423960: Class lookup 423A10 probes via 423960 using temporary symbol and 43C4E0, then can recurse or consult 4244F0.
+423aa0			identified	423AA0: Call resolution 422510 collects kind 3 candidates matching name and arity, recursing through related classes with remaining capacity.
+423c30			identified	423C30: Object compatibility helper from 4216B0 and 422C40 invokes 423E10 and compares related class pointers.
+423d10			identified	423D10: Member resolution for 421CD0 and 422360 computes a short offset from symbol +C and class ancestry via 423C30.
+423e10	LocalScript:Translation::Resolve	script	partial	423E10: Recursively resolves classes; tests static/final flags 4/8 and reports missing or cyclic bases via 424D40. Local DFS does not build retail symbols.
+423f40 423f90			identified	423F40: GSClassSymbol slot 4 resets +30/+44, clears the table at +58 and calls 423F90 to dispose of it.
+423fe0 4249e0			identified	423FE0: GSClassSymbol/GSSymbolTable slot 5 checks owner at +2C, unlinks a found symbol via 43C4E0 and decrements count.
+424040 424460			identified	424040: Declaration insertion 424460 rejects existing owner, records scope depth and links +28; 424040 handles class owner and kind 2/3 numbering.
+4240b0			identified	4240B0: 419380 constructs GSSymbolTable with BlockMemory at +30 and FrameMemory at +5C.
+424160 424190			identified	424160: GSSymbolTable slot 0 invokes 424190, which calls 424360 and releases table and arena storage before optional delete.
+424250			identified	424250: 4195A0 resets symbol scope at +74/+80 and reinitializes allocator via 43C5A0 and 43C2B0.
+424360			identified	424360: GSSymbolTable slot 4 drains scope chains indexed by +74, invokes owner unlink at +14 and symbol reset at +10.
+4244f0			identified	4244F0: Compiler lookup builds GSSymbol key and probes class and table paths via 423A10/43C4E0 for declaration and use checks.
+4245c0 424660 424790			identified	4245C0: Compiler factories use 43C9A0 and install variable, function and dependent symbol vtables respectively for 421100, 420BD0 and 419790.
+424830			identified	424830: GSSymbolTable slot 3 logs Symbol Table via 419170 then iterates symbols calling virtual +C.
+4248a0 424970			identified	4248A0: 419790 resets class/function numbering through 4248A0; lookup 4244F0 invokes 424970 to assign missing indices via +19C/+1A0.
+424aa0 424b00 424b50			identified	424AA0: Translation storage in 419790 installs BlockMemory and FrameMemory vtables via 424AA0, resets through 424B50 and tears down through 424B00.
+424bf0			identified	424BF0: Parser 425BC0 and semantic checks allocate nodes via 43C9A0 and initialize +18/+20/+24/+28 with +34 default type 12.
+424c90			identified	424C90: Compiler diagnostic formatter invokes 542900 and passes its stack buffer to 419170.
+424cd0 424d40	LocalScript:Parser::Error	script	partial	424CD0: Both wrappers format file(line) : message through 424C90; first takes current file at +44, second receives a file from 423E10. Local errors throw instead of queueing.
+424db0			identified	424DB0: Lexer cleanup from 5B4A90 restores FlexLexer vtable 5F439C and returns.
+424dc0			identified	424DC0: FlexLexer slot 0 reinstalls 5F439C and conditionally deletes on flag bit zero.
+424de0	LocalScript:Scanner::Next	script	partial	424DE0: yyFlexLexer slot 5 walks scanner tables and calls 425770/425890/425940 on buffer paths; local scanner recognizes a subset.
+4255b0			identified	4255B0: 41A800 constructs yyFlexLexer, installs its vtable and allocates 0x10008 bytes.
+425630 425660			identified	425630: yyFlexLexer slot 0 calls 425660 to free scanner storage and restore FlexLexer vtable before optional delete.
+4256b0			identified	4256B0: yyFlexLexer slot 6 calls virtual buffer deletion at +C and updates output stream at +24.
+425700 425760			identified	425700: yyFlexLexer slots 7/8 use istream get on +20 and ostream write on +24 respectively.
+425770			identified	425770: 424DE0 refill path checks end-of-buffer state, caps read at 0x2000 and reports missed end or input failure.
+425890 425940			identified	425890: 424DE0 scanner helpers replay transitions and test a special transition respectively through tables at 5DF8F0 and 5DFF68.
+4259d0			identified	4259D0: yyFlexLexer slot 4 creates missing 0x4000 buffer via slot 2 then reinitializes through 425B30.
+425a20			identified	425A20: yyFlexLexer slot 1 loads buffer count at +30 and cursor from incoming buffer +8.
+425a80 425b30			identified	425A80: yyFlexLexer slot 2 allocates 0x28 descriptor, reports yy_create_buffer failure and calls 425B30 to initialize state.
+425af0			identified	425AF0: yyFlexLexer slot 3 detaches current buffer, frees owned data when +14 is set and frees descriptor.
+425b90			identified	425B90: yyFlexLexer slot 9 outputs message and newline via 4078D0/418A20 then passes status 2 to nonreturning import.
+425bc0	LocalScript:Parser::Parse	script	partial	425BC0: Parser called by 41A800 grows a stack with 0x2710 limit and reports parse error or overflow. Local recursive descent keeps stricter nesting limits.
+427950 427f90			identified	427950: 41CA00 constructs GSCFunction via 427950, initializes LineDebugInfo array and calls 427F90 to allocate 0x400 bytes.
+427a40 427a70			identified	427A40: GSCFunction slot 0 calls 427A70 to release storage including LineDebugInfo and conditionally deletes.
+427ff0			identified	427FF0: LineDebugInfo array slot 0 frees nonnull +8 storage and tests flag bit zero before deleting self.
+428030 4280d0			identified	428030: Type name lookup bounds type at 13; 4280D0 checks node type at +34 then tail-calls 428030. Used by return and cast diagnostics.
+428140			identified	428140: Operator name selector bounds index at 0x22 and supplies labels including isclass to 421A10.
+4282a0 4284e0			identified	4282A0: 422510 call diagnostics use string comparison and deletion in 4282A0 and extract argument substrings up to comma or closing parenthesis via 4284E0.
+4285b0			identified	4285B0: Formats declaration flags including public, native, static, final and thread for 423260/423340/4235B0.
+428770			identified	428770: Index and call checks 421F70/422020/422510 descend expression links and return +1C flags for selected node kinds, else zero.
+4287e0 428860			identified	4287E0: Type compatibility predicates for 422280 and 4216B0 check type codes 5/13 and compare names bytewise for objects.
+4288e0			identified	4288E0: Builds qualified signature using ::%s( and argument type names from 4280D0 for 41CA00.
+4289b0 428d40 428e20			identified	4289B0: 4195A0 calls 4289B0 to initialize working tables via 428E20/428D40; both allocate and clear 0x61 four-byte buckets.
+428a30 428dc0			identified	428A30: Compiler cleanup 428A30 clears list via 424A40 and invokes 428DC0 to delete bucket entries and their +4 allocations.
+428ab0 428b20			identified	428AB0: Label lookup 428B20 from 41CF60 probes +30 via 42B750; on miss 428AB0 allocates twelve bytes, registers a new ID and increments counter.
+428b80			identified	428B80: Label definition helper from 41D010/41D160 calls 43B130, rejects missing or already set records then writes flag +4 and position +8.
+428be0			identified	428BE0: Compiler records pending label use in a sixteen-byte payload containing ID, location, message and line; links twelve-byte list node.
+428c40			identified	428C40: Function pass 41CA00 resolves pending labels, reports unset records via 424CD0 with source line and returns error count.
+429210 437650 4c9fb0			identified	Register GS runtime object, string and tree method signatures. Not a source parser.
+42bb00 42c7f0	LocalScript:Validate	script	partial	GS link and class initialization beyond local syntax and dependency checks.
+42f320 43a890			identified	Null-checked ReleaseReference and adjusted string destruction through the IAT.
+43cb90 43cc00	ServiceTasks:ServiceTasks::Dispatch	services	partial	290 constructs its request at 4622fd and reads it at 462313. 43cc23 and 43cc6c decode two successive text fields. Only no-match is modeled.
+43cbe0 43d070			identified	TNI module preflight only: 4b3bd3 constructs a candidate result, 4b3be7 tests it via the null and +4 checks at 43cbe2/43cbe6, and 4b3bee branches on success. No provider offline.
+43cf70 43db10	ServiceTasks:ServiceTasks::Dispatch	services	partial	303 calls these service helpers in sequence at 462423/462435; 306 and 307 lookup helpers also call both. Only the unavailable-service branch is modeled.
+43d020 467820	ServiceTasks:ServiceTasks::Dispatch	services	partial	309 writes a count then calls 43d020 at 467885, advancing by 0x2c per record at 46788a. Four text writes precede 43d059. Offline returns an empty collection.
+43e090 478820 4d2160 4d3e00 4d48b0 4da520 4dc2f0 59bfd0			intentionally-different	Network or service boundary; no equivalent online path requested for the loopback daemon.
+43f1e0 43f260 43f3a0 468000	ServiceTasks:ServiceTasks::Dispatch	services	intentionally-different	Service-only path from RPCs 303, 304, 306-308, 310 or 311. Only offline dispatch is in scope.
+440380			identified	309 calls this temporary result cleanup at 4663bc. 440395 destroys each record, 44039a steps by 0x2c and 4403aa frees the buffer.
+441510	ServiceTasks:ServiceTasks::Dispatch	services	partial	303 reaches the update call at 46246a on the enabled path. The offline dispatch returns without starting that service.
+4419a0 4420e0	ServiceTasks:ServiceTasks::Dispatch	services	partial	306 and 307 call their respective lookup predicates at 462709 and 4627e9 after the text read. Only the miss response is modeled; service internals excluded.
+4438d0 443980 443ab0 443f50	IndexTables:ReadMap IndexTasks:Redirect	tables index_tasks writer	identified	
+443c30			identified	443C30: 44EF50 passes each map to this removal routine. Looks up target via 443700 under +10, erases via 443630, then inspects +04 and erases there as well.
+443da0	IndexWriter:Map	writer tables	partial	Preserves stored traversal order and sorts new keys rather than traversing stock buckets.
+4441f0	AssetState:Aliases	state	identified	4441F0: Starts a reverse lookup at map +10 via 443700, checks target words and inserts matching alias KUIDs via 4444A0 at 444275.
+4442c0	IndexTables:ReadMap	tables writer	identified	
+444470	IndexTasks:Redirect	index_tasks	identified	
+4444a0	IndexTables:Reader::Trailer	tables writer	partial	Listed KUID set insertion only.
+4445c0 444720 59c8c0	RpcServer:RpcServer::Validate common/Transport:Connection::SendNotice	rpc store	partial	Only validation with nonempty host diagnostics reaches notice 3 in the replacement.
+444840 4448b0 59cfc0 59d0d0			identified	Results log construction or cleanup.
+4448e0 48bf40	ArchiveTasks:ArchiveTasks::Dispatch ArchiveTasks:RunHost	archives	identified	
+444910	RpcServer:Dispatch	rpc archives	identified	RPC 190: locks manager +4, unlocks and returns the archive collection address +10h at 444930.
+444940	ArchiveTasks:ReadFileIndex	archives	identified	
+444c30	IndexWriter:Metadata	writer archives	partial	Stock filters rows by byte +2; C++ uses the collection and saved originals.
+444d90	AssetState:IsArchived	state filters	identified	444D90: Archive test called by 457280 acquires SingleLock, iterates archive entries and calls 48C2E0 for membership.
+444e60 445660 48bec0 48bf10 48bff0 48c010 48c030 48c050 48d040 48d360	ArchiveTasks:ArchiveTasks::Dispatch	archives	identified	
+444f10	ArchiveTasks:Find	archives	identified	
+444fe0	RpcServer:Dispatch	rpc archives	identified	RPC 191 normalizes both paths with ReplaceForwardSlashes, obtains each location at 44508f and tests IsEqual; miss returns zero.
+445120	ArchiveTasks:Cover	archives	identified	Cover 445200 calls this locked pass to test remaining KUIDs via 48c2e0 and erase hits via 445d30.
+445200	ArchiveTasks:Cover	archives	identified	
+445450	ArchiveTasks:OpenArchive	archives	identified	Open 445a70: read header, reuse handle via 444f10 or allocate 128h bytes, load via 48ce70, then check stream position before insertion.
+4458a0	IndexTables:Reader::Archives	tables archives	identified	
+445a70 44e730	ArchiveTasks:OpenArchive	archives	identified	
+445cd0			identified	Discard path in 445450 and 445660 destroys archive string +110h and invokes 470290 for member cleanup.
+445d30 48d1f0	ArchiveTasks:RemoveMember	archives	identified	
+445ed0			identified	Clone 4be090 compares author and asset words only; second load at 445eda, revision ignored.
+445ef0	AssetState:IsInstalled	state index	identified	
+445f20	AssetFilter:MatchName AssetIndex:Rank AssetIndex:CompareNames	filters store	identified	445F20: Compares terminated names by rank bytes from 627008 (4A6D4D exact-name path); also used for index ordering.
+445f90	LocalPackages:Inspect	packages script	identified	Recursive scan at 44608F includes nested source files.
+446140	LocalConfig:Metadata::List	config	partial	Region element conversion in 446380 uppercases, trims spaces, requires two characters at 4461b9 and calls table check 4b45f0; C++ List lacks this filter.
+446250	LocalConfig:Metadata::List	config	identified	446690 era normalization trims spaces, removes s/S at 4462d4..4462d9 and checks two- or four-digit forms.
+446380	LocalConfig:Metadata::List	config	partial	Region field at 448819: try available tags, format numbered keys and accumulate through 446140. The C++ numbered-tag loop lacks the stock table filter.
+446690	LocalConfig:Metadata::List	config	identified	Era field at 44883e: read numbered keys until empty, passing values to 446250.
+446840	LocalPackages:Walk	packages	identified	Size walker behind 4469d0 enumerates %s/* through Jet Find, accumulating leaf sizes and recursive totals. Keep C++ depth and reparse-point checks.
+4469d0	LocalPackages:Walk	packages	identified	Size extraction at 4489cb tries local path via 457390 first, then eligible original via 457470, and delegates summation to 446840.
+446bf0	InfoQueries:InfoQueries::ReadConfig	info	identified	Config load from 448fe0 tests +68h, +60h, +5Ch in that order and passes the selected path to 48ee70.
+446f90	AssetIndex:CompareNames	store filters	identified	446F90: Comparator passed at 447CAF chooses nonempty +54 else +50 on both records and calls rank comparator 445F20.
+446ff0 46aac0 46abc0	RpcServer:RpcServer::Tick AssetStore:AssetStore::MarkDirty	store scheduler	identified	Gather and coalesce the mask at 629094 before main-loop delivery.
+4470b0	AssetState:Aliases	state	identified	4470B0: Alias adapter adds 4C to ECX and tail-jumps to 4441F0; used by 4B41F0, 4BD6B0 and 4BD710.
+4471b0	LocalConfig:Metadata::Categories	config	identified	Category generation at 4487c3 reads config strings, maps class and kind via 4b4b70/4b6f40 and composes a token list via 4b4d40.
+4479d0	IndexTasks:RefreshLanguage	index_tasks	identified	4479D0: Checks config count via 578960, derives a name via 4B5740, assigns +50, refreshes search data via 458120.
+447ad0	AssetFilter:FilterAssets AssetFilter:Evaluate	filters	identified	447AD0: Locked +AC/+B0 cursor invokes filter slot +18 with resolve=0, tests >=1 via 4A6A80, advances and copies the candidate KUID.
+447c20	AssetIndex:AssetIndex::RefreshDisplayOrder	store filters	partial	447C20: Under index lock invokes qsort at 447CBA with four-byte pointers and comparator 446F90. Keep native pointer width; equal-name ordering can differ on x64.
+447d00	AssetState:DispatchAssetQuery	state	identified	447D00: Computes zero for null +AC or (+B0 minus +AC) shifted right two under the index lock.
+447d60	AssetStore:AssetStore::MarkDirty SaveScheduler:SaveScheduler::MarkDirty	scheduler store	identified	
+447ea0	AssetStore:AssetStore::Open AssetStore:AssetStore::Repair	store tasks	identified	
+447ef0 4b6190	AssetUpdates:AssetStore::Update AssetStore:AssetStore::Open	store	identified	
+448070 45a310 4b5f40	RpcServer:RpcServer::Process	rpc store	partial	Command 220: host state change and connection shutdown under registry locks.
+448100	IndexTasks:Mappings AssetState:IsObsolete	index_tasks state	partial	448100: 44F5A0 and 44EF50 call this under mapping changes: increments generation 6230B8 under the index lock and marks dirty 2. C++ clears saved validity selectively, not a global generation.
+448190	IndexTasks:IndexTasks::Dispatch	index_tasks	identified	448190: Checks the +B8/+BC sentinel, compares high halves signed and low halves unsigned at 448224..448232, keeps the maximum and marks dirty 9 for -1.
+448290	ServiceTasks:ApplyPatches	services	identified	448336 tests version before clearing and replacing index +c8 at 448342/44834a. Both paths set version zero at 448377.
+448450			identified	4b4199 target checks guard +8 and jumps to 5785f0 at 448457 only if populated.
+448460	IndexTasks:IndexTasks::Dispatch	index_tasks	identified	448460: RPC 134 locks via +40, calls 578960 on the +84 tree and returns its count.
+4484d0 4b6220	ServiceTasks:ChangeBuild ServiceTasks:SetWord	services	identified	250 passes ID and build to the asset index at 4b622f; product_build_%d goes to the +88 tree setter at 44854d.
+4485b0 4b6240	ServiceTasks:ChangeBuild	services	identified	251 forwards just the ID at 4b624a; 448622 selects index +88 and 448628 removes the formatted product_build_%d key.
+448690	LocalConfig:Metadata::Finish	config	identified	Config-to-record path rejects empty or mismatched KUID, derives category at 4487c3, region and era at 448819/44883e, size at 4489cb and build at 4489d7.
+448fe0	InfoQueries:InfoQueries::ReadConfig	info	identified	4b79e0 config accessor: tests cached state and a three-word key at 44906a..449081, delegates loading to 446bf0 and retains the result.
+4491b0 4b6650	ServiceTasks:ServiceTasks::Dispatch ServiceTasks:Patches	services	identified	255 jumps from 4b6655 to the numbered patch scan. 4492ac compares patch-from with patch-to; SETNZ and the branch at 449306 stop on inequality.
+449440 4b6660	ServiceTasks:MarkPrompted ServiceTasks:Patches	services	identified	256 jumps at 4b6665 to the patch scan; 4494f2 pushes true for the prompted setter at 449502, then 449573 checks the next numbered row.
+4495e0 4b6670	ServiceTasks:ServiceTasks::Dispatch ServiceTasks:Patches	services	identified	257 jumps at 4b6675 to the prompted scan. 4496a0 reads the flag and 4496ab inverts it with SETZ; 44971e checks the next patch key.
+449810 4b3290	RpcServer:Dispatch IndexTables:IndexTables::WriteSection	store rpc	identified	
+4498d0 4b3160	IndexTables:IndexTables::ReadWord	store tables	identified	
+449980	RpcServer:Dispatch IndexTasks:RefreshLanguage	rpc store index_tasks	identified	449980: Language read reached at 4B4A0B locks +D0, obtains the section under +CC via 5790A0, then reads a string via 579E20. C++ uses the settings view.
+449a30	IndexTables:IndexTables::ReadKUID IndexTasks:IndexTasks::Generate	store tables index_tasks	identified	449A30: 4B31F0 KUID setting read locks +D0, finds a section under +CC via 5790A0 and reads its value via 579980.
+449ae0	IndexTasks:NamedData	index_tasks	identified	449AE0: Formats the author and KUID via Setf/585330 and builds the %s#%d child key at 449BD9 before tree lookup.
+44a420	ServiceTasks:ServiceTasks::Dispatch		intentionally-different	Product mapping path below RPC 131-133; intentionally excluded.
+44ac20 44b260	IndexWriter:WriteIndex IndexWriter:IndexSnapshot::Capture	writer	intentionally-different	Batched snapshot rather than holding the reader lock for the whole write.
+44b6a0	AssetState:IsLocal AssetState:HasMissingDependencies AssetState:HasFaultyDependencies	state store	divergent	44B723-44B77C scans the whole vector and overwrites the selected KUID on each stale local record. C++ has no background selection.
+44b7c0	LocalPackages:LocalPackages::Step	packages	identified	Scan 4a1870 assembles indexed keys as local:%s, editing:%s or mount:path, skipping the edit prefix at 44b8ad.
+44b9b0 44c640 5bbda0 5c75e0	AssetIndex.h:AssetIndex AssetStore:AssetStore::Open AssetStore:AssetStore::Close	index store	identified	Global index lifetime versus store-owned state.
+44bc00	AssetStore:AssetStore::Close DependencyDatabase:DependencyDatabase::Close	store dependencies	identified	Clears index tables and calls the SQL close path.
+44bde0			identified	44BDE0: Mapping refresh collects config KUIDs via 4BF4C0 and consults 4A02A0, updates +4C and conditionally +68 via 444470, bumps generation at 44C45A. Not simply the RPC 47 pair setter.
+44c780	ServiceTasks:ApplyPatches ServiceTasks:Patches	services	identified	254 compares numbered patch rows by patch-from and patch-to, not prompted. 44ca4c compares the mapped value; 44caf9 checks for another row.
+44cc90	IndexReader:IndexStream IndexReader:Decode	index tables	identified	
+44d9a0	IndexReader:Candidate IndexReader:ReadIndex	index	identified	
+44db00	AssetUpdates:AssetStore::Update AssetStore:AssetStore::MarkDirty	store	partial	Settings changes can trigger subsystem-specific actions in addition to the dirty flag.
+44de90	AssetUpdates:AssetStore::Update IndexTasks:Section	store index_tasks	partial	44DE90: Section replacement under +D0 lock passes +CC tree to 57AFF0, releases the handle and calls 44DB00. Only offline update linked.
+44df20	AssetUpdates:AssetStore::Update IndexTasks:Section	store index_tasks	partial	44DF20: Section deletion checks 5789B0 first then calls 578FF0 and 44DB00 only for a hit. Only offline update linked.
+44df80	AssetUpdates:AssetStore::Update AssetUpdates:AssetStore::SetSetting	store tables	partial	44DF80: Reads a word via 579770 with SETZ fallback, updates via 57A9E0 on change, notifies 44DB00. Only offline write behavior linked.
+44e0c0	AssetUpdates:AssetStore::SetSetting	store rpc	partial	44E0C0: Reads a string via 579E20 and updates via 57B130 on change, then calls 44DB00. Only offline write behavior linked.
+44e220	AssetUpdates:AssetStore::SetKUID	store tables	partial	44E220: Reads with invalid default via 579980, compares the KUID words and writes via 57AB00 before 44DB00. Only offline write behavior linked.
+44e380	AssetIndex:AssetIndex::Find AssetIndex:AssetIndex::ResolveRecordKUID	index rpc store filters	partial	44E380: Lookup used by 44E520 obtains a guard via 456680, calls 455010, stores the record at +04 and releases a failed guard. C++ locks outside Find.
+44e480 44e6f0	AssetIndex:AssetIndex::Find AssetStore:AssetStore::Touch RpcServer:RpcServer::Process	index rpc store	partial	Stock lookup updates activity and returns a lock guard; C++ locks in callers.
+44e520	AssetFilter:FilterAssets AssetFilter:Evaluate	filters	partial	44E520: Scans via 447AD0; state 1 triggers locked lookup and slot +18 with resolve=1 at 44E617, state 2 appends. Stock checks 45A030 every thousand hits; C++ has no such poll.
+44ea30	IndexTasks:RefreshLanguage	index_tasks	identified	44EA30: 44F470 ordinal lookup uses +9C/+A0 to fetch a KUID or the invalid sentinel, then delegates to 44E380. C++ iterates records directly.
+44ef50			identified	44EF50: Collects aliases via 4441F0 and removes entries via 443C30 on both +68 and +4C, reprocesses records via 44BDE0 and bumps generation via 448100.
+44f0f0	AssetState:InvalidateDependencies	state index_tasks	partial	44F0F0: Callback passed at 44F20D and 44F32D checks +25 mask 44 and +26 bit 0 before conditional 4599C0, then releases the record guard. C++ clears dependency bits across the snapshot.
+44f190	AssetState:InvalidateDependencies	state index_tasks	partial	44F190: Single-root invalidation obtains reverse edges via 46EA60 and schedules 44F0F0 through 456730 per result. C++ clears all cached dependency results instead.
+44f2b0	AssetState:InvalidateDependencies	state index_tasks	partial	44F2B0: Multi-root invalidation obtains reverse edges via 46EB50 then schedules 44F0F0 through 456730. C++ invalidates the snapshot without callbacks.
+44f470	IndexTasks:RefreshLanguage	index_tasks	identified	44F470: Loops over 447D00 count via 44EA30, checks three installation fields, refreshes names via 4479D0 then sorts via 447C20 and marks dirty 1.
+44f5a0	IndexTasks:Mappings	index_tasks	partial	Final side effects not fully traced.
+44f660 478560			identified	State-change accumulation from a service response; 44F660 counts changes before dirtying the index.
+44fb90	LocalPackages:LocalPackages::Refresh	packages	identified	Edit/delete reconciliation checks original, local and draft paths in turn, clears missing entries via 457e40/457a80/457790, then reloads config with 446bf0.
+450090	AssetState:InvalidateDependencies	state packages	partial	4502B5 updates index references during repair rather than only invalidating cached dependency results.
+450360 44eaf0	LocalPackages:LocalPackages::Refresh AssetStore:AssetStore::Repair	packages store	partial	Storage merge and duplicate resolution with repair reports differ from local folder refresh.
+450a50	DownloadQueue:ApplyListing	downloads	partial	Listing merge looks up assets at 450cc7/450d13, clears or sets bit 0x20 at +24 (450cd4/450d59) and calls the wider merge at 451105. Offline applies metadata without replacing installed names.
+452150	DownloadQueue:ReadListing DownloadQueue:ApplyListing	downloads	partial	ParseAssetIndexGZIP opens at 452183, reads at 452225/45226d and passes the result to 450a50 at 45233a. Keep the offline decompressed-size and complete-stream checks.
+4523c0 451550	LocalPackages:LocalPackages::Step PackageTasks:InstallPackage	packages tasks	partial	Base and builtin archive discovery and per-record package parsing. C++ scans local folders and imports user packages.
+452e70			identified	Scan 452ee0 and repair 4a29a0 allocate a 110h-byte scan object and pass five arguments to 456ce0 if allocation succeeds.
+452ee0	LocalPackages:LocalPackages::Step	packages	identified	Discovery 453400 enumerates %s/* with either direct or mounted Find::Open, advances with Find::Next and dispatches a scan object via 452e70.
+453240	LocalPackages:LocalPackages::Step	packages	identified	Scan path from 4a1870 acquires context via 4a4e50 and enumerates mounted children, delegating each selected path to 452ee0.
+453400	LocalPackages:LocalPackages::Step	packages	identified	
+453e70	common/Stream:TStream::Read RpcServer:RpcServer::Process	stream rpc	identified	One-byte buffered read and default on short input, including RPC 270 at 46228E.
+453ef0	DependencyDatabase:Unpack common/KUID:TStream::ReadKUID IndexTasks:IndexTasks::Dispatch	dependencies stream index_tasks	partial	453EF0: RPC 244 and 482E10 KUID builder stores asset and author, selects revision 127 for a negative author or 0 otherwise, replaces invalid high bits with sentinel 627234. Keep C++ author limits.
+454030 454070 454c90			identified	RPC 43/44/45/66 tree node allocation and removal; sentinel byte at +19, stride 1C.
+454320	common/Stream:TStream::Write	stream rpc	identified	One-byte normalized boolean.
+454490			identified	Allocate 18h bytes and initialize three tree links and node flags.
+455010	AssetIndex:AssetIndex::Find	index rpc	identified	
+4550c0			identified	4550C0: Per-KUID guard constructor invoked by 456520 initializes synchronization via 578620, zeros count +24, copies KUID at +28 and empties callback storage +38..+40.
+455180	AssetState:IsListed	state filters	identified	455180: Locked listed-set lookup calls 454A20 on 628DF4 and returns whether the result differs from the end pointer 628DF8.
+4551e0	AssetState:IsLocal	state filters	identified	4551E0: Requires nonempty +60 or +68; bit 20 at +2C additionally requires 455180 membership.
+4554a0			identified	4554A0: Per-KUID guard teardown called at 4564F4 deletes storage at +38, zeros +38..+40 and invokes 578610.
+455520	AssetState:IsFaulty	state filters	divergent	455520: Local/listed check precedes +25 mask 80 and bit 3 read. Stale stock results invoke 4594B0 at 455556; C++ uses only valid cached results.
+456390			identified	456390: Per-KUID guard release decrements +24 for shared references; final release drains queued callbacks and retains up to eight spares or tears down via 4554A0.
+456520			identified	456520: Per-KUID guard lookup for 456680/456730 scans active pointers by all three words at +28, reuses a spare or allocates via 4550C0, then appends to the active array.
+456680			identified	456680: 44E380 acquisition path holds the manager lock around 456520 and increments +24, then tries 5788E0; failure rolls back via 456390.
+456730			identified	456730: 44F190/44F2B0 callback registration gets the KUID guard via 456520, increments +24, appends the callback in +38..+3C and releases via 456390.
+4567c0			identified	4567C0: AsyncCacheAssetFaultyStatus diagnostic at 4568D0; calls 4765B0, updates +25 fault and warning bits, notifies via 457270 and marks cache valid at 456915.
+456b80			identified	456B80: Path setup for the async fault-status operation: calls Path at 456BF7, 4541B0 at 456C0F and 4567C0 at 456CB9.
+456ce0			identified	Called by 452e70: retain mount name, construct embedded Path and choose direct processing via 4569a0 or a TCXCallback branch.
+456e40	AssetState:ResolvePrimary AssetState:Resolve	state	identified	456E40: Calls 4438D0 on index +4C, falls back to the original three KUID words when the result equals sentinel 627234.
+456eb0	AssetState:ResolveSecondary AssetState:Resolve	state	identified	456EB0: Returns an invalid input unchanged; otherwise calls 4438D0 on +68 at 456EF8 and falls back on invalid output.
+456f60	AssetState:IsModified	state filters	identified	456F60: Rejects empty +60/+5C/+68, then accepts nonempty +68 or clear mask C0 in +24.
+457200	AssetState:PrimaryMatchesSecondary	state filters	identified	457200: Resolves via 456E40; accepts the invalid sentinel immediately or compares all three words to the 456EB0 result.
+457270			identified	457270: Asset fault-status change adapter passes this to 44F190 at 457271; called by the cache updater at 456900.
+457280	AssetState:IsArchived	state filters	partial	457280: Calls 444D90 and combines its low bit with validity bit 10 into +24. C++ computes without writing the cache.
+4572b0	PackageTasks:Paths	tasks	identified	Edit path from 4b3f40: clear mount, test row +5Ch and append nonempty edit text to root returned by 4c4f00.
+457390	PackageTasks:Paths	tasks	identified	Local path from 4b3f40: clear mount, test row +68h and append nonempty local text to 4c4f00 root.
+457470	PackageTasks:Paths	tasks	identified	Original path from 4b3f40: retain row +64h mount via 401980 and assign its string path instead of joining a physical root.
+4574a0	AssetState:IsObsolete	state filters	partial	4574A0: Compares all three words against 456EB0 resolution, changes +26 bit 3 and stamps +28 from 6230B8. C++ does not write the generation.
+457510	LocalPackages:Walk	packages	identified	Refresh 4599c0: select local or mounted source and read its file token via 57f700 at 4575d6 or 457705.
+457790	LocalPackages:LocalPackages::Refresh	packages	identified	Draft clear from 457880 and 44fb90 empties row +5Ch and tests remaining original and local paths.
+457880	LocalPackages:LocalPackages::Refresh	packages	identified	Refresh 4a0a10 draft path setter for row +5Ch invokes 457790 on empty input, otherwise resolves through 4c6500.
+457a80	AssetRecord:ReadAssetRecord	index	partial	Base-package path reset is inline.
+457b80	LocalPackages:LocalPackages::Refresh	packages	identified	Refresh 4a0a10 local path setter for row +68h invokes 457a80 on empty input, otherwise resolves through 4c6500.
+457e40	LocalPackages:LocalPackages::Refresh	packages	identified	Original clear from 457f40 and 44fb90 releases +64h mount via 401980, empties +60h path and checks +68h.
+457f40	LocalPackages:LocalPackages::Refresh	packages	identified	Refresh 4a0a10 original path setter for row +60h invokes 457e40 on empty input, otherwise resolves through 4c6500.
+458120 4b5c30	AssetRecord:AssetRecord::BuildSearchText	index filters	divergent	Stock continues tokenizing after a vertical bar; C++ stops at the first one.
+458320	AssetRecord:ReadAssetRecord	index	identified	
+4588c0	IndexWriter:Record	writer index	identified	
+459030	AssetUpdates:AssetStore::Update	store	identified	459030: Under g_assetIndexLock assigns +4C and calls search refresh 458120 at 45908C.
+459170	AssetUpdates:AssetStore::Update	store	identified	459170: Under g_assetIndexLock assigns +54 and calls search refresh 458120 at 4591CC. C++ also schedules display reordering on effective name change.
+459210	AssetState:HasMissingDependencies AssetState:DependencyIssue	state filters	partial	459210: Sets +25 mask 04 and clears 02 before 4BBD90/4BB7C0 traversal; 4BD810 hits set 02 at 459301 and stock marks dirty. C++ uses per-query visits.
+459370	InfoQueries:BuiltinTree	info	partial	4bd240 builtin dependency test uses +26h cache bits, walks resolved dependencies through 4bf930 at 459421 and marks dirty at 459493. C++ tracks visits per query.
+4594b0	AssetState:IsFaulty AssetState:HasWarnings	state filters	divergent	4594B0: Synchronous stale-validation path from 455520/4B0B80 calls 4765B0 at 4595A4, updates fault and warning bits and calls 44F190. C++ state queries do not run validation.
+4596d0	AssetState:HasFaultyDependencies AssetState:DependencyIssue	state filters	partial	4596D0: Marks +25 valid 40, resolves forward edges, tests faults via 455520 and recurses at 4597E0; sets 20 at 45993E. C++ uses a worklist without cache writes.
+4599c0	LocalPackages:LocalPackages::Refresh	packages	identified	Reconciliation 44fb90 rebuilds metadata: 459b1e gathers index links, 459be0/459bf3 refresh dependencies and 459cc6 rebuilds search text.
+459e00	common/Stream:TStream::Read	stream	identified	Two cached words or an eight-byte read and fallback.
+459e70	Main:StartHost	rpc	identified	
+45a030 45a280	RpcServer:RpcServer::HostCall Main:Serve	rpc	identified	Command-host failure flag at 628EA9 and retirement of waiting connections.
+45a040 45a6a0 45a850 45aad0	RpcServer:RpcServer::HostCall	rpc store archives	identified	
+45a3b0	RpcServer:RpcServer::Tick	rpc	identified	
+45a5c0 45a990 45aa40	RpcServer:RpcServer::Process RpcServer:HostResult	rpc store	partial	Host registration and result handoff; C++ validates the diagnostic prefix at RPC 141.
+45ae80 45b410 46a720	ServiceTasks:ServiceTasks::Dispatch	services	partial	RPC 280/281 boundary; no claim about non-offline service internals.
+45b480			identified	RPC 21/70 info constructor: invalid KUID with revision 7Fh at 45b4aa, construct strings, mask packed flags at +1Ah and +34h.
+45b540			identified	Info cleanup used by 4bd240 and RPC 21/70 releases interned fields +30h/+2Ch and destroys embedded strings at 45b5b6 and 45b5e0..45b5f7.
+45b610 467740			identified	461850 status temporary lifetime: zeroes fields and initializes the string at +118 (45b643); cleanup destroys that string and releases +114 at 46775d/467771.
+45b670 4c48d0 4c4b80	Main:GameRoot Main:WinMain		partial	Module path and directory initialization; stock also creates directories.
+45b850	Main:WinMain AssetStore:AssetStore::Close	scheduler store	identified	Worker suspension and database close after host shutdown.
+45ca40	Main:Compile Main:Serve		partial	Sets shutdown on missing core libraries or a compilation failure.
+45caf0 45e6f0	Main:WinMain	store	partial	Startup and shutdown of engine services; offline replacement has no render kernel.
+45e610 471e00	RpcServer:RpcServer::Process common/Transport:Connection::SendNotice	rpc store	divergent	For two-way 270 with a true payload, stock broadcasts 0x200 before the reply; C++ replies first.
+461850	DownloadQueue:DownloadQueue::Request::Write	downloads	identified	230/232 status writer: 461895 snapshots the task, then emits a byte and three words (4618c8/4618f7/461926/461955) followed by strings at 461980/4619a2.
+4656d0	AssetState:HasMissingDependencies AssetState:HasFaultyDependencies AssetState:IsFaulty	state store	divergent	46575D/66/6F refresh missing, faulty dependencies and fault status for one selected row, then clear 628F2E at 46579F.
+465c40	Main:Serve RpcServer:RpcServer::Tick	store rpc	divergent	465D38 submits 4656D0 when neither 628F2E nor the repair pointer at 6291CC is set. No C++ counterpart in the loop.
+465cd0	Main:Serve RpcServer:RpcServer::Tick RpcServer:RpcServer::Stopping	rpc store	divergent	465D6B tests exactly one counted client while draining. C++ accepts zero as well.
+4664e0	Main:WinMain Main:Serve		identified	
+4677b0			identified	Accumulates the word at node +8 along linked entries.
+4677d0 4737b0	RpcServer:RpcServer::Process RpcServer:RpcServer::Tasks::Run	rpc store	identified	
+4677f0 4735a0 473810 4738f0 4741b0	common/Commands.h:FindCommand RpcServer:Dispatch	rpc	identified	Dynamic registry and callable ownership replaced by a static catalogue and dispatch.
+467910	AssetState:WriteList	state	identified	467910: RPCs 43/44/45/66 write a four-byte count then walk an ordered set and serialize each node +0C with 585D30.
+4679c0	ServiceTasks:ServiceTasks::Dispatch	services	partial	308 writes a four-byte count at 4679f4 then emits ordered string entries via 43f1e0 at 467a0e. Offline sends only a zero count.
+467a70	AssetState:DispatchAssetQuery AssetState:QuerySets	state	identified	467A70: RPC 44 input adapter reads a word count and loops through 585D00 then 403D40 at 467AF5/467B01. C++ streams IDs after frame validation.
+467b20 467b30 467fa0 4680c0			identified	Callable argument copy, storage, invocation or disposal; 465C99 packs the validation worker.
+467b90	AssetState:DispatchAssetQuery AssetState:QuerySets	state	identified	467B90: RPC 66 reads the count then 585D00 and set insertion 4444A0 per ID. C++ skips repeated alias groups while consuming the request.
+467f60	common/Commands.h:FindCommand RpcServer:Dispatch	rpc	identified	Assign manager 4677F0 and invoker 4677D0 to a handler wrapper.
+468280			identified	RPC 20/21/23: lock 629038h, compare shifted handle owner and all three KUID fields after 4682f1; forward (-1, argument) through 4b4190.
+468390			identified	RPC 20/21/23: locked counterpart to 468280, compares owner and KUID via 468401 then forwards (argument, -1) through 4b4190.
+4684a0 468590 468650 468700 4688e0 4b4210 4b48a0	PackageTasks:PackageTasks::Dispatch	tasks	identified	
+4694f0	DownloadQueue:DownloadQueue::Tick	downloads	partial	Task-change notifier scans the 629060-locked handle table, serializes the matching request at 4695e5 and sends notice 4 at 4695f2. Poll replies are not notifications.
+469690	DownloadQueue:DownloadQueue::Dispatch	downloads	partial	231 checks owner at 4696b7/4696bb, removes the handle at 469702 and passes the flag to 4d4810 at 469729. Offline erases only; no worker/file cancellation.
+469740	DownloadQueue:DownloadQueue::Disconnect	downloads	identified	Disconnect walks the handle map, checks the owner at +14 (46978a), releases its task at 4697a8 and erases at 4697fd.
+469880			identified	Daemon shutdown locks the 629054 request map and releases every task at 4698cc before erasing the corresponding entry at 469922.
+469960	DownloadQueue:DownloadQueue::Start	downloads	identified	230 allocates the low word via 57f100 at 469998, pairs it with the connection at 4699ba/4699be and stores the task through 4699cb.
+469a00	DownloadQueue:DownloadQueue::Dispatch	downloads	partial	232 compares the owner at 469a27/469a2b and reads the locked request slot at 469a60/469a65. Offline a miss fails without creating an entry.
+46a2a0	DownloadQueue:DownloadQueue::Start DownloadQueue:DownloadQueue::Dispatch	downloads	partial	Shared handle slot accessor for 469960 and 469a00: 46a2ac looks up the key and 46a2e9 can insert a null slot, returning +18 at 46a2f1. Offline reads do not insert.
+46ad00	AssetStore:AssetStore::MarkDirty	scheduler store	identified	Dirty notification 447d60: test global state bytes 623318h/623319h, derive paths via 4c4fb0 and 4c4ec0, test existence and invoke 57ff10/57fd80.
+46af50	AssetStore:AssetStore::Open IndexReader:LoadIndex	store index	partial	Recovery path called by 46dbb0 tries 44d9a0 and derives alternative filenames with SetExt, with 447ef0 and 447d60 on recovery branches. Preserve C++ rescue copies.
+46b3c0	SaveScheduler:SaveScheduler::Join	scheduler store	intentionally-different	One future instead of three worker handles and waits that pump callbacks.
+46b560	AssetStore:AssetStore::WriteTemp AssetStore:AssetStore::Publish AssetStore:AssetStore::Rotate	store scheduler writer	intentionally-different	Snapshot publication and recovery use separate stages.
+46b810	SaveScheduler:SaveScheduler::Start SaveScheduler:SaveScheduler::Write	scheduler	identified	
+46b820	SaveScheduler:SaveScheduler::Start	scheduler	identified	
+46b910	SaveScheduler:SaveScheduler::Flush	scheduler store	identified	On shutdown, test IPC ownership, launch a dirty writer and wait.
+46b950	SaveScheduler:SaveScheduler::Tick	scheduler	identified	Dirty bit zero selects 15 rather than 120 seconds.
+46b970	SaveScheduler:SaveScheduler::Tick	scheduler	identified	
+46ba90	LocalPackages:LocalPackages::Edit	packages	identified	Edit opener 4bbf60: resolve editing directory via 4c5470, cap proposed name at 40 bytes at 46bb5d, use edit prefix fallback, mkdir and dirty index.
+46bc90	LocalPackages:PackageName	packages	identified	Local directory helper called by 46c300: fold author XOR asset by shifts 16 and 8 at 46bd32..46bd3c; revision does not choose the bucket.
+46bdd0	PackageTasks:PackageTasks::ValidationPath	packages tasks	partial	Resolve a record through 44E6F0 and select a package path through 4572B0/457390/457470.
+46c240	SaveScheduler:SaveScheduler::Flush	scheduler store	identified	
+46c300	LocalPackages:LocalPackages::Publish	packages	identified	Commit 4b8da0 calls local path creation: 46bc90 chooses folder, unexpected files trigger diagnostics, successful path updates row and calls 447d60.
+46ca80	LocalPackages:LocalPackages::Edit PackageTasks:Clone LocalPackages:LocalPackages::Publish	packages tasks	partial	Edit, clone and commit directory transfer acquires both mounts, enumerates via 4888f0 and extracts via 4864e0. C++ stages filesystem copies, not the same stock transfer pipeline.
+46d800	IndexReader:LoadIndex AssetStore:AssetStore::Open	index store	identified	
+46dbb0	AssetStore:AssetStore::Open IndexReader:LoadIndex	store index	identified	
+46dc70 46de90	AssetStore:AssetStore::Open common/Transport:Listener::Start	store transport	partial	Stock starts the database thread after IPC initialization; C++ opens synchronously.
+46e4d0	IndexTables:Reader::Dependencies	tables	identified	
+46e730 48d6d0 49ac50 49d150	IndexWriter:Metadata	writer tables	identified	
+46e7f0	AssetState:QuerySets	state	identified	46E7F0: Forward existence probe calls 474AF0 at 46E862, tests for a nonempty result with SETNZ and discards the temporary set.
+46e8c0	AssetState:QuerySets	state	identified	46E8C0: Reverse existence probe collects aliases via 4BD6B0 and calls 475100 at 46E96D with a temporary result set.
+46ea60	AssetState:QuerySets	state	identified	46EA60: Resolves each group via 4BD6B0 and passes aliases to 475100 at 46EB05 for the reverse union.
+46eb50			identified	46EB50: Reverse batch helper for 44F2B0 constructs the alias union at 46EBA5 via 4BD710 then passes it to 475100 with existence mode off.
+46ecf0	LocalPackages:LocalPackages::Refresh	packages	identified	Dependency refresh invoked at 459bf3 checks invalid KUID, accumulates entries, invokes 474780 at 46ed95 then releases intermediate entries.
+46ee40	AssetState:ForwardList	state	identified	46EE40: Builds a per-parent set using 474AF0 at 46EECF, passes the result to 4BBEF0, then releases the set.
+46ef80	DownloadQueue:DownloadQueue::Dispatch	downloads	partial	235 skips an already active manifest (46ef80); otherwise sets refresh at 46ef8e, clears the delay and resets retries at 46ef9b. Offline has no active transport.
+46efb0	DownloadQueue:DownloadQueue::Tick	downloads	partial	Manifest start adds 0x5460 seconds to the saved timestamp at 46efe5, then passes flag 2 at 46f093 to bypass cache on a stale request. Offline leaves it pending.
+46f120 4d0bc0 4d0c00			identified	Virtual lock around a state read; receiver field offset +8 or +148.
+46f160			identified	Station stop releases manifest and listing through 4d4810 at 46f1b5/46f1d3 and zeroes task pointers 6290d0 and 6290d4. No live tasks offline.
+46f220 4b5d40	DownloadQueue:DownloadQueue::Dispatch	downloads	partial	236 jumps to the station predicate at 4b5d45. It checks pending refresh, both active task pointers and the list at 46f220..46f245. Offline tests pending and list only.
+46f250			identified	Station cleanup calls stop at 46f253, frees the queued blocks and clears 629100 and the station +14 flag at 46f28d/46f298.
+46f2a0			identified	Station object teardown calls 46f250 at 46f2c5 and destroys the embedded critical section at 46f2d5.
+46f2f0	DownloadQueue:DownloadQueue::Dispatch	downloads	partial	Status refresh boundary: 46f609 calls the same pair setter as index loading. Only clearing local status is modeled; ticket processing excluded.
+46f650	IndexWriter:Metadata	writer	divergent	Stock always writes download format 3.
+46f7c0			identified	Manifest parser updates the timestamp at 46f8bd/46f8c2 and cursor at 46f8f6. It walks files (46f95c), searches for each URL at 46fa25 and appends missing ones at 46fa38. No live manifest ingestion offline.
+46fb10	DownloadQueue:DownloadQueue::Tick	downloads	partial	Station idle handles manifest and listing separately. 46fd02 parses the listing, 46fd25 removes success, 46fd83 compares retries to 3 and 46fd90 resets on exhaustion. No live retry offline.
+46feb0	IndexTables:Reader::Trailer	tables writer	divergent	Stock resets future timestamps and assigns name 0 for download formats 1 and 2.
+4700b0 4700e0			identified	Station thread constructor passes 4700b0 at 47016d. Its loop calls 46fb10 at 4700c4 then delays 500 ms at 4700c9. Offline uses the daemon tick instead of this worker.
+4701b0	DownloadQueue:DownloadQueue::Tick	downloads	partial	Reset clears both timestamp words at 4701e4/4701ea, refresh and retries at 4701f0/4701f6 and queue at 47022d. Offline keeps local reset but not the optional worker restart at 470242.
+470250			identified	Startup path from 45e6f0: if no active request it schedules refresh at 47025b and resets retries at 470268; 47027b can tail-call the station worker creator.
+4702d0			identified	Block constructor used by the manifest and trailer URL queues. 4702e2 initializes 13 slots at stride 0x424 (4702e7/4702f0) then 4702f4 zeroes the count.
+470300 4703d0			identified	46f7c0 uses these for unique listing URLs. 4703ea compares, 4703fc advances 0x424 bytes, and on a miss 4703ad sets up a 0x109-dword copy to the queue.
+470440	IndexTables:Reader::Trailer	downloads	identified	46feb0 trailer reader uses this insertion helper: 470481/4704df initialize URL blocks and 470509 sets up a 0x109-dword copy. The port retains the listing names directly.
+470530	DownloadQueue:DownloadQueue::Tick	downloads	identified	After a successful listing parse 46fd25 removes the queued URL. 47057a computes the byte count at 0x424 per entry, 470589 shifts remaining records, 47060b can free an empty block.
+470780	DownloadQueue:DownloadQueue::Dispatch	downloads	partial	135 calls this pair query at 460ac0 before returning a flag and word. Only inactive-session results are modeled; live service excluded.
+4708e0 47d030 4423f0			intentionally-different	Remote update and telemetry paths outside offline scope.
+470e90 471090 472ca0 472d00 473610 473630 473770 4e20b0			identified	Ordered-container node traversal, allocation and removal; not handler entry points.
+4710f0	DownloadQueue:DownloadQueue::Dispatch	downloads	partial	150 compares connection and transaction at 47113a/47113f. A match stores the reply and signals at 4711cb; the port only logs the unmatched case at 47118d.
+4711e0			identified	472540 disconnect cleanup: 471233 compares the prompt owner, 47123a stores reply 4 and 471248 signals the waiter. No pending prompts offline.
+4712c0			identified	TADPromptRemote virtual request resets the event at 471346, sends notice 2 at 471414 and returns the reply field at 47145f. No outbound prompts offline.
+4714c0			identified	RPC 39/40 construct TADPromptRemote: initialize tree via 470dd0, set parameters and initialize WEvent at 47152d.
+471550 471610	RpcServer:RpcServer::Serve	rpc	identified	Insert and remove connection-map nodes; session list in C++.
+471a50 471a90			identified	TADPrompt base teardown restores vtable 5cd3b8 and clears its tree via 471990 at 471a69/471aac. The deleting variant can free the object at 471ad1.
+471af0 471b80			identified	TADPromptRemote deleting wrapper calls 471af0 at 471b83; 471b1f tears down the sync object and 471b25 restores the base prompt vtable.
+471bb0	RpcServer:RpcServer::Ready	rpc	identified	Registration gate opens at 467638.
+471bc0	RpcServer:RpcServer::HasClients	rpc store	identified	
+471bd0	RpcServer:RpcServer::Stopping	rpc store	identified	Raw counted-client value, not total connections.
+471be0	common/Transport:Send	transport	identified	
+471c10	common/Transport:Receive	transport	identified	
+471c60 471f10	common/Transport:Connection::SendNotice	transport rpc	identified	
+472010			identified	Prompt owner check: 471302 passes the connection field; 47202b selects lock 629164, 47203a walks the connection registry and 472053 compares +30. No pending-prompt check offline.
+4720f0	common/Transport:Connection::SendReply	transport rpc	identified	
+4722d0	common/Transport:Connection::Shutdown RpcServer:RpcServer::Process RpcServer:RpcServer::HostCall	rpc transport	identified	Close by connection ID on failure (4731C2) or host retirement (45A370).
+4723a0	RpcServer:RpcServer::Shutdown Main:Serve	rpc	partial	Stock waits for connection removal while pumping worker queues.
+472540	common/Transport:Listener::Accept RpcServer:RpcServer::Serve	transport rpc	identified	
+472930	RpcServer:RpcServer::Serve Main:AcceptClients	rpc store	identified	Allocate connection and handle a peer arriving while draining.
+472ad0 472c20	Main:AcceptClients common/Transport:Listener::Start common/Transport:Listener::Accept	transport rpc	identified	Listener thread, port publication, accept loop and shutdown.
+472d60	Main:Serve RpcServer:RpcServer::Serve	transport rpc	identified	
+472d70 472dd0 472e20	RpcServer:RpcServer::Session common/Transport:Connection::~Connection	rpc transport	identified	Connection thread and critical section lifetime.
+472e50 472eb0 472ee0 472f40			identified	Empty boost callable exception machinery, not a new RPC handler.
+472fb0 473040	RpcServer:Transaction	rpc	identified	
+4730c0	RpcServer:RpcServer::Process common/Commands.h:FindCommand	rpc	identified	
+473230 473880	RpcServer:RpcServer::RunWorker RpcServer:RpcServer::Process	rpc	identified	Claim from pending map; unlock before the transaction runs.
+4732f0 473410	RpcServer:RpcServer::Serve	rpc store	identified	
+4736b0	RpcServer:RpcServer::Serve	rpc	identified	Pending transaction insertion from 4734A2/4734CB.
+474340	DependencyDatabase:Schema	dependencies store	intentionally-different	C++ stops on failed migration and rolls back instead of continuing on a partially modified database.
+474680	DependencyDatabase:DependencyDatabase::Close DependencyDatabase:DependencyDatabase::Disconnect	dependencies store	identified	
+474780	DependencyDatabase:DependencyDatabase::Replace DependencyDatabase:WriteTwice	dependencies	identified	
+474af0	DependencyDatabase:DependencyDatabase::Forward	dependencies	identified	
+474cb0	DependencyDatabase:DependencyDatabase::Reverse	dependencies	identified	
+474e70	DependencyDatabase:DependencyDatabase::ReverseRange	dependencies	identified	
+475100	DependencyDatabase:DependencyDatabase::ReverseRanges AssetState:QuerySets	dependencies state	identified	
+4751f0	AssetStore:AssetStore::OpenSql DependencyDatabase:DependencyDatabase::Open DependencyDatabase:Schema	dependencies store	partial	Stock retries incompatible schemas and separately checks sticky preparation status.
+4759a0 475a40 58fbc0	DependencyDatabase:DependencyDatabase::Initialize DependencyDatabase:DependencyDatabase::ReplaceRows DependencyDatabase:DependencyDatabase::ReadRows	dependencies	partial	Fixed positions replace named binding maps.
+475be0 4a29a0	PackageTasks:PackageTasks::Tick AssetStore:AssetStore::Repair LocalPackages:LocalPackages::Step	tasks store packages	divergent	Levels 20 and 50 bypass scanning; phase and progress reporting differ.
+475cc0			identified	4b75a0 status predicate returns whether global 6291cch is nonzero at 475cc2.
+475cd0 475d00 475d40 475d70 4b75a0	PackageTasks:PackageTasks::Dispatch	tasks	partial	No separately published phase and progress fields.
+475e00 4b60a0 4b6170	PackageTasks:PackageTasks::Dispatch PackageTasks:PackageTasks::Repair	tasks	partial	Replacement keeps owner and level, not the user flag and remote log.
+475e80			identified	Repair 4a29a0 reads +30h or falls back to +24h at 475e87 when zero.
+476000	LocalConfig:TextureSource PackageTasks:Validate	config tasks	partial	Mount package via 4A4E50 and try binary or text configuration before validation.
+4765b0	RpcServer:RpcServer::Validate RpcServer:RpcServer::HostCall	rpc store	identified	
+476c20	RpcServer:RpcServer::Validate PackageTasks:PackageTasks::ValidationPath	store tasks	identified	
+477130 477340	ServiceTasks:ServiceTasks::Dispatch	services	partial	Separate service values for RPC 310 and 311. Only offline response and in-memory update are represented.
+477450	ServiceTasks:ServiceTasks::Dispatch	services	partial	310 fetches its own service string through 477130 at 47745f and writes it at 45e50f. Offline returns a non-null empty string.
+477470	DownloadQueue:DownloadQueue::Dispatch	downloads	partial	241 passes 1 and calls the service refresh at 45c7bc. Only the local empty-status outcome is represented; live service excluded.
+478470 478520	ServiceTasks:ServiceTasks::Dispatch	services	partial	308 prepares the result at 466473. 47854b calls the helper that copies from 6291f8 then clears the source tree at 4784d7. Offline has no pending events.
+479600	ServiceTasks:ServiceTasks::Dispatch	services	partial	305 passes the query flag at the service boundary 462671; 311 can tail-call the same service at 47a135. Offline returns no fresh response.
+47a120	ServiceTasks:ServiceTasks::Dispatch	services	partial	311 calls the submitted-value helper at 47a124 and can jump to refresh at 47a135. Offline remembers only the submitted string.
+47a140	ServiceTasks:ServiceTasks::Dispatch	services	partial	304 calls at 462563 after the three text reads; a four-byte result follows at 462591. Only the unavailable result is modeled; live service excluded.
+47d8d0 47dc10			identified	47DC10 passes optional text at +18 and returns the input or null according to the parser result.
+47ddd0			identified	Installers 491120 and 492c10 query option codes: 47dde5 tests 19, 47de06 reads a setting for 15 and 47de0c branches for 18.
+47e190	DownloadQueue:DownloadQueue::UploadCommand DownloadQueue:UploadLog	downloads	partial	57 log getter selects task +44 at 47e1c2 and calls 59c8c0 at 47e1cd while locked. Offline serializes local upload diagnostics only.
+47e200	DownloadQueue:DownloadQueue::UploadCommand	downloads	partial	57 progress getter returns 1 for a positive +40 result (47e24b), queries an active transfer at 47e264, otherwise selects 1 or 0 via +3c. Offline exposes only pending/done.
+47e2c0	DownloadQueue:DownloadQueue::UploadCommand	downloads	partial	57 result getter locks at +2c and returns the +40 word at 47e2eb, queried at 481027. Offline has no submitted result and emits zero.
+47e330 481300			identified	DLSUploadTask deleting wrapper calls 47e330 at 481303. It releases a transfer at 47e383, destroys the log at 47e3a6 and thread at 47e3cf.
+47e3f0	DownloadQueue:UploadError DownloadQueue:UploadLog	downloads	partial	Upload eligibility check looks up the asset at 47e450 and appends severity-3 diagnostics (47e601/47e60c). Includes obsolete, faulty and wrong-author branches at 47ebf5/47ed6a/47eedd. Offline models local errors.
+47f230	DownloadQueue:DownloadQueue::UploadCommand	downloads	identified	57 upload lookup scans task pointers and compares the ID at +20 at 47f242, advancing one pointer at 47f247. The port uses an ID-keyed map.
+47f260			identified	Upload reaper checks thread flag +10 at 47f2b2, calls virtual deletion at 47f2d7 and compacts retired pointers at 47f301. No asynchronous deletion offline.
+47f340 5c83c0			identified	5c83c0 selects upload manager 629290 and jumps to 47f340. Shutdown marks outstanding tasks at 47f3c2, invokes the reaper at 47f3ed and destroys the lock at 47f437.
+47f450 481330			identified	Upload manager lazy initialization tests 6292bc at 47f46a, calls 481330 at 47f485 to zero two list ranges, and registers shutdown at 47f48a.
+47f4b0	DownloadQueue:DownloadQueue::UploadCommand	downloads	partial	57 cancel compacts the active list at 47f524, sets +28 at 47f538 and enqueues the task for cleanup at 47f5b6/47f5b8. Offline erases the job immediately.
+47f600			identified	Worker exit at 480b48 calls this retirement helper. It checks cancellation at 47f61e and can move a pointer from active to retired storage at 47f671/47f6bc.
+47f6f0	DownloadQueue:DownloadQueue::Tick DownloadQueue:DownloadQueue::UploadCommand	downloads	partial	Upload worker validates each ID via 47f762 and advances by 12 at 47fa56. 4802f6 supplies the network failure diagnostic. Offline retains validation and failure reporting only.
+480b70	DownloadQueue:DownloadQueue::UploadCommand DownloadQueue:DownloadQueue::Tick	downloads	partial	DLSUploadTask constructor installs 47f6f0 as worker at 480b8e, copies the asset list at 480bb8, initializes the log at 480be7 and resumes at 480bf2. Offline jobs run on Tick.
+480c10	DownloadQueue:DownloadQueue::UploadCommand	downloads	partial	57 allocates daemon-wide IDs by incrementing 62928c at 480c63..480c72, then constructs a worker at 480c7b and stores it. Offline skips zero and occupied IDs and stores a passive job.
+480d00	DownloadQueue:DownloadQueue::UploadCommand	downloads	partial	57 subcommand dispatch creates at 480e3b, retires at 480f55, queries progress/result via 481011/481027 and serializes the log at 481041. Offline limits task and asset counts and never submits.
+481080			identified	Alternate upload entry point wraps its input in a temporary list and calls the same 480c10 task allocator as 57 at 4810bb. Not the RPC dispatch itself.
+481210	DownloadQueue:DownloadQueue::UploadCommand	downloads	divergent	57 reads at 480dc3 and prepends each KUID: 48129e shifts 12-byte entries right and 4812b8 writes the new first ID. 4811b3 copies that order; 47f762/47fa56 validate forward. Offline appends in input order.
+4815b0	PackageTasks:SameFiles	tasks	identified	Leaf comparison for 481b10 opens both files at 48160c/481688 and limits chunks to 1000h at 481729..481731.
+4818f0			identified	Difference writer in 481b10 opens a file at 481970 and writes a four-byte length or failure marker to the output stream.
+481ab0			identified	Called by 481b10: writes a four-byte field through virtual +10h before calling 4818f0 at 481af7.
+481b10	PackageTasks:SameFiles	tasks	identified	Revert comparator 482a30 walks a directory using Find::Open, recurses and delegates paired files to 4815b0.
+482a30	PackageTasks:SameFiles	tasks	identified	Revert 4b9dd0 opens both source contexts, calls 481b10 and requires both success and a zero difference flag.
+482bd0	PackageTasks:Clone AssetIndex:AssetIndex::RefreshGenerator IndexTasks:IndexTasks::Dispatch	tasks index_tasks	identified	482BD0: RPC 243 compares the three cached words at 623538 against invalid KUID 627234 and returns -2 or the author.
+482c00	AssetIndex:AssetIndex::RefreshGenerator IndexTasks:IndexTasks::Generate	index_tasks	identified	482C00: Generator reload used by 482EB0 obtains the stored base via 4B31F0 and copies its three words to 623538..623540.
+482ce0	AssetUpdates:AssetStore::SetKUID AssetIndex:AssetIndex::RefreshGenerator	index_tasks store	identified	482CE0: RPC 244/95 generator setter updates cached KUID 623538..623540 and calls 4B3210 for kuid-generator/base-kuid at 482DAC.
+482e10	IndexTasks:IndexTasks::Dispatch	index_tasks	identified	482E10: RPC 95 reads current author 623538 under index lock and builds a KUID via 453EF0 for setter 482CE0.
+482eb0	IndexTasks:IndexTasks::Generate	index_tasks	partial	482EB0: Loads or seeds the generator within 1..3FFFFFFF, increments the asset number, checks primary redirects and exact hits at 482FE1/483026, persists via 482CE0. Seed source differs.
+483090			identified	CDP diagnostics at 483b1b/483be9/483c29 zero the four-byte output then add the supplied message via PString::Add.
+4830e0			identified	At 48fc5f the installer reads the KUID field 629240h via 579980 with sentinel fallback at 4830f0.
+483150			identified	491120 and 493140 attach a package subtree under field 6292FCh via 57aff0 at 48315d.
+483350			identified	Package install 492550 reads the caller-selected text field via 579e20 at 48336f, assigns the interned result at 483382 and releases the temporary.
+4834e0			identified	491120 and 493140 read the shared package field 6292DCh via 579e20 at 4834f4.
+483500			identified	491120 and 493140 write the caller value to package field 6292DCh via 57b130 at 48350a.
+483520	PackageTasks:SafeName	tasks	partial	Traversal check in 4864e0: reject separators after empty or dots-only components (483530/483538). Keep the C++ single-component safety checks.
+483560	InfoQueries:PackageFile	info	identified	Extension whitelist called by 4864e0, 483d90 and 487c10 builds a Path at 48356c then chains IsExt tests.
+483880	InfoQueries:Files PackageTasks:SafeName	info tasks	partial	48388a..4838e0 excludes leading space/dot/tilde and applies a character whitelist; 4864e0 extraction and 487c10 packaging use it. Keep C++ device-name and path restrictions.
+483900	InfoQueries:Files	info	identified	Enumeration exclusion check called by 487c10 and 483d90: three comparisons via 407100 then dotted suffix tests at 48394f/48396a.
+4839f0			identified	Package preparation 493140 saves field 6292DCh via 4834e0 at 483a0e and restores it at 483a3a after 578bb0/57a7c0.
+483a80	PackageTasks:InstallCdp	tasks	identified	CDP entry validation for 492c10/492550 checks archive kind, paired counts and version; diagnostic exits at 483b1b, 483be9 and 483c29.
+483c70	PackageTasks:InstallCdp	tasks	identified	492c10 and 492550 obtain asset count: open 62932ch child with 5790a0, count via 578960 then release reference.
+483cf0			identified	491120 and 493140 set field 6292DCh to the fixed value 6292D4h via 57b130 at 483d22.
+483d70			identified	Installer 48fc2d retrieves the 6292FCh subtree via 5790a0 at 483d84, paired with setter 483150.
+483d90			identified	Commit 4b8da0 recursively checks directory entries with 483900 exclusions, 483880 name checks and 483560 extension tests.
+484600	PackageTasks:Extract	tasks	partial	4864e0 leaf path opens a Jet file, distinguishes reference and inline data and reports extraction failures via 483090. C++ does not follow reference entries.
+484fc0	InfoQueries:Package IndexTables:Acs::WriteTree	info tables	identified	4638CF writes the retained tree returned by 493140 through 5754E0.
+4850d0	PackageTasks:InstallCdp	tasks	identified	CDP import paths 492c10 and 492550 select an indexed child via 578d30 beneath 62932ch, transferring a retained reference.
+4852d0			identified	Dependency collection called at 459be0: enumerate named child groups and extract KUID values via 579980, with a traincar-specific branch.
+485e40			identified	Install preparation at 48fc90 copies a tree, strips fields including 6292FCh, 6292F4h and 6292DCh at 485e86..485e9e and processes dependencies via 4852d0.
+4864e0	PackageTasks:Extract	tasks	identified	Called at 4909f0: recursively extract directory entries, check names with 483880/483520, filter extensions with 483560 and dispatch files to 484600.
+486b20	InfoQueries:Files	info	identified	487c10 leaf writer opens a Jet file and reserves a four-byte prefix; 4873c3 passes size plus one as the compressed output limit.
+4877c0			identified	Called at 48fc47: read 6292F4h text, construct comparison value via 484f90/47ca70 and return interned identity equality.
+487c10	InfoQueries:Files	info	identified	Directory writer called from 4888f0 validates names via 483880, recurses through 4888f0 and passes permitted files to 486b20.
+4888f0	InfoQueries:Files	info	identified	Package 493140 and install 491120 compute remaining name space against 80h and invoke 487c10 while managing the mount reference.
+4889c0			identified	Upload package assembly called at 47f7a0 checks the KUID against the invalid sentinel, rejects it at 488a25, then tests for a duplicate at 488a51/488a84. Offline never assembles an upload package.
+488e50 4a4f00	InfoQueries:InfoQueries::~InfoQueries	info	partial	Substitutions are cached until query service destruction.
+488fd0 4a4e50	InfoQueries:InfoQueries::Directory	info	partial	Base, Data or named archive selection overlaps; guard lifetime differs.
+489210			identified	489210: Filter base teardown resets the vptr to TADFilterElement table 5CEDB0 and returns, as used in unwind paths including 5A7431.
+48b3d0			identified	Lookup from 48b4bd takes lock 629F4Ch, calls 48bde0 and returns null or the object from cursor +8.
+48b470			identified	Asset removal 4b8630 and compile 4a4fc0 test sentinel KUIDs, query 48b3d0, apply optional predicate and retain accepted object at 48b4e5.
+48b510			identified	Commit 4b8da0 takes cache lock at 48b537, searches via 48bde0 and removes a found entry via 48bd20 at 48b5ad.
+48b960			identified	Delete 4b8630 and compile cleanup 4a5400 look up a cache entry at 48b9cb, compare object identity before 48b510 at 48ba33 and drop the reference.
+48bd20 48bd50			identified	48BD50 tails to the unlink loop. Reset each node to a self-link and clear +8.
+48bde0			identified	Asset cache lookup behind 48b3d0 and 48b510 shifts second key word by five at 48bde5, combines all three and compares object +10h/+14h/+18h.
+48bee0	RpcServer:Dispatch	rpc archives	identified	
+48bf60	ArchiveTasks:Estimate	archives	identified	
+48c0e0 48c460	IndexTables:Reader::Archives IndexWriter:Archive	tables writer archives	divergent	Stock drops null KUID slots; the replacement reinserts their positions on save.
+48c2e0	RpcServer:Dispatch	rpc archives	identified	RPC 201: 48c2f0 calls member search 48d2e0 and tests its first result pointer for nonzero.
+48c310	ArchiveTasks:Membership	archives	identified	Archive removal 445660 and reload 48ce70: per-member lookup at 48c33d, AND row byte +24h with EFh and release member storage.
+48c3d0 48c430	ArchiveTasks:Total	archives	identified	
+48c7a0	ArchiveTasks:OpenArchive ArchiveTasks:ReadFileIndex	archives	partial	48C887 reads the archive version. Verify rejection and removal of invalid members separately.
+48ce70	ArchiveTasks:ReadFileIndex	archives	identified	Called by 445450: clears prior members via 48c310, reads KUIDs to invalid sentinel, inserts via 48d360 and looks up index rows.
+48d270	ArchiveTasks:Members	archives	identified	
+48d2e0	ArchiveTasks:ArchiveTasks::Dispatch	archives	identified	Member search behind 48c2e0 compares all three KUID words at 48d2f8..48d307 and returns a zero cursor on miss.
+48d6a0	IndexTasks:KuidData	index_tasks	identified	48D6A0: RPC 120 calls 4B29D0 and compares the node with the end sentinel, returning SETNZ.
+48d7c0	IndexTasks:KuidData	index_tasks	identified	48D7C0: RPC 121 lowercases the key, inserts a missing row at 48D897, tests modified state via 4BDB00 and rewrites the marker via 57AAE0.
+48d990	IndexTasks:KuidData	index_tasks	identified	48D990: RPC 122 lowercases the key, obtains modified state at 48DA16, inserts or updates asset data and marks dirty at 48DC0C.
+48dc50 49a8b0	IndexTables:Reader::Metadata	tables	identified	
+48e0b0	IndexTasks:KuidData	index_tasks	identified	48E0B0: RPC 123 calls 48EB30 then unconditionally tail-calls 447D60 with dirty mask 1.
+48ee70	InfoQueries:Config	info	identified	Config loader called by 446bf0 and commit 4b8da0 constructs candidate paths and tries 57b350 twice before releasing the mount.
+48f680	DownloadQueue:DownloadQueue::Dispatch	downloads	identified	160 and the index writer share the word getter: 48f680 loads [623604] into EAX.
+48f690	DownloadQueue:DownloadQueue::Dispatch	downloads	identified	161 and the index writer share the float getter: 48f690 loads [629f98] with FLD.
+48f6a0	DownloadQueue:DownloadQueue::Dispatch IndexTables:Reader::Trailer	downloads	identified	Index load and refresh share the status pair setter. 48f6a8 stores the float at 629f98, 48f6ae the word at 623604.
+48f6c0			identified	Directory transfer 46ca80 and import 491120 remove two interned package fields through 578ff0 at 48f70a and 48f75f.
+48f7a0	InfoQueries:Files	info	identified	493140 postprocesses nested children recursively via 48f7a0 and conditionally removes .texture entries through 578ff0 after a companion check.
+48fc00	PackageTasks:Install PackageTasks:InstallCdp	tasks	partial	Shared 491120/492c10 installer queries metadata at 48fc81, creates or opens a draft at 490102/49014a, extracts at 4909f0 and can revert at 490ca7 or commit at 490de0. C++ stages files before publication.
+491120	PackageTasks:Install	tasks packages	identified	
+491a70	PackageTasks:Build	tasks	identified	Per-asset package build opens edit at 491b03, reads config at 491c1a, selects paths via 4b3f40 and delegates directory transfer at 491fda.
+492550	PackageTasks:InstallPackage	tasks packages	identified	
+492c10	PackageTasks:InstallCdp	tasks packages	identified	
+493140	InfoQueries:Package	info	identified	
+493e50 494490	LocalConfig:LocalAsset::StageTextures LocalPackages:Walk	packages config	partial	Recursive package transfer and texture companion handling; 493E50 is used by 46CA80.
+494c80	PackageTasks:CompilePackage	tasks	identified	
+496170	PackageTasks:Build	tasks	identified	
+497e50 498570 4987a0			identified	Indirect cleanup callback with operation 1, then clear the callable fields.
+499d70	IndexTasks:IndexTasks::Dispatch	index_tasks	identified	499D70: Identifier formatting uses the repeated %02x pattern at 499DCE and Setf at 499DE4.
+499eb0	IndexTasks:IndexTasks::Dispatch	index_tasks	identified	499EB0: RPC 182 passes global object 629FC8 to identifier formatter 499D70 at 499EC4.
+499ed0	IndexTasks:IndexTasks::Dispatch	index_tasks	partial	499ED0: RPC 183 returns byte 629FC8 directly. C++ tests Source()!=None; equivalence of the two flags is not established.
+49d2f0	IndexTasks:IndexTasks::AuthorName	index_tasks	partial	49D2F0: RPCs 90/91 special-case -2 and test the builtin table starting at 7725, then look up the author at 49D40B. Only local lookup and formatted fallback linked.
+49d530	IndexTasks:AuthorId	index_tasks	partial	49D530: RPC 91 recognizes # via 49D59D and sscanf, otherwise lowercases and queries the name index at 49D65C, reading secondary ID +08. Only local path linked.
+49dc30 49ea90	IndexTables:Reader::Metadata	tables writer	divergent	Stock inserts lowercase author names; C++ preserves stored spelling.
+49e470	IndexTasks:IndexTasks::Dispatch	index_tasks	partial	49E470: RPC 94 local fallback loads the caller byte directly into AL at 49E5E0. C++ deliberately supports only this fallback.
+49fc50			identified	Per-row repair 4a2270 saves path pairs by retaining the mount node and constructing an AnsiString at +4.
+49fd80			identified	Repair 4a29a0: return false on failed indexed lookup, otherwise evaluate missing and faulty dependencies at 49fddf and 49fde8 then release guard.
+49fe10			identified	Repair 4a29a0 row callback looks up via 44ea30 and only on a hit passes guard and second argument to 451f10 at 49fe7d; returns hit status.
+49fec0			identified	Repair 4a29a0: iterate guarded records from zero via 44ea30, release each via 44e480 then invoke 4701b0(1) and 46ef80 at 49ff4a..49ff54.
+49ff70	LocalPackages:LocalPackages::Step	packages	identified	Repair 4a29a0 checks indexed paths at 4a0002..4a0012, reads config via 448fe0 then gathers and updates dependencies via 4852d0 and 46ecf0.
+4a0120			identified	Repair path 4a29a0 clears prior entries, loads favorites-list.txt via 57b350, checks and appends KUIDs at 4a01dc/4a01e9.
+4a02a0			identified	Repair 4a29a0 locks at 4a02c7, clears prior tree, reads obsoletes-list.txt and submits parsed pairs to 4a49a0.
+4a04e0			identified	Repair 4a29a0 enumerates indexed rows via 44ea30, checks keys against temporary storage at 4a0579 and invokes 450090 on the repeated-key path.
+4a08f0			identified	Repair 4a29a0 row pass looks up via 44ea30 at 4a092b, rebuilds links through 44bde0 and 44f2b0 then releases temporary storage.
+4a0a10	LocalPackages:LocalPackages::Refresh	packages	divergent	No base-only or builtin-only pass through existing records.
+4a1870 4a2960	LocalPackages:LocalPackages::Step	packages tasks	divergent	The discovery pass walks private folders, not the stock base and builtin archive list.
+4a2270	LocalPackages:LocalPackages::Step	packages	partial	Per-row repair compares levels 50/20/150 at 4a22df/4a22f5/4a2328, checks file token via 457510, reloads through 446bf0 and can drop invalid paths. C++ batches its own scan.
+4a2980	LocalPackages:LocalPackages::Step	packages	identified	Repair 4a29a0 four-argument adapter loads g_assetIndex at 4a2994 and calls 4a2270.
+4a4300			identified	After recording repair paths in 4a2270, destroys AnsiString +4 and releases the retained mount node.
+4a4fc0			identified	Compile path 4a5490: attempts load via 48b470 and emits distinct load failure and wrong-spec-type errors.
+4a5400			identified	Compile cleanup 4a5490 brackets 48b960 at 4a544b with protected increment and decrement on object +40h.
+4a5490	PackageTasks:Validate PackageTasks:PackageTasks::Dispatch	tasks	identified	
+4a5aa0			identified	4A5AA0: TADScript_TrainzBaseSpecFactory slot 1 invokes 48B1E0 before flag-controlled deletion.
+4a5ad0			identified	Compile check 4a4fc0 performs RTTI cast from KoolthingzSpec to TrainzBaseSpec and retains successful result at 4a5b05.
+4a5b50			identified	4A5B50: TADScript_TrainzBaseSpecFactory slot 0 allocates 0x78 bytes and calls 4C40A0 on success.
+4a5c10	AssetState:IsArchived	state filters	identified	4A5C10: Tests +24 mask 10, refreshes via 457280 when clear, then returns bit 3.
+4a5c30	AssetState:IsObsolete	state filters	partial	4A5C30: Tests full +28 generation against 6230B8 and refreshes via 4574A0 before reading +26 bit 3. C++ uses a nonzero saved byte.
+4a5c50	AssetFilter:FilterAssets	filters	identified	4A5C50: RPC 2 adapter loads g_assetIndex at 4A5C5A and forwards root and destination to 44E520.
+4a5ca0			identified	4A5CA0: Base filter comparison calls both +04 key methods and, if equal, both +08 value methods; compares interned pointers.
+4a5de0			identified	4A5DE0: Filter key-name slot +04. Group creates the literal group at 4A5DE8.
+4a5e30			identified	4A5E30: String filter constructor installs vptr 5CFE84, checks key zero and both quote bytes (4A5EBB/4A5ED6), and sets exact flag +0C.
+4a5f30			identified	4A5F30: Filter key-name slot +04. String dispatches keys 0..4 including category-list, era-list, keyword-list and region-list.
+4a6020			identified	4A6020: Filter value-text slot +08. String checks backslash, parentheses and space while building escaped text (4A608D..4A60F5).
+4a61b0			identified	4A61B0: Filter key-name slot +04. Bool switches through 0x17, including local, up-to-date and obsolete.
+4a6480			identified	4A6480: Filter value-text slot +08. Bool creates a fixed string from 5DCD6C; no per-instance value lookup.
+4a64b0			identified	4A64B0: Text-search builder 4A8920 calls this Int element constructor; stores key, bounds, 5D0068 vptr and flags +10/+11.
+4a64e0			identified	4A64E0: Filter key-name slot +04. Int selects local-rating, author, version or unknown.
+4a6570			identified	4A6570: Filter value-text slot +08. Int formats %d,%d at 4A65D3 with delimiters selected by +10/+11.
+4a6650			identified	4A6650: Timestamp constructor used by 4A8920 stores two word pairs, vptr 5D00B0 and endpoint bytes +18/+19.
+4a6690			identified	4A6690: Filter key-name slot +04. Timestamp selects installation-timestamp, modification-timestamp or unknown.
+4a6710			identified	4A6710: Filter value-text slot +08. Timestamp uses %d,%d at 4A6773 with delimiters selected by +18/+19.
+4a67b0	AssetFilter:InRange	filters	identified	4A67B0: Timestamp bounds comparator called by 4A71B0 compares both halves unsigned; +18/+19 independently allow equality.
+4a6810			identified	4A6810: Filter key-name slot +04. AssetID selects asset-id, profile-map or unknown.
+4a6890			identified	4A6890: Called from 4AB820: builds a search descriptor using 57D240/57C860 for localized text, storing parameters at +0C/+10 and flags at +14/+15.
+4a6950	AssetFilter:FilterAssets AssetFilter:Match	filters	identified	4A6950: 44E520 zeroes the match result through this one-word store before scanning.
+4a6a80	AssetFilter:FilterAssets AssetFilter:Match	filters	identified	4A6A80: 447AD0 uses signed SETGE at 4A6A8A to keep Deferred or Yes candidates (threshold 1).
+4a6aa0	AssetFilter:FilterAssets AssetFilter:Match	filters	identified	4A6AA0: 44E520 checks Deferred then Yes using the word equality SETZ at 4A6AAA.
+4a6b00	AssetFilter:Evaluate	filters	identified	4A6B00: Group slot +18 dispatches children at 4A6B4D, combines states 0/1/2 by +04 and tests inversion +05 at 4A6BBD.
+4a6c10	AssetFilter:Reader::Read	filters	identified	4A6C10: String reader stores key at +04, calls 585E60 for +08 and 453E70 for the flag at 4A6C71.
+4a6ca0	AssetFilter:MatchValue AssetFilter:Name AssetFilter:MatchName AssetFilter:MatchList	filters	identified	4A6CA0: String predicate selects +54 or +50 for name, calls 57F470 or 445F20, routes lists to 4B4E20 and keywords to 4B4ED0.
+4a6e40	AssetFilter:Reader::Read	filters	identified	4A6E40: Bool reader consumes just the key word into +04, using 5859E0 on a short buffer.
+4a6ec0	AssetFilter:Reader::Read	filters	identified	4A6EC0: Int reader consumes key and two words then reads endpoint bytes via 453E70 at 4A6F6B/4A6F78.
+4a6fd0	AssetFilter:MatchValue AssetFilter:InRange	filters	identified	4A6FD0: Int predicate tests endpoint flags +10/+11; scales build +14 via FMUL/FADD at 4A6FFE/4A7004 before integer comparison.
+4a7100	AssetFilter:Reader::Read	filters	identified	4A7100: Timestamp reader calls 459E00 for +08/+10 bounds and 453E70 twice for endpoint flags.
+4a71b0	AssetFilter:MatchValue	filters	identified	4A71B0: Timestamp predicate chooses +30 or nonzero +40 using installation fields, or +38 for key 1, then calls 4A67B0.
+4a7240			identified	4A7240: Child writer used by 4A72D0: writes zero for null or calls +0C for the tag, writes four bytes then dispatches +10.
+4a72d0			identified	4A72D0: Filter payload writer slot +10. Group writes two bytes and a child count, then 4A7240 per child.
+4a73b0			identified	4A73B0: Filter value-text slot +08. Group walks children and combines their +08 and +04 strings (4A7415/4A7425).
+4a75d0			identified	4A75D0: Group comparison dynamic-casts to TADFilterElementGroup, compares size and both flags, then child pairs via 4AFD60.
+4a7680			identified	4A7680: Filter payload writer slot +10. String writes the key, calls 586300 on +08 and writes one flag byte.
+4a7710			identified	4A7710: Filter payload writer slot +10. Bool writes a single four-byte field via stream +10 at 4A774C.
+4a7760			identified	4A7760: Filter payload writer slot +10. Int writes three words from +04/+08/+0C followed by endpoint bytes.
+4a7870			identified	4A7870: Filter payload writer slot +10. Timestamp writes key, two eight-byte bounds (4A78DF/4A7914) and endpoint bytes.
+4a7990			identified	4A7990: Filter payload writer slot +10. AssetID writes key and count then calls 585D30 for KUIDs in tree order.
+4a7a60			identified	4A7A60: Filter value-text slot +08. AssetID walks nodes in order, calling 585330 at 4A7AD0 to render each ID.
+4a7b80			identified	4A7B80: AssetID comparison checks key strings and counts then compares the three KUID words at +0C/+10/+14 in lockstep.
+4a7d10	AssetFilter:Reader::Read	filters	partial	4A7D10: AssetID reader consumes key and count, clears the tree, reads KUIDs via 585D00 and inserts via 4444A0. C++ bounds and sorts a vector.
+4a7e70	AssetFilter:MatchValue	filters	identified	4A7E70: AssetID predicate looks up record or linked ID (+18) via 454A20, mapping a hit to state 2.
+4a7ec0			identified	4A7EC0: Group teardown calls child destructors at 4A7F0C, frees the pointer array and restores base vptr.
+4a7f70	AssetFilter:Flag AssetFilter:Evaluate	filters	identified	4A7F70: Bool predicate checks keys through 23. Resolve flag gates 459210, 4596D0, 455520 and 4B0B80 at 4A827C..4A8344.
+4a85d0			identified	4A85D0: Appends one child pointer to a filter group, advancing the end by four or calling 4B0C10 when full.
+4a8620			identified	4A8620: AssetID list constructor installs vptr 5D0148, stores key at +04 and loops over 12-byte KUID entries inserting via 4444A0 at 4A869C. No direct caller in the export.
+4a86e0			identified	4A86E0: Group constructor installs vptr 5D0124, initializes the flags and child pointers, and optionally appends via 4A85D0.
+4a8750			identified	4A8750: 4AB0C0 uses this negating group wrapper; calls 4A86E0, sets +05 to one and appends the new group.
+4a8810			identified	4A8810: AssetID constructor installs 5D0148, creates an empty tree and inserts the initial KUID only if different from 627234.
+4a88c0			identified	4A88C0: 4A8920 AssetID constructor stores key and vptr 5D0148 then delegates set construction to 4B0E80.
+4a8920			identified	4A8920: Search-criteria builder switches on selector up to 0x18; compares localized category strings, resolves author via 4B5A20 and appends Bool/Int filters. Not the RPC 2 binary reader.
+4ab0c0			identified	4AB0C0: Builds a group of Bool, String and Int filters, calls 44E520 at 4AB3C3 then destroys the group. No direct caller in the export.
+4ab3f0	AssetFilter:Reader::Read	filters	identified	4AB3F0: Compares six type words (4AB409..4AB515), allocating a corresponding subclass; C++ switches on an inline tag.
+4ab5a0	AssetFilter:Reader::Read	filters	partial	4AB5A0: Reads a four-byte tag, calls factory 4AB3F0 and invokes payload slot +14 at 4AB61D. C++ checks byte budgets.
+4ab640	AssetFilter:Reader::Read	filters	partial	4AB640: Group reader consumes two flags, drops old children, reads count and recurses via 4AB5A0 at 4AB718. Keep C++ depth and total node limits.
+4ab820			identified	4AB820: Search description setup pairs field names with localized $srch labels via 29 calls to 4A6890, then populates option tables including regions via 4BCEF0 at 4ACCAC.
+4afcc0	AssetFilter:Tag	filters	identified	4AFCC0: Filter slot +0C returns 0x7374726e in EAX, the Text type word tested by 4AB3F0. C++ consumes the tag without a writer.
+4afcd0			identified	4AFCD0: String filter teardown releases cached string at 4AFD0B and restores base vptr at 4AFD18.
+4afd30	AssetFilter:Tag	filters	identified	4AFD30: Filter slot +0C returns 0x626f6f6c in EAX, the Boolean type word tested by 4AB3F0. C++ consumes the tag without a writer.
+4afd40	AssetFilter:Tag	filters	identified	4AFD40: Filter slot +0C returns 0x696e7465 in EAX, the Integer type word tested by 4AB3F0. C++ consumes the tag without a writer.
+4afd50	AssetFilter:Tag	filters	identified	4AFD50: Filter slot +0C returns 0x74696d65 in EAX, the Timestamp type word tested by 4AB3F0. C++ consumes the tag without a writer.
+4afd60			identified	4AFD60: Child equality adapter for 4A75D0: forwards through +1C at 4AFD72/4AFD8C and normalizes AL.
+4afda0			identified	4AFDA0: String deleting destructor calls 4AFCD0 then conditionally deletes this at 4AFDB4.
+4afdd0			identified	4AFDD0: Shared Bool/Int/Timestamp/base deleting destructor restores TADFilterElement vptr and tests flag bit 0 for Delete.
+4b0b80	AssetState:HasWarnings	state filters	divergent	4B0B80: Requires local and own-author or modified, then reads +25 bit 4. Stock calls 4594B0 on stale validation at 4B0BED; C++ does not.
+4b0c00	AssetFilter:Tag	filters	identified	4B0C00: Filter slot +0C returns 0x67727570 in EAX, the Group type word tested by 4AB3F0. C++ consumes the tag without a writer.
+4b0e50			identified	4B0E50: Group deleting destructor calls 4A7EC0 then tests bit 0 before Delete.
+4b0fd0	AssetFilter:Tag	filters	identified	4B0FD0: Filter slot +0C returns 0x61737374 in EAX, the AssetID type word tested by 4AB3F0. C++ consumes the tag without a writer.
+4b0fe0			identified	4B0FE0: AssetID teardown passes its tree to 454C90, frees storage and restores base vptr at 4B1040.
+4b1060			identified	4B1060: AssetID deleting destructor calls 4B0FE0 then tests bit 0 before Delete.
+4b1190			identified	4b60a0 task construction sets TADTask vtable and zeroes cancellation, active and thread fields at 4b119a..4b11a0.
+4b1240 4b1250 4b1430 4b1510	PackageTasks:PackageTasks::Tick PackageTasks:PackageTasks::Dispatch	tasks	partial	Task cancellation, waits, disk availability and progress control, not a dedicated Jet thread.
+4b1370			identified	Repair starter 4b60a0 disposes prior worker, clears +40h, sets +41h and links worker at +44h before Thread::Resume.
+4b13d0			identified	Thread target registered at 4b1496: check IsDone, invoke task virtual +20h through worker +24h, then clear task active byte at 4b140d.
+4b1490			identified	475e00 constructs TADTaskThread with entry 4b13d0 pushed at 4b1496 and the object as context.
+4b1540			identified	Transfer 46ca80 recursively enumerates paths via Find::Open/Next, calls itself on subdirectories and changes the extension in the leaf branch.
+4b1730	LocalConfig:LocalAsset::StageTextures RpcServer:RpcServer::HostCall	packages tasks	partial	46D405 delegates texture conversion to the command host during package transfer; local staging differs.
+4b1c10 4b2230	InfoQueries:Thumbnail SaveScheduler:SaveScheduler::Tick	info scheduler	partial	46BA6B calls thumbnail work during the save tick; a query-side cache lookup is not background processing.
+4b29d0	IndexTasks:KuidData	index_tasks	identified	4B29D0: RPCs 120..122 exact KUID lookup calls 48D420 then checks author, asset and revision at node +0C/+10/+14, returning end on miss.
+4b3180	AssetUpdates:AssetStore::Update AssetUpdates:AssetStore::SetSetting	store tables	partial	4B3180: RPC 105 forwards three arguments to g_assetIndex word setter 44DF80, then sets AL=1. C++ propagates mutation failure.
+4b31a0	RpcServer:Dispatch	rpc store	identified	Settings string lookup from command 102.
+4b31d0	AssetUpdates:AssetStore::SetSetting	store rpc	partial	4B31D0: RPC 103 forwards three arguments to g_assetIndex text setter 44E0C0, then sets AL=1. C++ propagates mutation failure.
+4b31f0	IndexTables:IndexTables::ReadKUID IndexTasks:IndexTasks::Generate	store tables index_tasks	identified	4B31F0: Generator reload at 482C64 passes output and key pair through this adapter to 449A30 on g_assetIndex.
+4b3210	AssetUpdates:AssetStore::SetKUID	store tables	partial	4B3210: RPC 107 forwards three arguments to g_assetIndex KUID setter 44E220, then sets AL=1. C++ propagates mutation failure.
+4b3310	AssetUpdates:AssetStore::Update IndexTasks:Section	store index_tasks	identified	4B3310: RPC 101 tests 578960 count; nonzero calls 44DE90, empty releases the tree then calls 44DF20.
+4b3390			identified	Build parser 4b35c0 scans space characters and deletes the leading run via AnsiString::Del.
+4b3400			identified	491f91 build selection lowercases the interned input at 4b3458 and searches an array for the resulting node.
+4b3500			identified	Build 496170 converts the first interned list element to AnsiString at 4b354e and formats further entries at 4b3586.
+4b35c0			identified	RPC 61 tokenizes a string, lowercases and trims fields at 4b366c/4b37fa, compares special tokens and appends interned entries via 40cd00.
+4b3860			identified	Build 496170 and 498a40 copy the parsed string list by zeroing three fields and appending one entry per 4b38bb call.
+4b3930 4b39e0			identified	280 constructs a TNIContext at 4b39e3, stores 0x172 at +8 and at 4b39f7 installs 4b3930, a bare RET callback. No provider offline.
+4b3a10			identified	280 graphics reference helper: under the 62a570 lock, 4b3a50 calls TNIAllocGraphics for an empty slot and 4b3a44/4b3a59 call TNIReference.
+4b3a90			identified	RPC 280 accessor calls 4b3a10 at 4b3a93, then returns context field +24 at 4b3a98.
+4b3aa0			identified	TNI context cleanup under lock 62a570 releases +24 and +20 with TNIRelease at 4b3abb and 4b3acb. No such context offline.
+4b3af0	ServiceTasks:ServiceTasks::Dispatch	services	partial	280 calls the module loader at 46a5ae; 4b3c89 supplies the TNIEntryPoint name. Only the no-provider response is implemented; no native module is loaded.
+4b3e00			identified	Jet::DynamicLibrary cleanup used by the TNI loader: closes a present library at 4b3e11 and can free its wrapper at 4b3e22. No library lifetime offline.
+4b3e60			identified	Null edit reference initializer used by 4684a0 zeroes the pointer and byte +4 at 4b3e68.
+4b3e90			identified	RPC 30/32..35 edit reference copy copies byte +4, then increments non-null pointee count at 4b3ea6.
+4b3eb0			identified	468590 edit reference check compares pointee addresses at 4b3eb8, not KUIDs.
+4b3ed0			identified	RPC 30/35 edit validity check requires both the shared pointer and record +8 at 4b3ed6.
+4b3ef0			identified	RPC 35 and 468280/468390: return three KUID words from record +8 or the 627234h sentinel for an empty edit.
+4b3f40	PackageTasks:PackageTasks::ValidationPath PackageTasks:Paths	tasks packages	identified	
+4b4150			identified	Commit 4b8da0 and revert 4b9dd0: zero output for empty edit or copy embedded guard via 4483e0 at 4b4177.
+4b4190			identified	Handle lookup 4684a0 and release 468700: null guard, then tail jump at 4b4199 with shared object +4 and two arguments.
+4b41f0	AssetState:Aliases	state	identified	4B41F0: RPC 43 passes input and output directly to 4470B0, then sets AL=1; no preliminary resolution.
+4b4480			identified	4B4480: Reverse region lookup used by 4BF180 compares a packed two-byte code with 623D50 entries and returns the paired string at 623D54 or fallback 62A5DC.
+4b4500			identified	4B4500: Region name to code: compares up to 108h names at 623D54, formats the low two code bytes at 4B45A3. Used at 4AAED3 and 4461DF.
+4b45f0			identified	4461c9 region validator packs the first two bytes and scans eight-byte entries at 623d50h up to offset 840h.
+4b4630	AssetState:DispatchAssetQuery	state	identified	4B4630: RPC 72 sets ECX to g_assetIndex then jumps to 447D00 for record count.
+4b4640	AssetUpdates:AssetStore::Update	store	identified	4B4640: RPC 50 uses NEG/SBB, AND 6 and ADD FF to store 5 or FF at +2E, then marks dirty 1.
+4b46c0	AssetUpdates:AssetStore::Update	store	identified	4B46C0: RPC 51 merges the normalized input low bit into +24 via XOR/AND 1/XOR at 4B4701..4B470A and marks dirty 2.
+4b4740	InfoQueries:Thumbnail	info	partial	4B4740: Called only by 4BA540: probes the candidate at 4B4792 and retries texture as texture.txt via SetExt and 580430 at 4B4842. Keep C++ path validation.
+4b4920	AssetUpdates:AssetStore::Update	store	identified	4B4920: RPC 52 looks up the row, assigns its +48 string at 4B4967 and marks dirty 2 on a hit.
+4b49a0	IndexTasks:RefreshLanguage	index_tasks	partial	4B49A0: RPC 73 looks up internet/language, handles an empty value, calls 47C450 then refreshes index via 44F470. Only record refresh linked.
+4b4af0	AssetUpdates:AssetStore::Update	store	identified	4B4AF0: RPC 55 checks byte against 5 at 4B4B32 before storing +2E and marking dirty 2.
+4b4b70	LocalConfig:Metadata::Categories	config	identified	447269 table lookup compares input strings against triples at 624778h and returns a category string or empty.
+4b4c10	AssetRecord:HasToken	index filters	identified	
+4b4cc0 4c0990	AssetRecord:AssetRecord::BuildSearchText	index filters	identified	
+4b4d40			identified	Category builder 4471b0 invokes this at 44781c, 447863 and 4478ae: walk semicolon-delimited tokens, check membership with 4b4c10 before appending via 4c0990.
+4b4e20	AssetFilter:MatchList AssetRecord:AssetRecord::BuildSearchText	filters index	identified	
+4b4ed0	AssetFilter:MatchList	filters	identified	4B4ED0: 4A6DE8 keyword path calls Token twice at 4B4F4F/4B4F7A and tests substring Find against -1 at 4B4FBE.
+4b5070			identified	Token transform for 4b7140 checks semicolon and vertical-bar delimiters at 4b50c0/4b50d0 and builds an output string character by character.
+4b5130 4b51a0			identified	Split at semicolon or vertical bar and check short tokens against the table at 623B78.
+4b52d0	AssetUpdates:AssetStore::Update	store	identified	4B52D0: RPC 53 looks up the row and calls 459170 for the display override before marking dirty 2.
+4b5350	AssetUpdates:AssetStore::Update	store	identified	4B5350: RPC 54 calls 459030 for the row string on a lookup hit, then marks dirty 2.
+4b53d0	IndexTasks:RefreshLanguage	index_tasks	partial	4B53D0: Boundary quote recognizer called at 4B5512/4B5537 checks ASCII, 91..94 and UTF-8 curly quotes. C++ omits the single-byte 91..94 cases.
+4b5480	IndexTasks:RefreshLanguage	index_tasks	divergent	4B5480: Trims space, tab, CR and LF on both ends; calls 4B53D0 for quotes. Empty text uses a localized untitled fallback unlike C++ retaining the old name.
+4b5640	IndexTasks:RefreshLanguage	index_tasks	identified	4B5640: Finds the source character then rebuilds text one byte at a time; 4B5916/4B5918 pass space and underscore.
+4b5740	IndexTasks:RefreshLanguage	index_tasks	identified	4B5740: Tries five string fields through 579E20, compares converted build with 0x122, replaces underscores via 4B5640 and normalizes via 4B5480.
+4b5a20			identified	4B5A20: 4A8920 author criterion adapter retains the input, calls 49D530 at 4B5A60, stores the returned ID and reports nonzero.
+4b5ab0	AssetState:ResolvePrimary	state	identified	
+4b5ad0	AssetState:ResolveSecondary	state	identified	
+4b5af0			identified	4B5AF0: Year-to-era string selector used at 4B73BA compares against 1900, 1910 and successive decade boundaries through 1990, constructing the selected AnsiString.
+4b5d50			identified	Prepublication check in 46b560 calls GetDiskFreeSpaceExA at 4b5d80 and compares both halves of available bytes to the request; API failure returns false.
+4b5db0	IndexTasks:IndexTasks::Dispatch	index_tasks	identified	4B5DB0: RPC 130 passes two -1 words to 448190 on g_assetIndex.
+4b5dc0 4b5e00 4b5ea0	IndexTasks:IndexTasks::Dispatch		intentionally-different	No local service for commands 131 through 133.
+4b5df0	IndexTasks:IndexTasks::Dispatch	index_tasks	identified	4B5DF0: RPC 134 loads g_assetIndex and jumps to 448460 at 4B5DF5.
+4b5f90	LocalConfig:Metadata::Finish	config	identified	4489d7 build extraction: range [1,100), add 0.005 at 4b5fca, otherwise test legacy fields for fallback 1.3 or 2.0.
+4b6020	PackageTasks:PackageTasks::Dispatch	tasks	partial	Replacement repair 4b60a0 calls cancel and wait at 4b602a/4b6035 then clears two globals under lock 62a5a0h. C++ ticks a single repair rather than joining a worker.
+4b61a0	AssetUpdates:AssetStore::Update	store	identified	4B61A0: RPC 5 loads g_assetIndex and tail-jumps to state reader 447EA0 at 4B61A5.
+4b61b0	IndexTasks:Mappings	index_tasks	identified	4B61B0: RPCs 47/74 reject both invalid KUID endpoints and equal pairs before calling 44F5A0 at 4B6209.
+4b6250	ServiceTasks:ServiceTasks::Dispatch ServiceTasks:Word	services	identified	252 formats product_build_%d, pushes -1 at 4b628f and reads the integer at 4b629b.
+4b62e0	ServiceTasks:BuildText	services	identified	253 reads the base product first, formats 0xefcc on the -1 branch at 4b63a0, otherwise walks tags and tests the product_build_ prefix at 4b64af.
+4b6610	ServiceTasks:ApplyPatches	services	identified	254 compares at 4b661b; only a change takes the 448290 call then pushes note mask 0x80 at 4b662f.
+4b6680	IndexTasks:IndexTasks::Generate	index_tasks	identified	4B6680: RPC 58 invokes generator 482EB0 at 4B6686.
+4b66c0	AssetState:HasWarnings	state filters	identified	4B66C0: Warning predicate 4B0B80 accepts author -2 or a non-minus-one generator author from 482BD0 equal to the record author.
+4b6710			identified	Read KUID at 4B6720 and two strings at 4B672B/36 followed by structured metadata.
+4b6dd0	AssetIndex:AssetIndex::ResolveRecordKUID	rpc index	identified	
+4b6e60	InfoQueries:Category	info	identified	4bd240 category choice: test tokens via 4b4e20 at 4b6ee6 and replace only on strictly higher priority, preserving first ties.
+4b6f40	LocalConfig:Metadata::Categories	config	identified	447700/4477a4 map two normalized fields via interned equality and optional token match 4b4e20 against table 62a5f0h.
+4b70b0	LocalConfig:Metadata::Categories	config	identified	44757d category refinement scans triples for a 4b4e20 token match and returns the mapped string or empty.
+4b7140			identified	447949 category composition assigns the initial list, transforms input through 4b5070 and tests membership via 4b4c10 before append.
+4b7280			identified	4B7280: Era text parser skips whitespace, parses decimal years and optional s/range syntax, converts in ten-year steps via 4B5AF0 and appends via 4B4CC0. No direct caller in the export.
+4b7680	IndexTasks:Restore	index_tasks	identified	
+4b7980			identified	RPC 30 and clone 4be090 edit release decrements the count, calls guard cleanup 44e480 and deletes storage on last reference.
+4b79a0			identified	468650 and 4688e0: retain new edit reference before decrementing the old one; release last guard at 4b79c0, then copy pointer and flag.
+4b79e0	InfoQueries:InfoQueries::ReadConfig	info	identified	RPC 20 looks up KUID at 4b7a12, returns null on miss or calls 448fe0 at 4b7a42 and releases guard.
+4b7a70	InfoQueries:WriteInfo	info	identified	RPC 21/70: emit KUID at 4b7a7f, three strings then individually masked flag bits from +1Ah and later fields.
+4b8140	AssetState:ForwardList	state	identified	4B8140: Walks the incoming KUID list in 12-byte strides, calling 46EE40 at 4B8167 for each parent.
+4b81a0	AssetState:QuerySets	state	identified	4B81A0: RPC 46 advances 12 bytes per input, returning true on the first successful 46E7F0 forward probe.
+4b8200	AssetState:QuerySets	state	identified	4B8200: RPC 60 walks 12-byte KUID entries until 46E8C0 returns true or all blocks are exhausted.
+4b8260	AssetState:QuerySets	state	identified	4B8260: RPC 44 advances by one 12-byte KUID and calls 46EA60 per entry, accumulating rather than short-circuiting.
+4b8630	PackageTasks:PackageTasks::Dispatch AssetStore:AssetStore::Remove	tasks packages	identified	
+4b8b50	IndexTasks:NamedData	index_tasks	identified	4B8B50: RPC 24 and the RPC 25 writer convert the supplied string via AnsiString and call 449AE0 at 4B8BA2.
+4b8bd0	IndexTasks:NamedData	index_tasks	identified	4B8BD0: RPC 25 obtains the destination with 4B8B50 then clears and copies tree fields via 578AA0 and the 578A70/57A890/578030 loop.
+4b8da0	AssetStore:AssetStore::Commit PackageTasks:PackageTasks::Dispatch	tasks packages	partial	C++ moves the edit before success and does not report a separate disposal failure.
+4b9dd0	PackageTasks:SameFiles AssetStore:AssetStore::Revert AssetStore:AssetStore::Remove	tasks packages	identified	
+4ba540	InfoQueries:ThumbnailImage InfoQueries:Thumbnail	info	partial	4BA540: RPC 29 takes the larger dimension, doubles negative error magnitude at 4BA8EA and retains the first tie; includes legacy texture paths. C++ keeps safe path checks and offline behavior.
+4bb1b0	InfoQueries:InfoQueries::Dispatch	info	partial	4BB1B0: RPC 28 checks +48 first, consults config via 4B79E0 then installation strings and the description marker at 4BB30F. C++ emits a fixed offline marker.
+4bb400	LocalScript:Validate	script	identified	Resolve library and default class before folding the path.
+4bb7c0	AssetState:DispatchAssetQuery AssetState:ResolveSecondary	state	identified	4BB7C0: RPC 71 and dependency walks call 456EB0 on each 12-byte KUID and replace differing words without reordering.
+4bb840	AssetState:DispatchAssetQuery AssetState:ResolvePrimary	state	identified	4BB840: RPC 75 resolves each KUID via 4438D0 on 628D4C and restores the original on invalid target.
+4bb8e0	AssetState:ResolveAvailable	state	identified	4BB8E0: RPC 76 resolves with 456EB0, probes exact record via 44E6F0 at 4BB941, and calls 456E40 at 4BB965 only on a miss.
+4bb9c0	IndexTasks:Backup	index_tasks	identified	
+4bbd90	AssetState:ForwardList AssetState:DependencyIssue	state	identified	4BBD90: RPC 42 and dependency checks append one parent via 403D40, call 4B8140 to collect its edges then free the temporary list.
+4bbef0	AssetState:ForwardList	state	identified	4BBEF0: Called only by 46EE40: walks ordered successor links and appends node +0C via 403D40 at 4BBF0A to the combined edge list.
+4bbf60	PackageTasks:PackageTasks::Dispatch AssetStore:AssetStore::Edit	tasks packages archives	identified	
+4bca30	PackageTasks:Create	tasks	identified	
+4bcef0			identified	4BCEF0: Search option builder from 4ACCAC walks the 623D54 region names at stride eight, stops at packed code 20203030 or offset 840.
+4bcf40	AssetStore:AssetStore::Edit PackageTasks:PackageTasks::ValidationPath AssetStore:AssetStore::Commit	tasks packages	identified	Edit at 4BCF6D, resolve the config path at 4BCFFA and commit changes to the description.
+4bd240	InfoQueries:WriteInfo	info	identified	RPC 21/70: initialize requested KUID, look up at 4bd2b8, populate metadata and conditionally query faulty and missing dependencies via 4596d0/459210.
+4bd6b0	AssetState:Aliases	state	identified	4BD6B0: RPC 45 calls 456E40 then 4470B0 and inserts both endpoint IDs via 4444A0 at 4BD6E8/4BD6F9.
+4bd710	AssetState:QuerySets AssetState:Aliases	state	identified	4BD710: RPC 66 tests insertion of each input, resolves via 4438D0 on 628D4C, inserts the target and adds aliases at 4BD7AE.
+4bd810	IndexTasks:Mappings	index_tasks	identified	4BD810: RPC 74 requests a 0x80 projection via 4BD240; a lookup failure or failed required +18:08 test returns true, otherwise extracts +1D bit 4.
+4bda70	DownloadQueue:UploadError	downloads	partial	Upload fault predicate called at 47ecc3: 4bdaa4 requests asset flags, a failed lookup returns true at 4bdac0, otherwise 4bdad6/4bdad9 extract bit 2. Offline uses its local fault check.
+4bdb00	IndexTasks:KuidData AssetState:IsModified	index_tasks state	identified	4BDB00: RPCs 121/122 ask 4BD240 for the row, return false on failure and extract bit 2 at stack +1C for locally-modified.
+4bdc20			identified	Validation 476c20: calls 4bd240 with options zero, returns false on miss and extracts info flag bit 1 at 4bdc86..4bdc88.
+4bdd50	InfoQueries:PathPair	info	partial	RPC 23: lookup at 4bddcf, force and category exceptions, fault/dependency gates, local or mounted path selection then optional compile via 4a5490. C++ checks loadability rather than running that compiler.
+4be090	PackageTasks:Clone	tasks	identified	
+4bf060			identified	Repair 4a29a0 reads rating through 4bd240 at 4bf094: return info +35h (record +2Eh) or FFh on lookup failure.
+4bf180			identified	4BF180: Requests the option-4 asset projection via 4BD240 at 4BF1C4, then resolves the resulting region code to a label with 4B4480 on success.
+4bf460			identified	Dependency refresh 46ecf0 traverses blocks in three-word strides and submits each KUID at 4bf488 to 4444a0.
+4bf4c0			identified	44bde0 enumerates a child group, reads KUID via 579980 at 4bf518 and inserts non-sentinel results via 4444a0 at 4bf54f.
+4bf5a0	InfoQueries:InfoQueries::Resource DownloadQueue:DownloadQueue::Start	info downloads	partial	45e824 installs this callback at 62abbc, read by 4d176f. Stock handles /data/ and /asset/ at 4bf7d5/4bf80f plus /error/ and /offline/. Preserve the restricted local resource subset.
+4bf930	InfoQueries:BuiltinTree	info	identified	459421 recursion obtains dependency info with options 80h at 4bf967 and extracts bit six at 4bf999; missing lookup returns false.
+4bfa00			identified	Both prompt vtables share this reset: 4bfa11 clears tree nodes via 471940, then the count and sentinel links are reset.
+4bfa30 4b82c0	LocalScript:Validate	script	partial	Asset-to-spec lookup during class validation; local parser does not replace the script runtime.
+4bff50			identified	Shared prompt virtual builds overwrite/skip diagnostics with asset_name and action properties. 4c00e5 and 4c034a push the two message literals; 4c01db and 4c0440 append to the log.
+4c06d0			identified	Assignment from the initial info object at 4bd27c copies scalar fields, strings and three interned references through 401980.
+4c26a0			identified	4C26A0: Script paths 4C2D50/4C3090 copy interned string at +1C with cache lock and refcount increment.
+4c27a0			identified	4C27A0: Prepares script metadata for 4C43F0/4C4280; clears flag 8 at +54, obtains name via 4BB400 and edits path extension.
+4c2c00			identified	4C2C00: 4C2D50 helper compares 0x122 and traverses named container via 5790A0, 578960 and 578E70 to read KUIDs via 579980.
+4c2d50			identified	4C2D50: Dependency processing in 4C3090 calls 4C2C00, iterates records and invokes 4C4710, 4C27A0 and 4C3F20.
+4c3090	LocalScript:Validate LocalScript:IndexDirectory	script	partial	4C3090: Enumerates files via Find::Open/Next and IsExt, diagnoses missing primary source at 4C3D32 and calls 418D20. Local validation gathers inputs but only an optional callback compiles.
+4c3f20			identified	4C3F20: Wrapper from 4C4280 and 4C2D50 checks cached fields +58/+5C, sets path extension and calls compiler path 4C3090.
+4c4280			identified	4C4280: Link wrapper called by 4C43F0 checks +54 bit zero and nonempty +48, calls 4C3F20 and returns cached +50.
+4c43f0	LocalScript:Validate LocalScript:CheckKind	script	partial	4C43F0: Calls 4C3090 and 4C4280 then reports link failure or signal/trackside/vehicle mismatch. Local checks source declarations and ancestry, not a retail linked class.
+4c4710			identified	4C4710: 4C2D50 dependency lookup copies input record and calls 4BFA30 then 4A5B20 before returning output argument.
+4c4c70 4c5d00	Main:GameRoot Main:WinMain		partial	Set up and undo stock resource substitutions; only local directories are selected here.
+4c4de0			identified	Remove, commit and revert call 4c4de0: read developer/max_backup_folders with 4b3160 then pass the limit to 580c40.
+4c4ec0 4c4fb0	AssetStore:AssetStore::Open	store	identified	Publication 46b560 uses two root-derived paths: copy 62aa60h, append respective suffix only on nonzero length at 4c4ee6/4c4fd6.
+4c4f00			identified	Physical path base shared by 4572b0 and 457390 constructs a Path from global 62aa60h and queries its length.
+4c5070			identified	Mount setup 4a4e50: test current path length and construct a Path from 62a958h for the nonempty branch.
+4c5270			identified	TNI loader calls this path helper at 4b3b62. On the nonempty path branch it appends bin/plugins at 4c52b0/4c52b6. Offline never searches for a provider.
+4c5430			identified	Path builder used by 4c6500: if the input has length, assign it to output and append a child with AddPath.
+4c5470			identified	Directory resolver called by edit creation at 46bb07 distinguishes editing, settings and packages and builds a Jet Path.
+4c5980			identified	Recovery 46af50 uses this path builder: check nonzero root length, assign it to output then invoke AddPath.
+4c5a00			identified	Path comparison in 4c6500 checks nonempty operands and relative lengths, appends a separator before comparison and assigns the resulting path.
+4c5ba0			identified	Path classification from 4c6500 compares against root 62aa60h via 4c5a00 at 4c5bfd, then tests alternatives at 4c5c39/4c5c73.
+4c6500			identified	Path conversion for 457880/457b80/457f40 rejects empty paths, accepts existing mount names, otherwise compares roots through 4c5a00 and 4c5470.
+4c6f00			identified	Mounted directory path 488fd0 constructs a TrainzResourceDatabase, appends the supplied path, normalizes separators and checks existence.
+4cbcc0	RpcServer:RpcServer::Tasks::Run	rpc store	partial	Core script lookup versus checking the installed precompiled library.
+4cc170			identified	4CC170: Core compiler wrapper from 45CA40 prepares paths, enumerates input files, invokes 418D20, drains 4191F0 and cleans up via 418F90.
+4cd060			identified	Reads two words and three floats from a tagged record and clears output byte +10h.
+4cd100			identified	4CDC90 supplies the x87 float stored at receiver +20.
+4cd230			identified	Walk list via +4 and dispatch through slot 1 on zero state.
+4cd4d0 4cd530			identified	Probe virtual slots 3, 4 and 7; 4CD530 enumerates the children with slot 8.
+4ce0c0 4ce1c0			identified	Jet LZSS object lifetime; no standalone daemon class.
+4d0a70			identified	DownloadTask path preparation: 4d0a94 copies the 62abd8 internet cache root and 4d0a9f creates the directory. Called by 4d5440 and 4d12e0. No offline cache creation.
+4d0b20 4d0b70			identified	Transfer counter accessors under the +148 lock: 4d0b48 caches connection +14 at task +160, 4d0b98 caches +18 at +158. Offline owns no connection.
+4d0c40			identified	Download completion predicate used by listing and upload workers: state 3 returns true at 4d0c46; otherwise SETZ at 4d0c50 tests thread flag +10.
+4d0c60	DownloadQueue:DownloadQueue::Start DownloadQueue:DownloadQueue::Request::Write	downloads	partial	Only state 3 passes 4d0c63. 4d0c79 copies the path, 4d0c8b and 4d0c9c copy associated strings, 4d0ca3 checks path length. Offline keeps path/base only.
+4d0cc0			identified	Transfer error getter used by the upload worker at 480273: cancel gives 5, non-failure gives 0, and a missing +30 error in state 4 becomes 8 at 4d0cdf.
+4d0cf0	DownloadQueue:DownloadQueue::Request::Write	downloads	partial	461850 snapshot: tests cancellation (+144) at 4d0d21, substitutes error 8 at 4d0d41 for failure without a code, samples counters and requests the path at 4d0ddc. Offline counters stay zero.
+4d0df0			identified	Task cancellation skips inactive and terminal states. 4d0e17 sets cancel byte +144 and 4d0e31 invokes the associated object if present. No transport object offline.
+4d1290			identified	Manager cache policy predicate called at 4d6993 compares the +598 scheme against ftp and http at 4d12ae/4d12cc, defaulting an empty scheme to http.
+4d12e0			identified	Local cache materializer calls 4d0a70 at 4d1312, writes a file at 4d13a7 and uses the local internet cache URI prefix at 4d13fa. Not a cache read.
+4d14c0			identified	Transfer state change helper: compares +20 at 4d14c7, stores only a change, invokes notice helper 4694f0 at 4d14d0 and resets the +28 timer.
+4d14f0			identified	Timed request notification path: tests state +20, compares the +28 deadline at 4d1516 and can call 4694f0 at 4d1521 before updating the deadline.
+4d1550			identified	Manager retirement cancels at 4d1553, delays in 20 ms steps while +10 remains set (4d1566/4d156a), then invokes virtual deletion at 4d157d.
+4d1590			identified	Active transfer progress used at 47e264. 4d1631 samples a counter, 4d1668 divides, and other branches return zero or one. No intermediate progress offline.
+4d1680	InfoQueries:InfoQueries::Resource DownloadQueue:CacheFile	info downloads	partial	Local file path: 4d16a5 checks trainz, 4d1712 checks /cache/ and 4d176f loads the fallback callback. Zero size at 4d186a leads to error 4 at 4d1888. Preserve private-root and link checks.
+4d1a30 4d1ab0	DownloadQueue:DownloadQueue::Dispatch	downloads	partial	The two 240 field getters copy a string then load a 16-bit value at 4d1a7a/4d1afa. Offline proxy pairs stay empty with zero ports.
+4d1b30 4d79f0			identified	DownloadTask deleting wrapper calls 4d1b30 at 4d79f3. The destructor releases the +148 critical section at 4d1b8b, strings and the thread base at 4d1bd3.
+4d27e0 4d2940			identified	Stop path sets manager +16 and jumps at 4d2944 into the task sweep. 4d2883 checks state and 4d28a6 sets the cancel flag on active tasks.
+4d2a50	DownloadQueue:Cached	downloads	partial	Cache lookup at 4d2ab6 obtains the record, appends the stored filename at 4d2b1a and updates a timestamp at 4d2b62. Offline checks completed entries read-only.
+4d2c50	DownloadQueue:Cached	downloads	identified	Stored cache size getter: 4d2cb9 selects the URL child, 4d2ccc reads key 62abd4 with fallback zero. Purge compares this field with file size at 4d5928/4d5940.
+4d2d50	DownloadQueue:DownloadQueue::Start DownloadQueue:Cached	downloads	partial	Request launch branches to local-file handling at 4d2df6 or, when the low two flags are clear at 4d2d7f, cache lookup at 4d2db0. The offline queue never resumes a transport thread.
+4d3740	DownloadQueue:DownloadQueue::Start	downloads	partial	230 non-post start exempts -1 at 4d379d then rejects negative expiry at 4d37a4. Flag 2 gates task reuse; 4d3962 starts the selected task. Offline deliberately avoids live workers.
+4d47a0			identified	Manager queue clear under 62abc0: 4d47cf acquires the mutex, 4d47df calls the same block teardown as 4d63a0 and 4d47f1 releases it.
+4d4810	DownloadQueue:DownloadQueue::Dispatch DownloadQueue:DownloadQueue::Disconnect	downloads	partial	Release tests the last reference at 4d4825 and the supplied flag at 4d482e. It can mark the path and cancel at 4d4893 before decrementing +140. Offline only drops the owned handle.
+4d5440	DownloadQueue:DownloadQueue::Start DownloadQueue:DownloadQueue::Tick	downloads	partial	DownloadTask constructor starts with error 2 at 4d5484, initializes the +148 lock at 4d54b5 and copies request data. Offline holds a passive request and completes misses on Tick.
+4d5660	DownloadQueue:DownloadQueue::Start	downloads	partial	230 post path constructs a fresh task at 4d56c6, queues it at 4d56e1 and starts it at 4d56f7. Offline records the request without submitting a body.
+4d5720	DownloadQueue:Cached DownloadQueue:CacheFile	downloads	partial	PurgeExpiredCache compares age to 86400 and 2592000 at 4d586c/4d5876, checks 16 MiB at 4d58ac and file size at 4d5940. Offline rejects stale entries but never unlinks files (4d597e).
+4d5d90			identified	Cache maintenance invokes 4d5720 at 4d5ddc, appends cachefile.txt at 4d5df4/4d5dfa and passes that path to 57a3f0 at 4d5e12. Offline never rewrites the table.
+4d5e50			identified	Transfer completion records cache metadata: 4d5f86/4d5f9c and 4d602d/4d605d set row fields before 4d6077 calls table maintenance. No insertion offline.
+4d60f0			identified	Cache eviction finds a URL row, unlinks its stored file at 4d61fb, removes the tag at 4d620b and calls table maintenance at 4d624a. Deliberately absent offline.
+4d62b0			identified	Bulk cache eviction iterates tags via 4d62ef/4d6309, calls single-entry eviction at 4d633c and then maintenance at 4d6371. No purge offline.
+4d63a0			identified	Manager cleanup calls cache maintenance at 4d63ca and drains its path table, erasing entries at 4d646c and freeing the sentinel at 4d6475.
+4d6520 4d6e30			identified	Manager shutdown sets +16 at 4d6e30 and jumps to 4d6520. It stops tasks at 4d6542, waits, performs cache maintenance at 4d6743 and clears lists.
+4d6790	DownloadQueue:DownloadQueue::Tick	downloads	partial	Manager tick inspects results at 4d68c6 and errors at 4d68e2, can update or evict cache rows (4d6941/4d69f2), retire tasks and notify at 4d6ad3. Offline only advances local results.
+4d6bb0			identified	Cache startup handles cachefile.txt at 4d6c11, enumerates files at 4d6c76 and can unlink at 4d6cb2 before maintenance at 4d6cf6. Keep the offline cache read-only.
+4d6d30			identified	Manager construction initializes the critical section at 4d6d7a, appends internet to the cache path at 4d6de2/4d6dec, creates it and calls startup maintenance at 4d6e0a.
+4d6e40			identified	Download-manager pump either jumps into 4d6790 at 4d6e4f or takes a 100 ms delay at 4d6e54. No blocking pump offline.
+4d7970			identified	4d6520 list cleanup: 4d7993 passes the deletion flag for owned task objects and 4d79d3/4d79df free the containing blocks.
+4d8280			identified	Download-manager block teardown used at 4d64f0 and 4d47df: destroys groups of 13 elements of size 0x448 (4d82a7/4d82a9) before freeing blocks.
+4d89c0			identified	Last-release path map: 4d89d3 looks up a normalized path, 4d8a2e can insert it, and +110 addresses the float slot written by 4d4886.
+4dd560			identified	4DD450 calls the reverse iterator helper: copy three words then decrement four bytes across segments.
+4dda30 4dda70	DownloadQueue:DownloadQueue::Dispatch	downloads	partial	240 tests AL after two service field queries at 461da7 and 461de1. Offline response uses empty fields; active service excluded.
+4ddc30	DownloadQueue:DownloadQueue::Dispatch	downloads	partial	Shared service-state boundary: 240 calls at 461e4d before field writes and 241 at 45c7a8 before its refresh. Offline branch only.
+4dddc0	DownloadQueue:DownloadQueue::Dispatch	downloads	partial	245 forwards its string to the service at 45c881. Offline validates the request without maintaining a session.
+4e1350 4e1390 4e13b0 4e13c0 4e13d0			identified	Windows console interrupt and menu handling; no stock console in WinMain.
+4e1400 4e1420 4e1800 4e1ad0 4e1e90 4e27c0			identified	CXWorkerHost control and lifetime, not the command-host socket.
+546840 547ac0 549200 549a70			identified	Mesh and animation validation group: animator and skeleton bindings or mesh failure reporting. Not local file presence checks.
+54d870	LocalConfig:TextureSource	config	partial	TET texture pass; local source and alpha checks cover only part of the stock descriptor logic.
+550250			identified	Check for an initialized metadata manager before the validation pass.
+5502c0 554300 5582a0 558ef0 55ab60	LocalConfig:Metadata::Finish	config	partial	Stock TET container validation and recursive metadata processing. 558FC4 calls 554300. Local validation is narrower.
+5556d0 555f00 556a80 559d90			identified	TET container slots 25, 21, 19 and 32 include string, list, combo and boolean field diagnostics.
+55c1e0			identified	Startup render and texture initialization under 45E6F0; no offline graphics kernel.
+55cd70 55e040 5992c0	LocalConfig:Metadata::Finish	config	partial	599316 calls 55E040 to load inheritance, kind and container definitions including lists. Not the local field checks.
+55e7b0	LocalConfig:LodSource	config	partial	LOD and attachment diagnostics in the 559D90 validation path; do not infer equivalent performance tests.
+566540			identified	Compression wrapper checks the header, method and window before dispatching to the data decoder.
+564a30 59da10			intentionally-different	Service-side work reached from 59BFD0 or 47ABB0, outside the local command implementation.
+568500 568940 568cb0			identified	Callback table called through the third word of each record at 56806D.
+569300	IndexTables:Acs::AppendText	tables	identified	Legacy text conversion before version-one normalization.
+56ab40 586600 586670 5866d0 586710			identified	Striped reference management: table at 62D074 and bit-test locking.
+56baf0			identified	4CC9D0 calls this x87 update of three component fields. Marks the receiver at +10.
+56ab80			identified	Shared block helper called by 56B1C0 and 56B380; no local implementation assigned.
+56bb80			identified	Loop over words, exchanging byte lanes before the final sum.
+570180	common/Transport:TrainzIPC::Published	transport scheduler	identified	
+5701e0	common/Transport:TrainzIPC::Published SaveScheduler:SaveScheduler::Flush	transport scheduler	partial	Ownership test precedes the stock flush, not just publication.
+570220 5702a0 570310 570650	common/Transport:TrainzIPC::Open common/Transport:Listener::Start	transport store	identified	
+570260	common/Transport:TrainzIPC::~TrainzIPC	transport	identified	
+5702c0	common/Transport:TrainzIPC::PendingSeconds	transport scheduler	identified	
+5703a0	common/Transport:Alive common/Transport:TrainzIPC::Open	transport	identified	Process liveness under the IPC mutex.
+570410	common/Transport:TrainzIPC::~TrainzIPC	transport	identified	Detach shared memory and release the mutex handle.
+5704d0 570900	common/Transport:TrainzIPC::Open common/Transport:Alive	transport	partial	Dead owner checks and handoff; stock also polls after startup.
+572be0	LocalConfig:ParseID LocalConfig:ParseBody	config	partial	Recursive text parser accepts KUID spellings and legacy text conversion.
+573c70	DownloadQueue:UploadLog	downloads	identified	Serialize a log entry including optional asset property.
+573db0 59cd80	RpcServer:HostResult RpcServer:RpcServer::Validate	rpc store	partial	Stock posts list-updated after parsing; C++ validates the prefix and forwards nonempty validation reports.
+573f30 578920			identified	573F30: TDBDataChunk and TDBDataTag slot 14 return stored type at +10 and +C respectively.
+573f40 577770			identified	573F40: Soup slot 7 and base/data slot 7 are bare returns, unlike container ordering at 57A8D0.
+573f50 578930			identified	573F50: TDBBinarySoup and TDBContainerTag slot 14 return constant container type 1, tested by 5790A0.
+573f80 574560			identified	573F80: TDBDataChunk slots 13/12 follow +C to raw length +C or bytes +8, returning zero on null.
+573f90 574480			identified	573F90: Soup count slot 4 caches +14; on -1 combines 574010 scan with 573F90 count of live auxiliary records for this parent.
+574010			identified	574010: Soup indexed scan for 574480/576880 checks size and NUL name, consults 40AE40 for overrides and marks missing type FF.
+574170			identified	574170: Soup name scan for 576A90 checks record bounds and terminator, compares requested name and consults override lookup 40AE40.
+574310			identified	574310: Soup removal path 574C70 scans serialized records by address, checks name length and consults 40AE40.
+5744c0	IndexTables:Acs::TakeTag IndexTables:Acs::Decode	tables	divergent	5744C0: Recursive validator checks length, name terminator and type zero children but returns success for fewer than six bytes remaining. Preserve strict local bounds, complete consumption and iterative depth handling.
+574570			identified	574570: 576880 fallback scans auxiliary records for a live child of the specified parent and retains its indexed name or returns the empty name.
+574630 576a90			identified	574630: Soup slot 2 forwards to slot 3; 576A90 searches name via 574170 and either materializes via 575F20 or probes auxiliary entries via 575720.
+5746d0			identified	5746D0: Root and child soup constructor from 575830/575F20 installs TDBBinarySoup vtable and retains backing file.
+5747a0	IndexTables:Reader::Tree IndexTables:Acs::ReadTree	tables	partial	5747A0: TDBBinaryFile slot 2 reads four words, checks 0x24534341 and allocates payload before 5748C2. Local reader bounds size and version before allocation.
+5748c2	IndexTables:Reader::Tree	tables	partial	5748C2: Continuation of 5747A0 checks stream position against start plus declared length and calls 5744C0; clears payload on failure. Local reader checks bytes consumed directly.
+574960			identified	574960: Soup cleanup for 574C70/575930 probes 40AE40, erases index via 40AD80, releases chunk and clears name.
+574b70			identified	574B70: Soup mutation helper for 574C70/574E70 reuses vacant auxiliary record or allocates via 40AAE0 and indexes via 40B110/40B140.
+574c70			identified	574C70: Soup slot 10 locates child and parent pair, invokes 574960 on stored record or checks serialized entry with 574310.
+574e70			identified	574E70: Soup slot 9 scans 16-byte auxiliary records for existing child and parent before adding through 574B70.
+575000	IndexTables:Acs::Decode IndexTables:Acs::FinishTag	tables writer	partial	575000: Rejects names exceeding a byte with NUL, emits child data or recurses via 575390 and backpatches tag size. Local normalization operates on byte spans.
+575390			identified	575390: Tree output from 5754E0 asks slot 6 for children, serializes via 575000 and releases temporary pairs via 407160.
+5754e0	IndexTables:Acs::WriteTree	tables writer	divergent	5754E0: Writes 0x24534341 and version 1, invokes 575390 and backpatches body length. Local writer preserves validated tree version and raw payload.
+575720			identified	575720: 576A90 fallback checks file +24 and scans 16-byte records by parent and name, returning 577DA0 sentinel on miss.
+575830	IndexTables:Reader::Tree	tables	partial	575830: TDBBinaryFile slot 4 creates root soup through 5746D0 only for versions 0/1 with backing data, else 577DA0. Local version gate precedes reading.
+575a00			identified	575A00: Constructor used by 575A70 installs TDBBinaryFile vtable and initializes lookup storage through 40ACA0.
+575a70	IndexTables:Acs::ReadTree	tables store	identified	575A70: Allocates 0x28 file via 575A00, calls load +8 and root +10, excludes sentinel and checks virtual type +38.
+575c30			identified	575C30: Constructs TDBDataChunk for 575F20, tests four-byte alignment for internal types 3/6/7 and selects copy 577FD0 or wrapper 577C60.
+575e30 57a630			identified	575E30: Soup and container slot 11 create 0x1C container via 406FF0 or 0x10 TDBDataTag and set payload via slot 15.
+575f20	IndexTables:Acs::Decode IndexTables:Acs::AppendText IndexTables:Acs::Normalize	tables	partial	575F20: Materializes by wire type: 0 calls 5746D0, legacy text calls 569300, type 12 strips padding to a 16-byte boundary. Local decoder rewrites bytes without lazy objects.
+576500			identified	576500: Soup slot 6 clears destination and enumerates serialized records, accounting for overrides and decoding children through 575F20.
+576880			identified	576880: Soup slot 5 invokes 574010 indexed scan and 575F20 materialization, with auxiliary name/child paths 574570 and 575720.
+576bd0 576d60	IndexReader:IndexStream	index	identified	Position-aware index reader boundary.
+576c70 576e70	IndexWriter:WriteIndex	writer	identified	Position-aware index writer boundary.
+5774d0	ArchiveTasks:ArchiveTasks::Dispatch	archives	identified	Generate a positive handle for the archive registry.
+5775b0 57b640 57b930 57b9c0 57bab0 57bbc0 57bd00 57bd70 57bdd0	Main:Serve RpcServer:RpcServer::PumpMain	rpc	partial	Main and worker queue servicing; replacement does not run the Jet worker pool.
+577730			identified	577730: Base/container/soup slot 15 ignores payload and returns popping eight bytes; data tag overrides at 578B50.
+577740 577750 577760 577780			identified	577740: ACSChunk defaults for type, length, data and child count respectively zero EAX and return.
+5778b0 5778e0 577910			identified	5778B0: Default chunk mutation slots 10/9/8 release one or both supplied references and invoke virtual +4 on zero count, without editing children.
+577b70 577fd0			identified	577B70: 577FD0 allocates and copies bytes via 542542; 577B70 wraps owned bytes with pointer +8 and length +C in a 0x18 raw core.
+577c60			identified	577C60: 577E20 requests length/data via +34/+30; 577C60 builds raw view storing pointer, length and backing reference +14.
+577da0			identified	577DA0: Lazy empty ACSChunk sentinel: allocates eight bytes, initializes reference count and stores in 62D95C for missing lookups.
+577ea0 577f90 577fb0			identified	577EA0: Default chunk factory and lookup slots 11/2/3 call 577DA0 and return sentinel through output argument.
+577ec0			identified	577EC0: Default indexed slot 5 assigns empty name via 401980 and returns retained 577DA0 sentinel.
+578030			identified	578030: Recursive copy for 57A7C0 checks virtual type +38, transfers raw data via 577E20 and +3C or descends into children.
+578310			identified	578310: Base enumeration slot 6 gets child count via +10, reserves storage and fetches each name/chunk pair via +14.
+5785e0			identified	Forwards the OS thread ID to 578550.
+578940			identified	578940: TDBContainerTag slot 4 returns zero for null begin else (end at +10 minus begin at +C) divided by eight.
+578960			identified	578960: Child count wrapper used by 4C2C00 returns zero on null else tail-calls virtual +10.
+578970			identified	578970: Chunk empty predicate tests null, 62D95C sentinel and virtual type zero before returning true.
+5789a0 578ba0			identified	5789A0: TDBDataTag slots 13/12 follow +8 to raw length +C and pointer +8, returning zero for absent core.
+5789b0			identified	5789B0: Named existence check used by 579250 looks up via +8, rejects sentinel and type zero and releases temporary child.
+578a70			identified	578A70: Tree writer 5754E0 obtains a retained chunk pointer through this output copy, incrementing +4 on nonnull.
+578aa0			identified	578AA0: Chunk equality predicate checks sentinel and virtual type +38, treating empty handles alike and comparing live identities.
+578b10			identified	578B10: Chunk handle assignment retains incoming pointer before decrementing old reference and dispatching +4 on zero.
+578b50			identified	578B50: Data slot 15 stores type at +C and replaces core at +8 with retain-before-release semantics.
+578bb0			identified	578BB0: Tree handle clear passes a null source to 407740 only when the current pointer is live.
+578bf0 578d30			identified	578BF0: Indexed container accessors fetch name and child via +14 and retain only children reporting type 1 via +38.
+578e70			identified	578E70: Indexed name accessor from 4C2C00 uses +14, retains interned name and releases temporary child; null parent uses 62DA28.
+578fb0			identified	578FB0: Removal by handle guards parent and child, retains child and invokes parent slot 10 at +28.
+578ff0			identified	578FF0: Removal by name used by 57A9E0/57AB00 looks up via +C then calls +28 with retained child.
+5790a0			identified	5790A0: Named container accessor from 4C2C00 looks up via +8 then requires type 1 from +38.
+5791b0			identified	5791B0: Named type accessor calls +8 then child +38 and releases lookup reference; null parent returns zero.
+579250			identified	579250: Generates decimal keys starting at zero via PString::Setf and advances while 5789B0 reports a collision.
+5794e0			identified	5794E0: Container slot 5 indexes eight-byte pairs, copies name and child, falling back to empty name and 577DA0 on miss.
+5795c0 579620			identified	5795C0: Container slots 2/3 scan eight-byte pairs comparing interned name pointers, retaining child on hit or using 577DA0 on miss.
+579680			identified	579680: Named raw getter checks +8 lookup against sentinel and type zero, then obtains bytes via 577E20.
+579770	IndexTables:Acs::TagWord	tables	partial	579770: Gets raw data via 577E20, requests internal type 6 via 577990 and requires four bytes. Local handles integer payload or parses text without converter registry.
+579960			identified	579960: Boolean read normalizes nonzero integer result from 579770 to one and supplies byte fallback.
+579980	IndexTables:Acs::TagKUID IndexTables:Acs::Unpack	tables	partial	579980: Requests internal type 7 via 577990, requires eight bytes and extracts revision with shift 25 and author mask 0x1FFFFFF. Local unpack accepts already decoded bytes.
+579bb0			identified	579BB0: Array getter looks up 62DD78, converts to internal float type 3 via 577990 and divides byte length by four before 407B10.
+579e20	IndexTables:Acs::TagText	tables	partial	579E20: Requests internal text type 4 via 577990 and manages interned result or fallback. Local converts supported wire types to owned text.
+57a020			identified	57A020: Scalar float read converts through 577990 to internal type 3, requires four bytes and otherwise returns supplied fallback.
+57a730			identified	57A730: Ensures tree storage for typed setters: tests handle and allocates 0x1C via container constructor 406FF0.
+57a7c0			identified	57A7C0: Creates container via 406FF0 and recursively copies retained source via 578A70 and 578030.
+57a890			identified	57A890: Wrapper invokes 57A730 with zero flag then returns a retained handle.
+57a8f0			identified	57A8F0: Typed setter ensures container via 57A730, removes old key via 578FF0 and creates type 2 using +2C before insertion via +24.
+57a9e0 57ab00	AssetUpdates:Acs::SetTag	tables	partial	57A9E0: Integer and KUID setters remove old name via 578FF0 and wrap four or eight bytes via 577FD0 as internal 6/7. Local setter replaces the first matching serialized field in place.
+57aae0			identified	57AAE0: Boolean setter normalizes byte to 0/1 via SETNZ and tail-calls integer setter 57A9E0.
+57ac20			identified	57AC20: Named child access uses +C and +38 to reuse a type 1 child, otherwise can construct via 57A730 and attach via +24.
+57ae30			identified	57AE30: Float array setter copies four-byte floats, wraps buffer via 577B70 and creates type 3 child via +2C before +24 insertion.
+57aff0			identified	57AFF0: Container setter ensures both handles via 57A730, removes named entry via 578FF0 and attaches retained 578A70 child via +24.
+57d850 57d860			identified	Paired counter at +08 with virtual release and acquire calls.
+57e020			identified	Resource cache cleanup and main-thread garbage collection.
+57e420 57e5a0			identified	Log output and fatal termination path; not a remote notice.
+57e690 57e6a0 586560 586570 586580 586590			identified	Win32 mutex wait, release, close and create wrappers.
+57e910	DownloadQueue:DownloadQueue::Start	downloads	partial	RPC 230 calls this input parser at 461AF1/461B4A; C++ selects local resources only.
+57ed30	common/Stream.h:TBuffer::Position	stream	identified	
+57ed40	common/Stream.h:TBuffer::AtEnd	stream	identified	
+57ed60	common/Stream:TBuffer::SeekRaw	stream	identified	
+57edb0	common/Stream:TBuffer::ReadRaw	stream	identified	
+57edd0	common/Stream:TBuffer::WriteRaw	stream	identified	
+57ef00	common/Stream.h:TBuffer::TBuffer	stream	identified	
+57f370 585100	LocalPackages:PackageName	packages	identified	KUID text and filesystem spelling of package names.
+57f470	AssetFilter:MatchName	filters	identified	57F470: 4A6CF6 calls this sliding comparison using byte table 627108. Stock also reports prefix length and start position.
+57f640	AssetRecord:ReadPath	index	identified	
+57f700	LocalPackages:Walk	packages	identified	Recursive file enumeration including per-file time data.
+581320	LocalPackages:LocalPackages::Edit	packages	identified	File transfer with separate source and destination open errors. Also reached from 46AF50 and 4B1C10.
+581fc0 582040			identified	Register and release entries in the global list at 62D084.
+583bf0			identified	Recursive key/value diagnostics. Both observed non-self direct callers are outside offline scope.
+5843c0	Main:Serve	rpc	identified	Clock read for the idle-client test.
+584f30	DependencyDatabase:Pack	dependencies	identified	
+584f70	DependencyDatabase:Unpack	dependencies	identified	
+585330	PackageTasks:KuidText	tasks	identified	Formats textual KUID via Setf and returns an interned result.
+5854a0	IndexTables:Acs::TextKUID LocalConfig:ParseID	tables config	identified	Parse two or three components in text KUIDs.
+5858f0 585d30	common/KUID:TStream::WriteKUID	stream writer	identified	
+585970 585d00	common/KUID:TStream::ReadKUID	stream index	identified	
+585b00	common/Stream:TStream::Size	stream	identified	
+585e60 5860d0	common/Stream:TStream::ReadString	stream	identified	
+586300 586430	common/Stream:TStream::WriteString	stream	identified	
+5867b0			identified	43DD60 uses a fixed 64-byte comparison, first in words and then by bytes.
+5883d0 588ad0 589a20 58a6a0	LocalConfig:Metadata::Finish	config	partial	58A6A0 dispatches per-kind conversion for legacy region, mesh, attachment and animation fields.
+58e3d0			identified	58E3D0: TETLib::Tag slot 1 gets named container via 5790A0, counts via +10, then collects names via 578E70 into +2C vector.
+58f980 58fa50	DependencyDatabase:WriteTwice DependencyDatabase:DependencyDatabase::ReadRows	dependencies	partial	Step and reset; C++ checks results rather than translating stock status codes.
+58f9b0	DependencyDatabase:DependencyDatabase::ReadRows	dependencies	identified	
+58fa00	DependencyDatabase:Schema	dependencies	identified	
+58fab0	DependencyDatabase:DependencyDatabase::Replace DependencyDatabase:DependencyDatabase::Forward DependencyDatabase:DependencyDatabase::ReverseRange	dependencies	partial	Operation-level mutex instead of statement acquisition.
+58fb70 58fb90 58fe50	DependencyDatabase:Schema DependencyDatabase:DependencyDatabase::Initialize	dependencies	partial	No shared preparation error field or runtime SQL tail and parameter map validation.
+58fc40 58fdc0			identified	Trainz statement wrapper lifetime. No separate replacement wrapper.
+58fcd0	DependencyDatabase:DependencyDatabase::Disconnect	dependencies store	partial	Both close and finalize; stock also detaches shared statements and clears the sticky error.
+590230	DependencyDatabase:Exec	dependencies	divergent	Stock discards the step result after successful preparation. C++ checks sqlite3_exec.
+590320	DependencyDatabase:DependencyDatabase::Initialize	dependencies store	partial	Stock returns success after an open even if either PRAGMA fails.
+5904c0 5c7c20	DependencyDatabase:DependencyDatabase::~DependencyDatabase	dependencies store	identified	
+590540 5bc4e0	DependencyDatabase.h:DependencyDatabase	dependencies	identified	Global database at 6291AC versus per-instance initialization.
+590590 590610	DependencyDatabase:DependencyDatabase::Replace	dependencies	partial	Stock counts nesting and ignores savepoint execution results.
+5906a0	DependencyDatabase:DependencyDatabase::Initialize AssetStore:AssetStore::OpenSql	dependencies store	intentionally-different	Preserve incompatible inputs rather than deleting before create.
+5908c0 590fe0	common/Transport:Listener::Start common/Transport:Listener::Accept	transport	identified	
+590a20	common/Transport:Receive	transport	identified	CXStreamTCP slot 8 calls recv.
+590df0	common/Transport:Listener::Start	transport	intentionally-different	Wildcard listener replaced with a loopback-only socket.
+590f50	common/Transport:Winsock::Winsock	transport	identified	
+593190 5939a0 596bc0 5974d0 597c10			identified	TET validation callbacks, including light containers, empty fields, font limits and ambient sound resources.
+5b8200 5bacb0			identified	Construct validation predicate tables before main; include texture, mesh and script-file checks.
+5bc150 5c78d0			identified	Request lock 629060 used at 46997c: 5bc157 constructs the critical section and 5bc15d registers the 5c78d0 destructor.
+5bc170 5c78e0			identified	Handle registry 629054: 5bc17a saves its sentinel at 629058 and 5bc19a registers cleanup. 5c78f5 clears nodes and 5c7906 frees the head.
+5bc2a0 5c79e0			identified	Station cursor string 629104 used by manifest start (46f057) and reset (4701c6): 5bc2aa constructs it and 5bc2b0 registers 5c79e0 cleanup.
+5bc2c0 5c7a40			identified	Global station lifetime: constructs lock 6290f0 at 5bc2c7 and registers 5c7a40 at 5bc2cd. 5c7a62 calls 46f250 before destroying the lock.
+5bc300 5c7aa0			identified	Prompt reply lock lifetime: 5bc302 selects 629118, used at 47110c, and 5bc30d registers the 5c7aa0 destructor.
+5bc320 5c7ab0			identified	Pending prompt registry: 5bc325 creates the sentinel for 629124 (head read at 47120a), 5bc34a registers teardown and 5c7ad6 frees the head.
+5bd760 5c8df0			identified	TNI context lock at 62a570, acquired by 4b3a10 and 4b3af0: 5bd767 constructs it; 5bd76d registers the 5c8df0 destructor.
+5bdad0	LocalConfig:Metadata::List	config	partial	Region table setup, registered cleanup at 5BF6A3. Local list parsing has no corresponding table.
+5bf6c0 5bfd90 5c1040	LocalConfig:Metadata::Categories InfoQueries:Category	config info	partial	Startup category descriptions, kind mappings and wildcard rules. C++ does not construct the full registries.
+5c2690	InfoQueries:Category	info	identified	Populate category priority table read by 4B6E60.
+5c2f80 5c93e0			identified	Static download mutex 62abc0: 5c2f85 constructs it, 5c2f8a registers 5c93e0 for teardown. Cache lookup acquires it at 4d2a7f.
+5c30c0			identified	4d6d30 uses the cache path at 62abd8. Its static initializer 5c30c0 zeroes the leading byte of that path.
+5c79f0			identified	Standalone finalizer for the station listing queue: 5c79f0 reads head 629100, 5c79ff loads Delete, 5c7a10 compares against the head and 5c7a25 clears it.

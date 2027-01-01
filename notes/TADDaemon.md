@@ -140,6 +140,197 @@ kind/target pairs; retain `calls.tsv` for multiplicity, `roots.tsv` for sites an
 as comparison hints only. Keep all generated data local. FP1 starts with these VAs,
 including failed and warning-bearing bodies, not just the clean subset.
 
+### FP1 — correspondence
+
+After FP0, run `python -I tools/tad_correspondence.py .scratch/tad-fp0/proof`.
+Use one clean export: `inventory.jsonl`, `roots.tsv`, `datarefs.tsv`, `calls.tsv`
+and `tad_asm.txt`. The [RPC routes](../tools/tad_correspondence.py) and
+[reviewed helper groups](../tools/tad_correspondence.tsv) target the store-backed
+server at `3fefa7e136`. The local `correspondence.jsonl` has one row per candidate;
+join `entry` to `inventory.jsonl` for assembly, diagnostics and slots. The tool
+checks the candidate VA/RPC fingerprint and rejects duplicate or unused links.
+`direct_rpc_callers` uses only resolved call and tail edges from handlers, not
+transitive reachability, virtual dispatch or task ownership.
+
+All 148 registrations have a C++ dispatch destination, **including rejections**.
+`identified` means a role or route, not a match. `related_tests` names relevant
+fixtures, not executed scenarios. `unknown` is an explicit unresolved contract.
+`partial` marks a limited counterpart; `divergent` marks a static discrepancy.
+Keep deliberate changes separate. No entry has been promoted to matched or
+differentially verified on the strength of the dispatch map.
+
+**FP1 exit:** the static register accounts for every one of the 5,691 candidates.
+148 handlers and 1,438 helper entries have reviewed routes or roles. That includes
+all 217 distinct direct targets in the FP0 handler graph. Another 870 entries
+are the independent static-string pairs below. The other 3,235 have structural
+evidence or an explicit unknown, **not** an inferred C++ equivalent. Keep
+the status and its `basis` together. The catalogue uses six-digit hexadecimal
+VAs, `module:symbol` lists and fixture stems; the generated file uses eight digits.
+
+The register has **3,084 identified**, **299 partial**, **30 divergent**,
+**31 intentionally different** and **2,247 unknown** entries. Those are addresses,
+not independent bugs. Of the 1,761 entries with source links, 870 are static
+string wrappers. An unknown is not a missing implementation. Start the next
+passes at the affected RPCs, then follow the recorded sites through the unknowns;
+do not promote a helper solely because a caller or an imported library is mapped.
+
+| Field | What it establishes |
+|---|---|
+| `source`, `related_tests` | Reviewed counterpart or comparison site and relevant fixture. Empty means no such link established. Multiple entries may share one symbol, including inline and replaced ownership logic. |
+| `basis`, `note`, `follow_up` | Reviewed, static-string or structural evidence. An unknown keeps a reason and a concrete next check. A slot identifies a dispatch position, not its behavior. |
+| `transfers`, `callers`, `indirect_sites` | Site, opcode and target for literal candidate `CALL`/`JMP` transfers, their reverse index and register-based transfers. Distinct from Ghidra's inferred graph. |
+| `slots`, `table_refs`, `roots` | Actual slot memberships vs references to table storage vs registration sites. None creates a fictitious call edge. |
+| `from_source`, `to_source` | One shortest directed VA path from or to a source-linked endpoint. Use its first or last row for navigation only. No propagation of ownership, fixture coverage or match status. |
+| `from_boundary`, `to_boundary` | For an interior unknown with no source path, a directed witness to or from a reviewed body, registration, import or RTTI reference. This locates it without assigning a source identity. |
+| `imports`, `jet_dependencies`, `jet_tests` | Named imported methods and links for unambiguous Jet names without a direct replacement. Overloads are not disambiguated. These are dependencies, not replacements of the caller. |
+| `decompilation`, `diagnostics` | Independent of mapping state. Use `asm_line` for the failed and warning-bearing cases and `c_line` only as a reading aid. |
+
+#### Findings for the differential passes
+
+- **Background validation (FP3/FP5).** The main loop at `465D38` calls `465C40`.
+  `465C58–465C68` skip when a worker is pending (`628F2E`) or repair is active
+  (`475CC0`, pointer `6291CC`). `465C77/465C7E` select `4656D0` and set the
+  pending flag. This is a queued callback, not a direct call. Under the index lock,
+  `44B70D–44B77C` walks `[+AC,+B0)`, requires a nonempty `+60` or `+68` path,
+  checks listing when `+2C & 20h`, then accepts rows missing any of the `C4h`
+  bits at `+25`. Each hit increments the count and overwrites the result; it is
+  the **last** matching KUID. `465748–465780` lock the selected record, check
+  missing dependencies, faulty dependencies and the record itself; `46579F`
+  clears the gate. This is separate from warm startup and explicit repair.
+  Stale reads at `455556` or `4B0BED` can invoke `4594B0 → 4765B0` at `4595A4`,
+  invalidating dependent records at `459671`. [State queries](../src/taddaemon/AssetState.cpp)
+  use cached fault and warning flags; [Flags](../src/taddaemon/tests/diff_state.cpp)
+  explicitly checks the stale case. Check two stale rows, an edit-only row,
+  repair overlap and host failure, including dirty state after reopen.
+- **Shutdown (FP2/FP5).** For a true RPC 270 with a reply ID, `4622C2` calls
+  `45E610`, which broadcasts `200h` via `471E00` at `45E6A3` inside the handler.
+  Only after `473199` returns can the reply be sent at `4731E0`.
+  [Process](../src/taddaemon/RpcServer.cpp) replies before broadcasting.
+  `465D66–465D6E` test exactly one counted client while draining, not zero
+  or one. Compare normal disconnect, abrupt last disconnect and idle timeout.
+- **Queue (FP2).** `48129E/4812B8` prepend each 12-byte ID in command 57.
+  `47F762/47FA56` visit the resulting list forward. [UploadCommand](../src/taddaemon/DownloadQueue.cpp)
+  appends in input order. Compare diagnostics for two distinct local failures.
+  `4695EF/4695F2` send request-change notice 4; polling is not evidence that
+  the client received it. No external service is needed for the offline cases.
+- **Metadata (FP3/FP4).** `4461B9/4461C9` require a two-character region
+  and call `4B45F0` for table membership. [LocalConfig](../src/taddaemon/LocalConfig.cpp)
+  lacks that filter. `57551C/57554B/5755FB` prepare the ACS header with
+  version 1 and write its tree; [WriteTree](../src/taddaemon/IndexTables.cpp)
+  preserves the input version. Distinguish logical equality from byte identity.
+
+#### First discrepancy: repair levels and progress
+
+- **Start (3).** `45D6D0` reads a level and a flag, constructs a remote log
+  from the two request IDs at `45D784`, then calls `4B6170` → `4B60A0`.
+  The task constructor `475E00` stores level, flag and log at `+28/+2C/+30`.
+  Slot 5 `475BE0` passes the level and flag to `4A29A0` at `475C9B`.
+  The first word is not a log ID. `475E80` prefers the supplied log; `4A4190`
+  selects user/system reporting. [PackageTasks](../src/taddaemon/PackageTasks.cpp)
+  keeps the owner and level, not the request log or the user flag.
+- **Existing records.** `4A2D15/4A2D39` enter a pass from level 20; `4A2E42`
+  calls `4A0A10`. At `4A0A7F–4A0A9A`, levels up to 50 require `+24 & 0x80`;
+  level 20 also requires `457500` to match `+64` against `628E80`. The initializer
+  `5BBF00–5BBF18` interns the base package there. This is a selection predicate,
+  not evidence that every selected record changes.
+- **Discovery.** `4A3038` supplies thread entry `4A2960`, which calls `4A1870`.
+  `4A191C` visits base via `453240`; `4A1951` skips the builtin list at level 20.
+  At 50 the builtin list runs but `4A1FED–4A2004` skips the private-folder
+  paths through `453400`. In the replacement `PackageTasks::Tick` sends levels
+  20 and 50 to [AssetStore::Repair](../src/taddaemon/AssetStore.cpp) without
+  scanning. A pending state at or below the requested level can be cleared
+  without the corresponding checks. For 100/150, [LocalPackages::Step](../src/taddaemon/LocalPackages.cpp)
+  scans private folders, not the stock archive list.
+- **Progress (4).** `4603E5` calls `4B75A0`, reading progress and text through
+  `475D40/475D70`. `475CD0/475D00` publish them separately at `+38/+3C`.
+  The original has distinct deletion, addition and change phases; `4A3508`,
+  `4A3790` and `4A39D8` gate further phases at 150, 150 and 100. The replacement
+  derives the fraction from remaining items and exposes only start/changes while
+  active. [Task checks](../src/taddaemon/tests/diff_tasks.cpp) exercise 100/150,
+  cancellation and an intermediate fraction, not exact phase text or 20/50.
+
+Next compare identical disposable profiles at all four levels: records and edges
+before/after reopen, pending state, owner-only notices, cancellation and progress
+ordering. Do not equate this explicit repair path with the normal warm startup:
+`46DBD6` skips `46D800` on a readable primary. Keep the warm reopen and validation
+cases in [diff_store](../src/taddaemon/tests/diff_store.cpp), the open builtin
+draft in [diff_packages](../src/taddaemon/tests/diff_packages.cpp) and host reply
+ordering in [diff_rpc](../src/taddaemon/tests/diff_rpc.cpp) as separate checks.
+
+#### Other failed decompilations
+
+`4A4E50` handles empty, Base, Data and named mount inputs, calls `488FD0` and
+stores a handle and status. `4A4F00` calls `488E50` on release. The repair path
+uses the pair at `4A3395/4A33E6/4A33F9`. [InfoQueries](../src/taddaemon/InfoQueries.cpp)
+caches archive substitutions until destruction; verify failures and lifetime
+separately. `583BF0` prints key/value diagnostics and recurses at `58402E`.
+The two other direct call sites `478E1C/47A724` are outside the offline scope;
+no C++ counterpart is claimed. Indirect consumers remain unknown.
+
+#### Remote logs and host streams
+
+The FP0 graph has **19** direct handler callers of `444720`. This is not a
+count of messages. `444766/444773` save the connection and transaction IDs;
+`444779` connects the pipe. `59CA50` can append through `403370` and dispatch
+the list update at `59CCE5`. The message key is interned at `5B7070` in
+`62D7BC`. Slot 1 (`4445C0`) checks it at `4445EB`, writes the transaction ID,
+serializes entries since the cursor at `+60` via `59C8C0`, updates the cursor
+at `444699`, then calls `471F10` with notice 3 and the owner at `4446AB–AE`.
+
+- For RPC **6, 7, 30, 33, 34, 36, 39, 40, 48, 49, 61, 63, 64, 65** the
+  registry checks both edges `handler → log_writer → 59CA50` as well as the
+  constructor. Examples: backup `4BBADF`, restore `4B777D`, commit `4B8F9F`,
+  package build `49625B`. These routes have no equivalent client report in
+  [RpcServer](../src/taddaemon/RpcServer.cpp). Verify triggering inputs,
+  recipients and ordering before changing any handler. Repair (3) instead
+  passes its log to a task.
+- For **37/38**, `47698B` reads diagnostics from the local host response and
+  `47699D` reads the subsequent status byte. `59CE3A` bypasses the entry loop
+  on zero count, but `59CF19–59CF67` still dispatches through `402970`.
+  The replacement suppresses empty reports. Capture empty as well as nonempty
+  responses before deciding whether a wire-visible difference is required.
+- For **195/211**, do **not** skip the prefix in the host buffer. After the two
+  pushes for `45AAD0`, `464CED/465335` reload the RPC output argument into
+  EBX/EDI. It is that argument, not the local host result, passed to `59CD80`
+  at `464D68/4653A6`. The count read at `464D9C–464DB2` and byte read at
+  `4653AB–4653B8` use the rewound local streams at stack offsets `11E4/12D8`.
+  [RunHost](../src/taddaemon/ArchiveTasks.cpp) and the [archive test](../src/taddaemon/tests/diff_archives.cpp)
+  preserve the byte-zero behavior. A false export result alone does not imply
+  the file was not written. Notice emission remains a separate question.
+
+#### Storage discrepancies to replay
+
+| Stock instructions | Replacement | Discriminating case |
+|---|---|---|
+| `458194 → 4B5C30`: `4B5CB8` takes the same branch for a vertical bar as for a space. `4B5CDF` appends a semicolon and `4B5CF5` loops. | [BuildSearchText](../src/taddaemon/AssetRecord.cpp) stops at the bar. | Search for `beta` in a name made of `Alpha`, a vertical bar and `Beta`, with no explicit keywords. This is separate from matching an existing token list. |
+| `49DE3C/49DE57/49DE7B/49DE97` insert the lowercased author node. | [Metadata](../src/taddaemon/IndexTables.cpp) retains spelling. | Mixed-case author on read and rewrite. An RPC difference is not yet established. |
+| `46FFBA–46FFE9` reset future timestamps, `46FFFD–470007` assign the string `0` at `5F071C` for formats 1/2; `46F674–46F69E` write format 3. | [Trailer and metadata writer](../src/taddaemon/IndexWriter.cpp) preserve the input version, name and time. | Old download table, and a future timestamp in a current table. |
+| `48C593` skips null IDs; `48C213–48C267` count and write retained members. | [Archive](../src/taddaemon/IndexWriter.cpp) reconstructs empty slots. | Save and reopen a row with a hole between two valid IDs. Compare member order and serialized count separately. |
+| `5902BA` calls step but `5902F3` returns zero after successful preparation. `475938–475951` check accumulated preparation errors after five prepares. | [Exec](../src/taddaemon/DependencyDatabase.cpp) checks execution too. | Distinguish preparation failure from execution failure during schema creation on an isolated copy. |
+
+`475268–475316` can close, remove and recreate incompatible SQL state;
+`474340` can continue after a migration error. Preserve rollback and input
+quarantine in [AssetStore](../src/taddaemon/AssetStore.cpp), not destructive
+stock retry. `46DC3C–46DC51` does not test the result of `4751F0` there;
+it does not establish that subsequent stock operations succeed. Similarly,
+snapshot batching remains deliberate; it does not explain the separate
+reserved field differences at `44AEA6/44AF05/44B003`.
+
+#### Shared startup and exit code
+
+435 initializers have the same ten-instruction shape as `5B7070`. Each loads
+the cache through `5CA614`, calls `PStringCache::Create` through `5CA618`,
+stores a distinct node and registers an exit callback at entry `+1D`. Each
+paired callback reads that same slot and guards `Destroy` through `5CA610`.
+`static_slot` and reciprocal `paired_va` link these 870 rows to the common
+[Jet string lifetime](../src/jet/include/jet/PString.h) and its
+[cache fixture](../src/jet/tests/diff_ks_pstring.cpp), not to 870 daemon features.
+The initializer assumes a live cache; the C++ constructor also accepts a null
+cache. No registration order or consumer behavior is inferred. Six more
+callbacks with the same destroy shape lack this simple initializer and are
+not assigned by this rule. The index (`5BBDA0 → 44C640`, `5C75E0 → 44B9B0`)
+and SQL store (`5BC4E0 → 590540`, `5C7C20 → 5904C0`) are separate object lifetimes.
+
 ### Class and dispatch map
 
 Read 32-bit MSVC complete object locators immediately before the address points. Walk the
