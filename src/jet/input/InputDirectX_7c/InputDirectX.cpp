@@ -48,7 +48,7 @@ unsigned char g_scanToKey[256];
 // ---- force feedback helpers -------------------------------------------------
 
 // DIEFFECT as this module lays it out (DirectX 6/7 size 0x38) plus its envelope, type parameters, axes,
-// directions and the effect type GUID the command needs. The original builds exactly these bytes.
+// directions and the effect type GUID the command needs.
 struct DiEffect {
     DWORD dwSize;                  // +0x00 0x38
     DWORD dwFlags;                 // +0x04
@@ -63,7 +63,7 @@ struct DiEffect {
     DIENVELOPE* lpEnvelope;        // +0x28
     DWORD cbTypeSpecificParams;    // +0x2c
     void* lpvTypeSpecificParams;   // +0x30
-    DWORD dwStartDelay;            // +0x34 (outside the size the module passes)
+    DWORD dwStartDelay;            // +0x34
     DIENVELOPE envelope;           // +0x38
     DWORD params[12];              // +0x4c
     DWORD* paramData;              // +0x7c
@@ -91,6 +91,27 @@ const GUID* EffectGuid(unsigned long type)
     case ForceInfo::FRICTION: return &GUID_Friction;
     default: return nullptr;
     }
+}
+
+// Create and Update multiply the unsigned microseconds by a single-precision scale before rounding.
+float TriggerSeconds(unsigned long us)
+{
+#if defined(_M_IX86)
+    static const float scale = 1e-6f, bias = 4294967296.0f;
+    float seconds;
+    __asm {
+        fild dword ptr us
+        cmp us, 0
+        jge positive
+        fadd bias
+    positive:
+        fmul scale
+        fstp seconds
+    }
+    return seconds;
+#else
+    return static_cast<float>(static_cast<double>(us) * 1e-6f);
+#endif
 }
 
 // 0x100016d0: ForceInfo -> DIEFFECT. `axisMask` says which of X/Y the effect drives.
@@ -123,6 +144,7 @@ DiEffect* BuildEffect(DiEffect* de, const ForceInfo& info, unsigned long axisMas
     }
     de->rgdwAxes = de->axes;
     de->rglDirection = de->direction;
+    if (!(info.unknown00 & 0x200)) axisMask = 3;
     de->cAxes = 0;
     if (axisMask & 1) {
         de->axes[0] = DIJOFS_X;
@@ -163,6 +185,7 @@ DiEffect* BuildEffect(DiEffect* de, const ForceInfo& info, unsigned long axisMas
         de->dwFlags = 0x12;
     }
     // the type-specific parameter block
+    de->lpvTypeSpecificParams = de->params;
     switch (info.type) {
     case ForceInfo::CONSTANT:
         de->cbTypeSpecificParams = 4;
@@ -180,7 +203,7 @@ DiEffect* BuildEffect(DiEffect* de, const ForceInfo& info, unsigned long axisMas
         de->params[1] = static_cast<DWORD>(info.params[1]);
         de->params[2] = static_cast<DWORD>(info.params[2]);
         de->paramData = static_cast<DWORD*>(Alloc::New(static_cast<unsigned int>(count * 4)));
-        de->params[3] = static_cast<DWORD>(info.params[3]);
+        de->params[3] = static_cast<DWORD>(reinterpret_cast<uintptr_t>(de->paramData));
         const DWORD* const src = reinterpret_cast<const DWORD*>(static_cast<uintptr_t>(info.params[3]));
         for (unsigned long i = 0; i < count && src; ++i) de->paramData[i] = src[i];
         break;
@@ -236,6 +259,13 @@ BOOL CALLBACK EnumAxisCallback(LPCDIDEVICEOBJECTINSTANCEA obj, LPVOID context)
 class InputDriverDirectX;
 class DirectXJoystick;
 
+// EnumerateEffects returns a caller-owned array terminated by a zero descriptor.
+struct ForceTypeDesc {
+    unsigned long type, mask;
+    JET_HEAP_ARRAYS
+};
+JET_LAYOUT32(sizeof(ForceTypeDesc) == 8);
+
 // ForceEffectDirectX: one DirectInput effect on a device (0x9c bytes)
 class ForceEffectDirectX : public ForceEffect {
     friend class DirectXJoystick;
@@ -244,8 +274,8 @@ public:
     ForceEffectDirectX(InputDevice* device);
     ~ForceEffectDirectX() override;
 
-    bool __cdecl IsValid() const override;
     bool __cdecl IsPlaying() override;
+    bool __cdecl IsLoaded() override;
     bool __cdecl Start(unsigned long iterations, bool solo) override;
     bool __cdecl Stop() override;
     bool __cdecl Update() override;
@@ -255,14 +285,12 @@ public:
     using ForceEffect::Create;
     void __cdecl CriticalShutdown() override;
 
-    void ShutdownEffect() { CriticalShutdown(); }
-
 private:
     IDirectInputEffect* effect;  // +0x88
-    unsigned char flags;         // +0x8c bit 0 valid, 1 invalid, 2 iterations infinite, 3 duration infinite,
-                                 // 4 playing, 5 trigger button, 6 trigger timing
+    unsigned char flags;         // +0x8c bit 0 load requested, 1 not downloaded, 2 duration infinite,
+                                 // 3 iterations infinite, 4 suspended, 5 trigger button, 6 trigger timing
     float time;                  // +0x90 since the trigger
-    float duration;              // +0x94 seconds
+    float duration;              // +0x94 trigger repeat interval in seconds
     unsigned long axisMask;      // +0x98 the axes the device has (EnumObjects)
 };
 JET_LAYOUT32(sizeof(ForceEffectDirectX) == 0x9c);
@@ -283,7 +311,7 @@ public:
 
 protected:
     // slot 18, added by this module: create the DirectInput device and set its data format and mode
-    virtual bool __cdecl Init(Window* window, IDirectInput8A* di, const UId& id);
+    virtual bool __cdecl Init(Window* window, IDirectInput8A* di, const UId& id) = 0;
 
     void ReleaseDevice();
 
@@ -347,6 +375,11 @@ public:
     void __cdecl GetCaps(InputDeviceCaps& caps) const override;
     bool __cdecl GetProperty(DeviceProperty& p) override;
     bool __cdecl SetProperty(const DeviceProperty& p) override;
+    ForceTypeDesc* __cdecl EnumerateEffects() override;
+    void __cdecl StopAllEffects() override;
+    void __cdecl ResetEffects() override;
+    void __cdecl PauseEffects(bool on) override;
+    void __cdecl MuteEffects(bool on) override;
     ForceEffect* __cdecl CreateEffect(const PString& name, const ResourceDatabase* db, unsigned long flags) override;
     ForceEffect* __cdecl CreateEffect(const ForceInfo& info, unsigned long flags) override;
 
@@ -372,6 +405,14 @@ private:
     unsigned long capCapacity;       // +0x2bc
     struct EffectCap {
         unsigned long type, effectType, staticParams, dynamicParams;
+
+        unsigned long Mask() const
+        {
+            // DirectInput's parameter bits are in a different order from ForceInfo's.
+            const unsigned long v = staticParams | dynamicParams;
+            return ((v & 0x80) >> 7) | ((v & 5) << 1) | ((v & 0x40) >> 4) |
+                   ((v & 2) << 3) | ((v & 0x18) << 2) | ((v & 0x300) >> 1);
+        }
     };
     EffectCap* caps;                 // +0x2c0
     FastDynamicArray<ForceEffect*, 13> effects;  // +0x2c4
@@ -423,9 +464,9 @@ ForceEffectDirectX::~ForceEffectDirectX()  // 0x100010f0
     if (info.type == 3 && info.params[3]) Alloc::Delete(reinterpret_cast<void*>(static_cast<uintptr_t>(info.params[3])));
 }
 
-bool ForceEffectDirectX::IsValid() const  // 0x10001000
+bool ForceEffectDirectX::IsLoaded()  // 0x10001000
 {
-    return (flags & 1) && !(flags & 2);
+    return (flags & 3) == 1;
 }
 
 bool ForceEffectDirectX::IsPlaying()  // 0x100012d0
@@ -440,8 +481,8 @@ bool ForceEffectDirectX::IsPlaying()  // 0x100012d0
 
 bool ForceEffectDirectX::Start(unsigned long iterations, bool solo)  // 0x10001340
 {
-    flags = static_cast<unsigned char>((flags & 0xf3) | (iterations == 0xffffffff ? 4 : 0) |
-                                       (info.duration == -1 ? 8 : 0));
+    flags = static_cast<unsigned char>((flags & 0xf3) | (iterations == 0xffffffff ? 8 : 0) |
+                                       (info.duration == -1 ? 4 : 0));
     if (!effect) return false;
     if (effect->Start(iterations, solo ? 1 : 0) < 0) return false;
     flags &= 0xef;
@@ -468,14 +509,12 @@ bool ForceEffectDirectX::Update()  // 0x10001400
     bool ok = hr >= 0;
     const long trigger = info.triggerButton;
     if (flags & 0x20) {
-        if (trigger < 0 || trigger >= 0x20) flags &= ~0x20;
+        if (trigger < 0 || trigger >= 0x20) flags &= ~0x60;
     } else if (trigger >= 0 && trigger < 0x20) {
         flags = static_cast<unsigned char>((flags & ~0x40) | 0x20);
     }
-    time = static_cast<float>(static_cast<unsigned long>(info.duration)) * 1e-6f;
-    const bool wasValid = (flags & 1) && ok;
-    flags = static_cast<unsigned char>((flags & ~1) | (wasValid ? 1 : 0));
-    flags = static_cast<unsigned char>((flags & ~2) | ((flags & 1) ? 0 : 2));
+    duration = TriggerSeconds(info.triggerRepeat);
+    flags = static_cast<unsigned char>((flags & ~3) | ((flags & 1) && ok ? 1 : 2));
     if (!ok) return false;
     return ForceEffect::Update();
 }
@@ -514,7 +553,7 @@ bool ForceEffectDirectX::Create(const ForceInfo& i, unsigned long createFlags)  
     info.unknown00 |= createFlags & 0x200;
     if (info.triggerButton >= 0 && info.triggerButton < 0x20) {
         flags = static_cast<unsigned char>((flags & ~0x40) | 0x20);
-        duration = static_cast<float>(static_cast<unsigned long>(info.duration)) * 1e-6f;
+        duration = TriggerSeconds(info.triggerRepeat);
     }
     DiEffect de;
     BuildEffect(&de, info, axisMask);
@@ -556,8 +595,6 @@ void InputDeviceDirectX::Done()  // 0x10001d60
 {
     ReleaseDevice();
 }
-
-bool InputDeviceDirectX::Init(Window*, IDirectInput8A*, const UId&) { return false; }
 
 void InputDeviceDirectX::CriticalShutdown()  // 0x10001da0
 {
@@ -973,12 +1010,10 @@ DirectXJoystick::DirectXJoystick(InputDriver* driver) : InputDeviceDirectX(drive
 
 DirectXJoystick::~DirectXJoystick()  // 0x10002d10
 {
-    DestroyEffects();
+    // Done and CriticalShutdown invalidate the effects; destruction just frees the list blocks.
     if (window) window->ClearWindowHook(this);
+    effects.RemoveAll();
     if (caps) Alloc::Delete(caps);
-    caps = nullptr;
-    capCount = capCapacity = 0;
-    InputDeviceDirectX::ReleaseDevice();
 }
 
 bool DirectXJoystick::Init(Window* window, IDirectInput8A* di, const UId& id)  // 0x10002df0
@@ -1224,6 +1259,38 @@ bool DirectXJoystick::SetProperty(const DeviceProperty& p)  // 0x100036d0
     return false;
 }
 
+ForceTypeDesc* DirectXJoystick::EnumerateEffects()  // 0x100044f0
+{
+    if (!(flags & 8) || !capCount) return nullptr;
+    auto* const list = new ForceTypeDesc[capCount + 1];
+    for (unsigned long i = 0; i < capCount; ++i) list[i] = {caps[i].type, caps[i].Mask()};
+    list[capCount] = {};
+    return list;
+}
+
+void DirectXJoystick::StopAllEffects()  // 0x100045f0, 0x10004ac0
+{
+    if (!device || !(flags & 8)) return;
+    device->SendForceFeedbackCommand(DISFFC_STOPALL);
+    // Each effect also clears its restart flags, even if the device command failed.
+    for (auto it = effects.First(); it.node; ++it) (*it)->Stop();
+}
+
+void DirectXJoystick::ResetEffects()  // 0x10004630
+{
+    if (device && (flags & 8)) device->SendForceFeedbackCommand(DISFFC_RESET);
+}
+
+void DirectXJoystick::PauseEffects(bool on)  // 0x10004660
+{
+    if (device && (flags & 8)) device->SendForceFeedbackCommand(on ? DISFFC_PAUSE : DISFFC_CONTINUE);
+}
+
+void DirectXJoystick::MuteEffects(bool on)  // 0x100046a0
+{
+    if (device && (flags & 8)) device->SendForceFeedbackCommand(on ? DISFFC_SETACTUATORSOFF : DISFFC_SETACTUATORSON);
+}
+
 ForceEffect* DirectXJoystick::CreateEffect(const PString& name, const ResourceDatabase* db, unsigned long flags)  // 0x100047d0
 {
     if (!device) return nullptr;
@@ -1260,15 +1327,10 @@ ForceEffect* DirectXJoystick::CreateEffect(const ForceInfo& info, unsigned long 
 
 unsigned long DirectXJoystick::CapabilityMask(unsigned long type) const  // 0x10002b80
 {
-    if (!(flags & 8) || !capCount) return 0;
-    for (unsigned long i = 0; i < capCount; ++i) {
-        if (caps[i].type != type) continue;
-        unsigned long v = caps[i].staticParams | caps[i].dynamicParams;
-        // the original reshuffles the DIEFFECTINFO flags into the ForceInfo flag word
-        v = ((v & 0x300) >> 1) | (((v & 2) * 2 | (v & 0x18)) * 2 | (v & 5)) * 2 |
-            (((v >> 3) & 0x10 | (v & 0x40)) >> 4);
-        return v;
-    }
+    if (!(flags & 8)) return 0;
+    // Creation uses the last matching capability; enumeration preserves duplicates.
+    for (unsigned long i = capCount; i; --i)
+        if (caps[i - 1].type == type) return caps[i - 1].Mask();
     return 0;
 }
 
@@ -1297,10 +1359,9 @@ void DirectXJoystick::DestroyEffects()  // 0x100042f0 / 0x10003310
     for (FastDynamicArray<ForceEffect*, 13>::Iterator it = effects.First(); it.node;) {
         ForceEffect* const e = *it;
         it = effects.Remove(it);
-        static_cast<ForceEffectDirectX*>(e)->ShutdownEffect();
+        e->Invalidate();
         e->ReleaseReference();
     }
-    if (window) window->ClearWindowHook(this);
 }
 
 void DirectXJoystick::Done()  // 0x10003310
@@ -1314,18 +1375,13 @@ void DirectXJoystick::Done()  // 0x10003310
         device->SetProperty(DIPROP_AUTOCENTER, &prop.diph);
         flags &= 0xf7;
     }
-    if (device) {
-        device->Unacquire();
-        device->Release();
-        device = nullptr;
-    }
-    handle = nullptr;
-    valid = false;
+    ReleaseDevice();
 }
 
 void DirectXJoystick::CriticalShutdown()  // 0x100042f0
 {
     DestroyEffects();
+    if (window) window->ClearWindowHook(this);
 }
 
 void DirectXJoystick::UpdateEffects(float dt)  // part of 0x10003ad0
@@ -1341,9 +1397,8 @@ void DirectXJoystick::UpdateEffects(float dt)  // part of 0x10003ad0
         ForceEffectDirectX* const fx = static_cast<ForceEffectDirectX*>(e);
         unsigned char& ef = fx->flags;
         if ((ef & 2) && (flags & 0x10) && (ef & 1)) fx->Load();
-        const bool infinite = (ef >> 2) & 1;
-        if (((infinite || (ef & 8)) && !(ef & 2)) && (ef & 1) && (ef & 0x10) && (flags & 0x20))
-            fx->Start(infinite ? 0xffffffff : 1, false);
+        if ((ef & 0x0c) && (ef & 3) == 1 && (ef & 0x10) && (flags & 0x20))
+            fx->Start((ef & 4) ? 1 : 0xffffffff, false);
         // the original tests bit 6 of info.unknown00 here but sets bit 6 of the effect flags (kept)
         if (!(fx->info.unknown00 & 0x40) && (flags & 0x40) && (ef & 0x20)) {
             const int button = static_cast<int>(fx->info.triggerButton);
