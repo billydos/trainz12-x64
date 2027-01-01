@@ -158,3 +158,11 @@ GL.target	offscreen	Real WGL	independence	rogl_texture_smoke	Direct, pooled, dep
 GL.target	native NV activation	WGL	independence	rogl_texture_smoke	Extension required	Conditional	Unavailable; ARB ran	BLOCKED	JFP4.5	notes/JFP.md#jfp45	-
 GL.mode	Driver distant lighting and image settings	Game not launched	game	-	Matched camera and cache	Frame sequence	Not sampled	UNTESTED	JFP4.5	notes/JFP.md#jfp45	-
 DX.mode	exclusive and physical loss	Hidden windows	independence	-	Desktop safety	No live mode switch	Not induced	UNTESTED	JFP4.5	notes/JFP.md#jfp45	-
+WS.tile	raw A1 release	Water IAT only	differential	diff_ws_u9	Side 0 and 1 logs	Observe both releases	Local A0 only vs retail A0 and A1 before filtering	FAIL	JFP4.6-BEFORE	notes/WaterSystem.md#jfp46	D043
+WS.tile	raw A1 release	Water and Core IAT	differential	diff_ws_u9	Unfiltered and empty allocation maps	Both blocks released	100 checks matched with both dependency sets	PASS	JFP4.6	notes/WaterSystem.md#jfp46	D043
+WS.bump.draw	alpha cache and direct	Three ordinary graphs	differential	-	Camera and distinct lights then null	38 identical events	Matched, opacity 0.375	PASS	JFP4.6	notes/WaterSystem.md#jfp46 jfp_water	D006
+WS.bump.constants	full upload	Two dependency sets	differential	diff_ws_u8a	Three-axis draw	Raw words equal	Matched	PASS	JFP4.6	notes/WaterSystem.md#jfp46	D007
+WS.ocean.constants	full upload	Two dependency sets	differential	diff_ws_u8a	Three-axis draw	Raw words equal	Matched	PASS	JFP4.6	notes/WaterSystem.md#jfp46	D007
+WS.fres	interpolation cycle	Paired recorder	differential	diff_ws_u8a	40 frames plus ten stage pairs	Ordered binds, delta and draw	3246 total checks matched twice	PASS	JFP4.6	notes/WaterSystem.md#jfp46	-
+WS.fres	Quick Drive flash	Historical DX9 captures	game	-	40 frames, 66 green samples per frame	Stock-like step after fix	46.4848 before, 0.2273 stock Water, 0.2424 historical fix	PARTIAL	JFP4.6	notes/WaterSystem.md#jfp46	-
+WS.fres	fresh Quick Drive	Current Water b2669b091b2e	game	-	Matched live frame sequence	Current game capture	No launch	UNTESTED	JFP4.6	notes/WaterSystem.md#jfp46	-

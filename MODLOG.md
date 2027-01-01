@@ -4806,3 +4806,9 @@ These runs do not isolate a particular DLL or implicate the new server library.
 - [Hidden graphics controls](notes/JFP.md#jfp45): repeat HAL transfers after
   windowed reset, verify selected vs effective WGL samples and stencil across
   recreation, report unsupported native paths separately. No fullscreen switch.
+
+## Jet Functional Parity — JFP4.6 WaterSystem (2027-01-02)
+
+- [Water controls](notes/WaterSystem.md#jfp46): follow visible-box destruction
+  into Core instead of masking the free (D043). Verified 40 interpolation
+  calls, direct and cached submission and remeasured the archived flash case.

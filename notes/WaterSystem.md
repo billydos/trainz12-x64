@@ -294,3 +294,29 @@ change between adjacent averages, on the 0–255 scale:
 | All local, corrected WaterSystem | 0.24 |
 
 This checks the reported synchronous flash, not frame-by-frame identity.
+
+## JFP4.6
+
+`jfp43b`, `20270101T200902074710Z`: U1 28,027 checks, U5 26 scenarios and
+13 standalone checks, U7 111 scenarios, U8a 3,246 checks and U9 100. U5–9
+also passed with local RenderSystem and Core (`jfp4/wateralt`). The
+[draw recorder](jfp/WaterABI.md) now matches all 38 events for retail,
+Water-only substitution and all-local ordinary names. Camera, model and lights
+remain distinct, including null lights and opacity 0.375. U8a keeps the full
+Bump/Ocean constants and compares 40 actual detail-pass calls on a two-texture
+clock, including wrap, four weight components and draw order. These are calls,
+not pixels. No zero substituted for an indeterminate value.
+
+D043: `diff_ws_u9 . WaterTiled 0` originally showed only free A0, side 1
+showed A0 and A1. The filter removed **all** A1 frees. Track Water-owned
+blocks at the Core allocator boundary too. Both the 36-byte tile and 220-byte
+box are released on each side; no filter or outstanding allocation remains.
+
+Recomputed the above flash metric on nine archived 40-frame series in
+`game61388/run-debug-*` (top-down 32-bit BMP, `000` to `039`, green at BGRA
+offset 1). `jet01/off`, `jet01/on`, `retail01/atsea` each give 46.4848;
+`water01/settled` 0.2273; `fixed01/settled` 0.2424. Water hashes in start
+manifests: `b0adcda0ffe6`, `594aeb406592`, `94065960ff03` respectively.
+Other views are not interchangeable. `flash46.json` keeps per-frame averages
+and sample hashes privately. These are not new frames of `b2669b091b2e`;
+repeat with the current DLL at the JFP5 Quick Drive gate.

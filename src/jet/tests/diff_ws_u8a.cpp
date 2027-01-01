@@ -1292,6 +1292,27 @@ static void FresWavePasses(void* object, FakeSet& f, FakeWaterAnimation& animati
               LogCount(g_logSide, "render buf disp view null ") == 4, "mixed programmable and fixed streams");
     Check(LogCount(g_logSide, "viewmat disp 3f800000") == 6 &&
               LogCount(g_logSide, "viewmat disp 00000000") == 6, "FresWave per-chunk model views");
+
+    // Drive the real interpolation pass through two texture wraps, separate from the stage operand check.
+    using Detail = void(__thiscall*)(void*, void*);
+    auto detail = Func<Detail>(g_logSide, "?CalculateDetailTexture@WaterMaterialFresWave@Jet@@IBEXPAVDisplay@2@@Z");
+    clock.numFrames = 2;
+    for (int frame = 0; frame < 40; ++frame) {
+        clock.currentFrame = frame / 10 % 2;
+        clock.deltaFrame = (frame % 10) * 0.1f;
+        const auto start = g_log[g_logSide].size();
+        detail(object, f.display);
+        const auto& log = g_log[g_logSide];
+        auto first = log.begin() + start;
+        const auto tex0 = clock.currentFrame ? "stage tex1 0" : "stage tex0 0";
+        const auto tex1 = clock.currentFrame ? "stage tex0 1" : "stage tex1 1";
+        auto left = std::find(first, log.end(), tex0);
+        auto right = std::find(left, log.end(), tex1);
+        const float d = clock.deltaFrame, weight[]{d, d, d, d};
+        auto upload = std::find(right, log.end(), "setconst disp 1 " + HexVec(weight, 4));
+        Check(std::find_if(upload, log.end(), [](const auto& line) { return line.find("square 35 ") == 0; }) != log.end(),
+              "ordered frame pair, blend weight and interpolation draw");
+    }
     Check(!LogHas(g_logSide, "unexpected"), "FresWave unexpected virtual call");
 }
 
