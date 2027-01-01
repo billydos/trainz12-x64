@@ -429,8 +429,8 @@ void ResourceSystem::AcquireSlot(const Resource* r)
         if (!s.used || s.resource != r) continue;
         rs->slotsLock.Unlock();
         s.lock.Lock(~0ul);
-        rs->slotsFree.Wait(~0ul);
         s.used = true;
+        rs->slotsFree.Wait(~0ul);
         return;
     }
     rs->slotsFree.Wait(~0ul);
