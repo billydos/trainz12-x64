@@ -4767,3 +4767,14 @@ These runs do not isolate a particular DLL or implicate the new server library.
   in the [register](tools/jfp/differences.tsv), including D018–21 found during repair.
 - D004 and D022 retain safety departures. No retail algorithm changes, game run,
   hardware qualification, live crash or dump. Next: JFP4.1.
+
+## Jet Functional Parity — JFP4.1 RenderSystem (2027-01-01)
+
+- [Win32 controls](notes/jfp/RenderSystem.md): material factory/cache, blend restore,
+  shader lookup and teardown, file worker cancellation, mip append and rebinding,
+  and empty bitmap consumers. All four ordinary-name pairs matched.
+- Fixed two fixtures: missing executable data in the shader corpus (D023) and
+  a dangling reference in ASCII texture setup (D024). No confirmed new port error.
+- Recorded existing safety differences D025/26. D014 narrowed on real driver
+  loaders. D027 tracks the unchecked stock Null resize path; no forced invalid
+  access, device or game run. Next: JFP4.2.

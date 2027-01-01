@@ -166,6 +166,8 @@ base cohort. Re-scan if any DLL or map changed. Do not mix stale test programs i
 4. [JFP4–6](../JFP_PLAN.md#jfp4--subsystems) include consolidation gates JFP4.9
    and JFP5.9. Fix confirmed reconstruction defects **before leaving each stage**,
    not at the next consolidation. Preserve the negative controls in all three registers.
+   [RenderSystem](jfp/RenderSystem.md) records the first JFP4 exit, including
+   the distinction between ordinary-name, paired and no-context driver checks.
 
 ## JFP3-FIX
 

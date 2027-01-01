@@ -75,3 +75,34 @@ KRS.frame	KernelResources	0x1a90	virtual	direct	BitmapResources.cpp:317 BitmapFr
 KRS.tint	KernelResources	0x2320	virtual	direct	BitmapResources.cpp:374 ColourResource::LoadTxt	Color components and blend	medium	local	notes/jfp/Loading.md
 RS.texture.io	RenderSystem	0x48ea0	virtual	direct	TextureResource.cpp:270 TextureResource::Lock	TEX handoff and levels	high	local	notes/jfp/Texture.md
 RS.texture.io	RenderSystem	0x48e80	export	direct	TextureResource.cpp:263 TextureResource::UnloadDataOnly	Detached bitmap and reload	high	local	notes/jfp/Texture.md
+RS.material	RenderSystem	0x35670	virtual	direct	MaterialManager.cpp:274 MaterialManager::Create	MaterialManager[3]	high	local	Plugin lookup 357da, table insertion 35a49
+RS.material	RenderSystem	0x328f0	export	direct	MaterialInstance.cpp:294 RsMatRename	Material rename	high	local	Find, remove, update, reinsert 32910..3294b
+RS.material	RenderSystem	0xc240	export	direct	MaterialFields.cpp:198 RsMaterialAddProperty	Material[18]	medium	local	Replace existing key before append
+RS.material	Render3DCore	0xc030	virtual	direct	SimpleMaterials.cpp:84 NoTextureMaterial::Bind	Material[12]	high	local	Pass zero calls c070
+RS.material	Render3DCore	0xc050	virtual	direct	SimpleMaterials.cpp:89 NoTextureMaterial::Unbind	Material[13]	high	local	Pass zero calls c130
+RS.display	RenderSystem	0x33d0	export	direct	DisplayState.cpp:201 Display::SetAlphaBlendFunction	NoTextureMaterial::SetDisplayState	high	local	Save and restore source and destination
+RS.display	RenderSystem	0x3930	export	direct	DisplayState.cpp:291 Display::SetAlphaBlendMode	NoTextureMaterial::ClearDisplayState	medium	local	Per-display blend state
+RS.kernel	RenderSystem	0x39af0	virtual	direct	RenderKernel.cpp:131 RsRenderKernelInit	RenderKernel[5]	high	local	39b71 then 39bbd
+RS.kernel	RenderSystem	0x394e0	export	thunk	RenderKernelLifetime.cpp:334 RsRenderKernelDtorImpl	RenderKernel teardown	high	local	Qualified Task destruction 39636
+RS.mod.task	RenderSystem	0x37630	virtual	direct	Modifiers.cpp:421 ModifierUpdateTask::Update	ModifierList user	medium	local	U4 priority, removal and stamps
+RS.program	RenderSystem	0x20820	export	direct	ExtendedGfxLanguage.cpp:41 ExtendedGfxLanguage::LoadProgram	Embedded program parsing	high	local	Seven input files required by U3
+RS.shader	RenderSystem	0x9760	export	direct	ShaderLoaders.cpp:428 CGShaderLoader::GetShader	Lookup then slot 4	high	local	97c5..97d0
+RS.shader	RenderSystem	0x9850	export	direct	ShaderLoaders.cpp:442 CGShaderLoader::GetShaderConstant	Lookup then slot 5	high	local	98b5..98c0
+RS.shader	RenderSystem	0x9590	export	direct	ShaderLoaders.cpp:413 CGShaderLoader::Release	Loader teardown	high	local	Deleting calls 9601 and 96b0
+RS.base.pop	RenderDirectX9	0xb8e0	virtual	direct	DisplayShaders.cpp:178 CreateShaderLoader	Display[85]	high	local	14564 slots 4/5 at 1750 and 17e0
+RS.base.pop	RenderOpenGL	0xb680	virtual	direct	DisplayObject.cpp:1025 SlotCreateShaderLoader	Display[85]	high	local	2d338 slots 4/5 at 1850 and 1900
+RS.cube	RenderSystem	0x484a0	private	direct	TextureResource.cpp:730 TextureResource::SaveMipMap	Recursive MMAP writer	high	local	48699..486a6; D025 capacity difference
+RS.texture.io	RenderSystem	0x1320	export	direct	TextureResource.cpp:180 TextureResource::SetDefaultFileCompression	ASCII compression defaults	medium	local	U6b cdecl char pointer
+RS.texture.io	RenderSystem	0x1440	export	direct	TextureResource.cpp:361 TextureResource::GetBitmap	Slots 42..44	high	local	146e to KS 4a30; D026 null guard
+RS.texture.io	RenderSystem	0x48a20	virtual	direct	TextureResource.cpp:335 TextureResource::GetMip	TextureResource[43]	high	local	48a62 unchecked in retail
+RS.consumer	RenderSystem	0x8360	virtual	direct	BitmapTextureResource.cpp:106 BitmapTextureResource::Load	Published -tex rebind	high	local	New bitmap child by name
+RS.consumer	RenderSystem	0x84b0	virtual	direct	BitmapTextureResource.cpp:72 BitmapTextureResource::Lock	Wrapper and child	high	local	Successful child need not have pixels
+RS.consumer	RenderSystem	0x6d90	virtual	direct	AsciiTextureResource.cpp:837 AsciiTextureResource::GetMipLock	Save via 4820f	high	local	6adf vs 6afb primary and alpha
+RS.stream	RenderSystem	0x41730	virtual	direct	TextureManager.cpp:588 TextureManager::Create	File-backed TextureRes	high	local	Named database cache
+RS.stream	RenderSystem	0x42480	export	direct	TextureManager.cpp:181 TextureManager::Update	Begin 41c70	high	local	Worker publication and append 425f0
+RS.stream	RenderSystem	0x42950	export	direct	TextureManager.cpp:361 TextureManager::CancelResizeTexture	Queued, running and ready requests	high	local	423e0 to 40070
+RS.stream	RenderSystem	0x46cb0	export	direct	TextureObject.cpp:127 TextureRes::ChangeMipCount	Successful worker append	high	local	46cf4 format query before replacement
+RS.stream	RenderSystem	0x46a10	virtual	direct	TextureObject.cpp:229 TextureRes::Bind	Units 3 and 5	high	local	DisplayTextureNull 1fe60
+RS.null.format	RenderSystem	0x1dec0	virtual	folded	DisplayTexture.cpp:629 DisplayTextureNull::GetJetFormat	ChangeMipCount format source	high	local	Zero result
+RS.null.format	RenderSystem	0x20030	export	direct	DisplayTexture.cpp:391 DisplayTextureNull::CheckFormat	Conversion check	high	local	2005a null link check
+RS.null.format	RenderSystem	0x1f8c0	virtual	direct	DisplayTexture.cpp:328 DisplayTextureNull::Create	ChangeMipCount replacement	high	local	1f9e8..1f9eb unchecked link
