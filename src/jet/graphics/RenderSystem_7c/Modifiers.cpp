@@ -166,7 +166,22 @@ Modifier::Result __cdecl Modifier::SetHost(RenderKernel* kernel)
     return 6;
 }
 
+// These five Win32 base slots return null without writing the hidden Result buffer.
+#if defined(_M_IX86)
+#define MODIFIER_BASE_ZERO { __asm xor eax, eax __asm ret }
+__declspec(naked) Modifier::Result __cdecl Modifier::Update(float) MODIFIER_BASE_ZERO
+__declspec(naked) ModifierHost::Result __cdecl ModifierHost::Add(Modifier*) MODIFIER_BASE_ZERO
+__declspec(naked) ModifierHost::Result __cdecl ModifierHost::Remove(const Modifier*) MODIFIER_BASE_ZERO
+__declspec(naked) ModifierHost::Result __cdecl ModifierHost::Remove(const PString&) MODIFIER_BASE_ZERO
+__declspec(naked) ModifierHost::Result __cdecl ModifierHost::UpdateModifiers(float) MODIFIER_BASE_ZERO
+#undef MODIFIER_BASE_ZERO
+#else
 Modifier::Result __cdecl Modifier::Update(float) { return 0; }
+ModifierHost::Result __cdecl ModifierHost::Add(Modifier*) { return 0; }
+ModifierHost::Result __cdecl ModifierHost::Remove(const Modifier*) { return 0; }
+ModifierHost::Result __cdecl ModifierHost::Remove(const PString&) { return 0; }
+ModifierHost::Result __cdecl ModifierHost::UpdateModifiers(float) { return 0; }
+#endif
 
 void __cdecl Modifier::InitInstance(Modifier& to) const
 {
@@ -188,15 +203,11 @@ ModifierHost& ModifierHost::operator=(const ModifierHost&) { return *this; }
 ModifierHost::~ModifierHost() {}
 
 Modifier* __cdecl ModifierHost::Find(const PString&) { return nullptr; }
-ModifierHost::Result __cdecl ModifierHost::Add(Modifier*) { return 0; }
 ModifierHost::Result __cdecl ModifierHost::InsertBefore(Modifier*) { return 2; }
 ModifierHost::Result __cdecl ModifierHost::InsertBefore(Modifier*, const Modifier*) { return 2; }
 ModifierHost::Result __cdecl ModifierHost::InsertAfter(Modifier*) { return 2; }
 ModifierHost::Result __cdecl ModifierHost::InsertAfter(Modifier*, const Modifier*) { return 2; }
-ModifierHost::Result __cdecl ModifierHost::Remove(const Modifier*) { return 0; }
-ModifierHost::Result __cdecl ModifierHost::Remove(const PString&) { return 0; }
 void __cdecl ModifierHost::RemoveAll() {}
-ModifierHost::Result __cdecl ModifierHost::UpdateModifiers(float) { return 0; }
 
 void ModifierHost::SetModifierHost(ModifierHost* h, const Modifier* m) const { const_cast<Modifier*>(m)->host = h; }
 
