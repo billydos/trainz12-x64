@@ -1134,12 +1134,17 @@ static void RunReal()
         for (char c = 'a'; c <= 'h'; ++c) archives.push_back(binDir + "\\..\\Builtin\\ts12" + c + ".ja");
     for (const std::string& path : archives) {
         PS n = Name("kfsreal");
+        // A mounted archive owns interned directory names, not private copies.
+        const auto liveRefs = [] { return static_cast<const int*>(*pstringCache)[1]; };
+        const int before = liveRefs();
         a.subst(&n, path.c_str(), false);
+        Log("mounted references " + Num(liveRefs() - before));
         Log("real " + path.substr(path.rfind('\\') + 1) + " " + Num(a.buildVersion(&n)) + " " + Num(a.productCode(&n)));
         const std::vector<std::string> dirs = ArchiveDirs(path);
         Log("dirs " + Num(dirs.size()));
         for (const std::string& d : dirs) ListDir(a, "kfsreal", d);
         a.subst(&n, nullptr, false);
+        Log("unmounted references " + Num(liveRefs() - before));
         Drop(n);
     }
 }

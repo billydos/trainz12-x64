@@ -89,7 +89,8 @@ bool Next(FileSub* archive, const char* pattern, long cursor, File::Entry* entry
 }  // namespace ArchiveCursor
 
 struct ArcRecord;
-struct ArcChunk;
+template<unsigned N> struct RecordChunk;
+using ArcChunk = RecordChunk<61>;
 
 // an archive (a .ja file, FileSubArchive.cpp): "ARCH", then chunks {id, u32 size}: "INFO" (the Info below), one
 // "FIL " per file {File::Entry, data} ("FIL!" once deleted) and "IDX " (the directory: {offset, size, Entry} per
@@ -153,7 +154,6 @@ private:
     bool IsDir(const char* path, bool normalize);                                  // 0x10026d70
     ArcRecord* NewRecord(const File::Entry& e, unsigned long offset, unsigned long size);  // 0x10027a40
     void Insert(ArcRecord* r);  // into the hash and at the ring's end
-    unsigned long RecordCount() const;
     Place First() const;
     Place Last() const;  // 0x10028a50
 

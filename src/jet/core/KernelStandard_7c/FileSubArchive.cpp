@@ -11,9 +11,8 @@
 #include <cstdio>
 #include <cstring>
 #include <deque>
+#include <new>
 #include <set>
-#include <string>
-#include <unordered_map>
 #include <vector>
 
 namespace Jet {
@@ -116,11 +115,14 @@ struct Locked {
 // initialisers do, so PackedHeap::DebugPrintAll lists it first)
 extern PackedHeapMP fileSubArchiveHeap;
 
-// a file of the archive (from fileSubArchiveHeap: {offset, size, Entry size, length, crc, attrib, name} in the
-// original); the name in lower case
+// 0x10027a40: the lowercase name starts at +0x16 in the same packed allocation.
 struct ArcRecord {
-    static void* operator new(size_t n) { return fileSubArchiveHeap.Alloc(static_cast<unsigned int>(n)); }
+    static void* operator new(size_t n, const File::Path& path)
+    {
+        return fileSubArchiveHeap.Alloc(static_cast<unsigned>(n) + path.Length() + 1);
+    }
     static void operator delete(void* p) { fileSubArchiveHeap.Free(static_cast<unsigned char*>(p)); }
+    static void operator delete(void* p, const File::Path&) { operator delete(p); }
 
     unsigned long offset;  // the data
     unsigned long size;    // the bytes stored
@@ -128,25 +130,53 @@ struct ArcRecord {
     unsigned long length;  // Entry::length
     unsigned long crc;
     unsigned short attrib;
-    std::string name;
+    char name[1];
 };
+static_assert(sizeof(ArcRecord) == 0x18 && offsetof(ArcRecord, name) == 0x16);
 
-// the record ring: chunks of 61 (0x100 bytes in the original) {next, prev, count, items}
-struct ArcChunk {
-    ArcChunk* next;
-    ArcChunk* prev;
+// 0x100288d0 and 0x10028d20 use the same ring layout, with different capacities.
+template<unsigned N>
+struct RecordChunk {
+    JET_HEAP_OBJECT
+    RecordChunk* next;
+    RecordChunk* prev;
     unsigned long count;
-    ArcRecord* items[61];
+    ArcRecord* items[N];
 };
 
-// the name hash (401 buckets in the original, each a ring of records): the first record of a name is found
 struct FileSubArchive::Hash {
-    std::unordered_map<std::string, std::vector<ArcRecord*>> names;
-    std::vector<ArcRecord*> gone;  // unlinked records (still reachable through a name that was not erased)
+    JET_HEAP_OBJECT
+    using Bucket = RecordChunk<13>;
+    Bucket* buckets[401]{};
+    unsigned long count = 0;
+    std::vector<ArcRecord*> gone;  // a wildcard unlink need not remove the same name from the hash
+
+    ~Hash();
+    Bucket*& Chain(const File::Path& path) { return buckets[path.GetFilePathHash() % 401]; }
+    ArcRecord* Find(const File::Path& path, bool erase = false);
 };
-// the directories known from the directory (a set of PStrings in the original, by their text)
+
+// 0x10028090: directory tree nodes use Alloc, not the CRT or the archive record heap.
+template<class T>
+struct DirectoryAlloc {
+    using value_type = T;
+    DirectoryAlloc() = default;
+    template<class U> DirectoryAlloc(const DirectoryAlloc<U>&) noexcept {}
+
+    T* allocate(size_t n)
+    {
+        if (n > UINT_MAX / sizeof(T)) throw std::bad_array_new_length();
+        if (void* p = Alloc::New(static_cast<unsigned>(n * sizeof(T)))) return static_cast<T*>(p);
+        throw std::bad_alloc();
+    }
+
+    void deallocate(T* p, size_t) noexcept { Alloc::Delete(p); }
+    template<class U> bool operator==(const DirectoryAlloc<U>&) const noexcept { return true; }
+    template<class U> bool operator!=(const DirectoryAlloc<U>&) const noexcept { return false; }
+};
+
 struct FileSubArchive::Dirs {
-    std::set<std::string> names;
+    std::set<PString, std::less<PString>, DirectoryAlloc<PString>> names;
 };
 // the read cursors (a ring of chunks of 4 in the original, never shrunk)
 struct FileSubArchive::Cursors {
@@ -166,12 +196,11 @@ void Advance(FileSubArchive::Place& p)  // 0x10027ae0
 }
 
 // 0x10028950: the item goes, the ones after it in its chunk move down; an emptied chunk is freed
-void Erase(ArcChunk*& ring, FileSubArchive::Place p)
+template<unsigned N>
+void Erase(RecordChunk<N>*& ring, RecordChunk<N>* c, ArcRecord** item)
 {
-    if (!ring || !p.item) return;
-    ArcChunk* const c = p.chunk;
     ArcRecord** const last = c->items + c->count - 1;
-    if (p.item < last) std::memmove(p.item, p.item + 1, (last - p.item) * sizeof(ArcRecord*));
+    if (item < last) std::memmove(item, item + 1, (last - item) * sizeof(ArcRecord*));
     if (c->count != 1) {
         --c->count;
         return;
@@ -187,18 +216,19 @@ void Erase(ArcChunk*& ring, FileSubArchive::Place p)
     delete c;
 }
 
-void Append(ArcChunk*& ring, ArcRecord* r)  // 0x100288d0
+template<unsigned N>
+void Append(RecordChunk<N>*& ring, ArcRecord* r)
 {
-    ArcChunk* last;
+    RecordChunk<N>* last;
     if (!ring) {
-        last = new ArcChunk;
+        last = new RecordChunk<N>;
         last->count = 0;
         last->next = last->prev = last;
         ring = last;
     } else {
         last = ring->prev;
-        if (last->count == 61) {
-            ArcChunk* const c = new ArcChunk;
+        if (last->count == N) {
+            auto* const c = new RecordChunk<N>;
             c->count = 0;
             c->next = ring;
             c->prev = last;
@@ -215,7 +245,7 @@ void Fill(File::Entry& e, const ArcRecord& r)
 {
     const File::Entry none;
     e = none;
-    *reinterpret_cast<File::Path*>(e.name) = r.name.c_str();
+    *reinterpret_cast<File::Path*>(e.name) = r.name;
     e.size = r.plain;
     e.length = r.length;
     e.crc = r.crc;
@@ -225,6 +255,38 @@ void Fill(File::Entry& e, const ArcRecord& r)
 }  // namespace
 
 // ---- the archive
+
+FileSubArchive::Hash::~Hash()
+{
+    for (Bucket* first : buckets) {
+        if (!first) continue;
+        Bucket* c = first;
+        do {
+            Bucket* next = c->next;
+            delete c;
+            c = next;
+        } while (c != first);
+    }
+    for (ArcRecord* r : gone) delete r;
+}
+
+// 0x100287c0: search in insertion order, including duplicate names.
+ArcRecord* FileSubArchive::Hash::Find(const File::Path& path, bool erase)
+{
+    Bucket*& first = Chain(path);
+    if (!first) return nullptr;
+    Bucket* c = first;
+    do {
+        for (unsigned i = 0; i < c->count; ++i) {
+            ArcRecord* r = c->items[i];
+            if (std::strcmp(r->name, path.text) != 0) continue;
+            if (erase) Erase(first, c, c->items + i);
+            return r;
+        }
+        c = c->next;
+    } while (c != first);
+    return nullptr;
+}
 
 FileSubArchive::FileSubArchive(const char* p, bool writable)
     : path(p), flags(0), fd(-1), readOnly(!writable), hash(new Hash), dirs(new Dirs), cursors(new Cursors)
@@ -281,7 +343,6 @@ FileSubArchive::~FileSubArchive()
             c = n == ring ? nullptr : n;
         }
         ring = nullptr;
-        for (ArcRecord* r : hash->gone) delete r;
         delete hash;
         delete dirs;
         delete cursors;
@@ -298,18 +359,6 @@ FileSubArchive::~FileSubArchive()
 void FileSubArchive::SetDefaultBuildVersion(unsigned long v) { defaultBuild = v; }  // 0x10027990
 void FileSubArchive::SetDefaultProductCode(unsigned long v) { defaultProduct = v; }  // 0x100279a0
 
-unsigned long FileSubArchive::RecordCount() const
-{
-    unsigned long n = 0;
-    if (ArcChunk* c = ring) {
-        do {
-            n += c->count;
-            c = c->next;
-        } while (c != ring);
-    }
-    return n;
-}
-
 FileSubArchive::Place FileSubArchive::First() const
 {
     return ring ? Place{ring->items, ring, ring} : Place{nullptr, nullptr, nullptr};
@@ -324,27 +373,28 @@ FileSubArchive::Place FileSubArchive::Last() const
 
 ArcRecord* FileSubArchive::NewRecord(const File::Entry& e, unsigned long offset, unsigned long size)
 {
-    File::Path name;
-    name = *reinterpret_cast<const File::Path*>(e.name);
+    File::Path name(e.name);
     name.ToLower();
-    return new ArcRecord{offset, size, e.size, e.length, e.crc, e.attrib, name.text};
+    auto* r = new (name) ArcRecord{offset, size, e.size, e.length, e.crc, e.attrib, {}};
+    std::strcpy(r->name, name.text);
+    return r;
 }
 
 void FileSubArchive::Insert(ArcRecord* r)  // 0x10028680 and 0x100288d0
 {
-    hash->names[r->name].push_back(r);
+    Append(hash->Chain(File::Path(r->name)), r);
     Append(ring, r);
+    info.count = ++hash->count;
 }
 
 void FileSubArchive::AddRecord(const File::Entry& e, unsigned long offset, unsigned long size)
 {
     ArcRecord* const r = NewRecord(e, offset, size);
-    if (r->name.empty()) {
+    if (!r->name[0]) {
         delete r;
         return;
     }
     Insert(r);
-    info.count = RecordCount();
 }
 
 // each directory above the file that is not known yet; the file's own directory is the cached one then
@@ -358,7 +408,7 @@ void FileSubArchive::AddDirs(const char* name)
     const File::Path keep(p);
     do {
         if (IsDir(p.text, false)) break;
-        dirs->names.insert(p.text);
+        dirs->names.emplace(p.text);
         cut = std::strrchr(p.text, '/');
         if (!cut) {
             p.text[0] = 0;
@@ -380,7 +430,7 @@ bool FileSubArchive::IsDir(const char* p, bool normalize)
     }
     Locked lock(listLock);
     if (std::strcmp(dirCache.text, key) == 0) return true;
-    const bool found = dirs->names.count(key) != 0;
+    const bool found = dirs->names.count(PString(key)) != 0;
     if (found) dirCache = key;
     return found;
 }
@@ -428,7 +478,7 @@ void FileSubArchive::WriteIndex()
     const long sizeAt = Crt80::_tell(fd);
     unsigned long zero = 0;
     Crt80::_write(fd, &zero, 4);
-    info.count = RecordCount();
+    info.count = hash->count;
     // (the original's buffer is not cleared: the bytes after each name are whatever the heap held)
     std::vector<unsigned char> block(info.count * kIndexEntry + 1);  // (never a null buffer for _write)
     unsigned char* at = block.data();
@@ -495,9 +545,8 @@ bool FileSubArchive::Next(const char* pattern, long cursor, File::Entry* entry, 
         File::Path p(pattern);
         p.ToLower();
         p.Normalize();
-        auto at = hash->names.find(p.text);
-        if (at != hash->names.end() && !at->second.empty()) {
-            const ArcRecord& r = *at->second.front();
+        if (const ArcRecord* match = hash->Find(p)) {
+            const ArcRecord& r = *match;
             c.pos = static_cast<long>(r.offset);
             size = r.size;
             found = true;
@@ -511,7 +560,7 @@ bool FileSubArchive::Next(const char* pattern, long cursor, File::Entry* entry, 
         while (c.at.item) {
             const ArcRecord& r = **c.at.item;
             const char* rest;
-            if (File::Path::IsMatch(r.name.c_str(), pattern, &rest)) {
+            if (File::Path::IsMatch(r.name, pattern, &rest)) {
                 c.pos = static_cast<long>(r.offset);
                 size = r.size;
                 found = true;
@@ -519,13 +568,13 @@ bool FileSubArchive::Next(const char* pattern, long cursor, File::Entry* entry, 
                 Advance(c.at);
                 break;
             }
-            if (rest && rest > r.name.c_str()) {
+            if (rest && rest > r.name) {
                 c.pos = static_cast<long>(r.offset);
                 size = r.size;
                 found = true;
                 Fill(*entry, r);
                 entry->attrib |= 0x11;
-                entry->name[rest - r.name.c_str()] = 0;
+                entry->name[rest - r.name] = 0;
                 Advance(c.at);
                 break;
             }
@@ -551,7 +600,6 @@ bool FileSubArchive::Next(const char* pattern, long cursor, File::Entry* entry, 
                 c.pos += kEntry;
                 ArcRecord* const r = NewRecord(*entry, static_cast<unsigned long>(c.pos), h.size);
                 Insert(r);
-                info.count = RecordCount();
                 if (first) {
                     long i = 0;
                     for (Cursor& o : cursors->items) {
@@ -734,13 +782,16 @@ bool FileSubArchive::Unlink(const char* p)
         Crt80::_write(fd, "FIL!", 4);
         File::Path lower(p);
         lower.ToLower();
-        auto at = hash->names.find(lower.text);
-        if (at != hash->names.end() && !at->second.empty()) at->second.erase(at->second.begin());
+        ArcRecord* const removed = hash->Find(lower, true);
         for (Place it = First(); it.item; Advance(it)) {
             const char* rest;
-            if (File::Path::IsMatch((*it.item)->name.c_str(), p, &rest)) {
-                hash->gone.push_back(*it.item);
-                Erase(ring, it);
+            if (File::Path::IsMatch((*it.item)->name, p, &rest)) {
+                if (*it.item == removed)
+                    delete removed;
+                else
+                    hash->gone.push_back(*it.item);
+                Erase(ring, it.chunk, it.item);
+                --hash->count;
                 break;
             }
         }
