@@ -36,6 +36,8 @@ def stage(folder, row, mode):
         targets = set()
     if mode == 'solo' or row['fixture'] == 'standalone':
         targets = {m.removesuffix('_7c') for m in MODULES}
+    if mode == 'retail-on-local':
+        targets = {m.removesuffix('_7c') for m in MODULES} - targets
     for module in MODULES:
         src = BUILD if module.removesuffix('_7c') in targets else RETAIL
         shutil.copyfile(src / (module + '.dll'), folder / (module + '.dll'))
@@ -97,7 +99,10 @@ def invoke(logs, row, mode, arguments):
 
 def run(logs, row, mode, args):
     paired = row['fixture'] == 'paired'
-    sides = ('retail', 'local') if paired else (mode,)
+    if mode == 'local-deps':
+        sides = ('retail-on-local', 'solo')
+    else:
+        sides = ('retail', 'local') if paired else (mode,)
     runs = [invoke(logs, row, side, args) for side in sides]
     codes = ','.join(str(r[0]) for r in runs)
     seconds = round(sum(r[1] for r in runs), 3)
@@ -107,7 +112,7 @@ def run(logs, row, mode, args):
         status = 'equal' if runs[0][2] and runs[0][2] == runs[1][2] else 'different'
     else:
         status = 'exit-zero'
-    return [row['probe'], 'pair' if paired else mode, args, codes, seconds, status]
+    return [row['probe'], 'pair' if paired and mode == 'base' else mode, args, codes, seconds, status]
 
 
 def main(names):
@@ -133,6 +138,8 @@ def main(names):
         for name in names or sorted(probes):
             row = probes[name]
             cases = [('base', row['arguments']), *VARIANTS.get(name, ())]
+            if row['fixture'] == 'paired' and row['module'] in PAIR | DEBUG:
+                cases.append(('local-deps', row['arguments']))
             exe_hash = digest(BUILD / (name + '.exe'))
             for mode, args in cases:
                 result = run(logs, row, mode, args)
