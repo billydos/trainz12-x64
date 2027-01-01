@@ -13,7 +13,15 @@ KR.slots	KernelResource	0x7610	private	part	System.cpp:447 ResourceSystem::Relea
 KR.worker	KernelResource	0x7c90	private	direct	System.cpp:211 ResourceLoader::Run	ResourceLoader::Main	critical	local	FUN_10007c90; worker not driven by deterministic queue tests
 KR.worker	KernelResource	0x7e70	callback	direct	System.cpp:83 ResourceLoader::Main	Thread argument at 0x7f5a	critical	local	0x7e74 calls 0x7c90; notes/jfp/Core.md:44
 KRS.bitmap.load	KernelResources	0x2010	export	direct	BitmapResources.cpp:205 BitmapResource::Load	diff_krs.cpp:382	high	local	Load export; inspect system lookup before trusting totals
-R2D.sprite.text	Render2DCore	0x4010	virtual	direct	Sprites.cpp:79 SpriteResource::LoadTxt	SpriteResource[11]	high	local	vtnames_Render2DCore_7c.dll.tsv; diff_r2d.cpp:721
+R2D.sprite.text	Render2DCore	0x4010	virtual	direct	Sprites.cpp:79 SpriteResource::LoadTxt	SpriteResource[11]	high	local	4504 owner filename, 4529 Parse, 45f3 relative path
+R2D.sprite.text	Render2DCore	0x3510	export	direct	Sprites.cpp:204 SpriteInstance::Open	ResourceDatabase::Get	high	local	352a get, 355b lock, 356c prepare, 358a unlock
+R2D.sprite.text	Render2DCore	0x49f0	private	direct	Sprites.cpp:133 SpriteResource::Prepare	SpriteInstance::Open	high	local	4a1a create, 4a45 declaration, 4aa0..4ac8 normalize
+R2D.draw	Render2DCore	0x35e0	virtual	direct	Sprites.cpp:361 SpriteInstance::UpdateAttributes	SpriteInstance[3]	high	local	Coordinates and UV corners
+R2D.draw	Render2DCore	0x3900	export	direct	Sprites.cpp:424 SpriteInstance::Render	Visible pass	high	local	3956 plain vs 3a3e stateful display path
+R2D.canvas	Render2DCore	0x1480	export	direct	Canvas.cpp:146 Canvas::FindActiveList	Update twice	medium	local	159d cutoff after 16 intersections
+R2D.canvas	Render2DCore	0x1a80	export	direct	Canvas.cpp:171 Canvas::Update	Dirty then active	medium	local	Dirty segment upload and pitch
+R2D.canvas	Render2DCore	0x1c90	virtual	direct	Canvas.cpp:191 Canvas::Render	Display draw	medium	local	Active segments and wire state
+R2D.selection	Render2DCore	0x2d60	virtual	direct	Canvas.cpp:279 SelectionBox::Render	Overlay draw	medium	local	Selection box geometry and colours
 R3D.pick	Render3DCore	0x73b40	export	direct	ViewPort.cpp:664 ViewPort::GetElementAt	diff_r3d_u8.cpp:1083	high	local	export 1281; MODLOG.md:4027
 WS.bump.draw	WaterSystem	0x5f60	export	direct	WaterBumpMaterial.cpp:264 WaterBumpMaterial::RenderChunk	WaterBumpMaterial	high	local	Export 370; notes/jfp/WaterSystem.md
 WS.bump.constants	WaterSystem	0x61d0	export	direct	WaterBumpMaterial.cpp:350 SetupVertexProgramConstants	WaterBumpMaterial	high	local	Export 439; notes/jfp/WaterSystem.md

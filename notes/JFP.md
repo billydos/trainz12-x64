@@ -169,6 +169,39 @@ base cohort. Re-scan if any DLL or map changed. Do not mix stale test programs i
    [RenderSystem](jfp/RenderSystem.md) records the first JFP4 exit, including
    the distinction between ordinary-name, paired and no-context driver checks.
 
+## JFP4.2 — Render2DCore
+
+Use the [JFP4.1 cohort](jfp/RenderSystem.md) (`JFP_COHORT=jfp41`), unchanged
+Render2DCore `35641120ba8f`, Win32 Release. Rebuild target `diff_r2d` with the
+early VC80 dependency; executable SHA-256 prefix `ae558c125c60`.
+
+- `python -B tools/jfp_run.py diff_r2d`: `20270101T193132330158Z`. D028:
+  the old input omitted the version and used `Texture "..."` rather than Jet's
+  `Texture = "...";`. Zero of 2,000 files loaded; this did not prove that the
+  parser needs the game. With versioned assignments, two additional mandatory
+  controls returned 0 for `Sprite` and 1 for `Other`. Of 2,002 total files,
+  1,326 loaded; both DLLs agreed on results, names, attributes and calculated
+  size. SelectionBox, Canvas, sprite and resource checks: 124,806 total, zero
+  differences. The paired test uses recording display and texture objects.
+  At `159d`, 16 rectangles retained clipped fragments (first `0,18,5,2`),
+  the 17th collapsed the tile to its clipped area `0,0,24,20`.
+- `python -B tools/jfp_core.py sprite material`: `jfp4/run-b_04apmv`.
+  [Standalone probe](../tools/jfp_sprite.cpp) in separate ordinary-name
+  processes, no renderer patch or substitute. The logical name `ui/good.sprite`
+  selects the physical `.sprite.txt` via KR `46c0/2370`; passing the physical
+  name directly is not that path. `Open` at `3510` rejected the wrong root,
+  recovered on a different resource, resolved the relative 8×4 atlas and
+  unlocked it. Reopening on a second instance raised the reference count by
+  one and dropping that instance restored it.
+- Right-edge `UVI = 2,1,6,2` became `(0.25,0.25)–(1,0.75)`. Extending one
+  pixel beyond kept explicit UV; omitted UVI selected the full atlas. Hidden
+  rendering left the texture pointer untouched. Visible rendering selected unit
+  zero, produced four white vertices from `(-0.125,0.75)` to `(0.375,-0.25)`,
+  restored prior test and blend settings and also exercised the plain path.
+  Removing the sprite entries released the texture and restored manager count.
+  Six observations matched plus completion; the four material controls matched
+  again. No GPU pixels or shipped route assets were evaluated.
+
 ## JFP3-FIX
 
 The original JFP0–3 evidence in the module notes predates these fixes.

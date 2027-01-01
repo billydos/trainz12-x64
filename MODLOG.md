@@ -4778,3 +4778,10 @@ These runs do not isolate a particular DLL or implicate the new server library.
 - Recorded existing safety differences D025/26. D014 narrowed on real driver
   loaders. D027 tracks the unchecked stock Null resize path; no forced invalid
   access, device or game run. Next: JFP4.2.
+
+## Jet Functional Parity — JFP4.2 Render2DCore (2027-01-01)
+
+- [Sprite controls](notes/JFP.md#jfp42--render2dcore): corrected D028's generated
+  grammar. Added real file-to-texture loading, UV limits, stateful and plain
+  NullRender draws, release and a deterministic 16/17 Canvas clipping boundary.
+  No confirmed port defect. Next: JFP4.3.

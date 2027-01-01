@@ -11,7 +11,7 @@ from jfp_inventory import BUILD, LAB, MODULES, RETAIL, digest, originals, requir
 
 SHADER_MODULES = ('RenderDirectX9_7c', 'RenderOpenGL_7c')
 PROBES = ('memory', 'scheduler', 'queue', 'slots', 'bitmap', 'texture', 'errors')
-RENDER = ('material', 'shader', 'stream', 'tex_bitmap')
+RENDER = ('material', 'shader', 'stream', 'tex_bitmap', 'sprite')
 
 
 def build(name, folder):
@@ -22,6 +22,7 @@ def build(name, folder):
     subprocess.run(['link', '/nologo', '/manifest:embed', exe.with_suffix('.obj'), '/out:' + str(exe),
                     '/libpath:' + str(BUILD), 'KernelStandard_7c.lib', 'Kernel_7c.lib', 'KernelResource_7c.lib',
                     'KernelResources_7c.lib', 'RenderSystem_7c.lib', 'advapi32.lib', 'user32.lib',
+                    'Render2DCore_7c.lib',
                     '@' + str(LAB / 'crt.rsp')], cwd=folder, check=True)
     return exe
 
