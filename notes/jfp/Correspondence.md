@@ -107,3 +107,7 @@ and compare observable state. Do not infer indirect targets from an operand disp
 No engine behavior was changed. The next ABI audit should start with the live Bump boundary,
 shared exported data, secondary bases, thunk adjustments and the unresolved slot conflicts.
 The three reports and the open private queue constrain any later claim of parity.
+
+The numbers above are the JFP1 snapshot. [JFP2](ABI.md) adds reviewed input slots and
+shutdown routines, including a separate off-map texture-name array destructor. Regenerating
+the crosswalk consumes the newer ledger; “reviewed” includes confirmed missing overrides.

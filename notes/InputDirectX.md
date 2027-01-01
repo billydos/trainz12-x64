@@ -15,8 +15,10 @@ ForceEffect, ASCIICode, UId) plus KernelStandard/Kernel.
 | `InputDriverDirectX : InputDriver` | 0x20 | OS* +0x0c, `IDirectInput8A*` +0x10 |
 | `PluginFactoryOf<InputDriverDirectX, InputDriver>` | 0x20 | name `DirectX`, id `D2488477-E537-4542-9ED2-554C93E28F3C`, parent `F3117B18-F364-41a1-8993-966236A35B5E` |
 
-`InputDeviceDirectX` is abstract (GetCaps/Update pure) so its vtable keeps the original `purecall` entries; the three
-device classes fill slots 4/5/6/14/18 and joystick also 15/16.
+`InputDeviceDirectX` is abstract, but its local slot 18 returns false instead of retail
+`_purecall`. The three device classes fill slots 4/5/6/14/18 and joystick also 15/16.
+[JFP2](jfp/ABI.md) found missing joystick overrides 7–11 and a misplaced effect predicate
+(slot 2 instead of 5). The following describes intended behavior, not hardware qualification.
 
 ## Driver
 - `Init(OS*)`: window must exist and have a handle; `DirectInput8Create(GetModuleHandleA(0), 0x800, IID_IDirectInput8A,

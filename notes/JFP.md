@@ -142,8 +142,8 @@ base cohort. Re-scan if any DLL or map changed. Do not mix stale test programs i
 
 1. **[JFP1](jfp/Correspondence.md):** address and evidence inventory complete. Unlinked
    private bodies and candidate-only matches remain open; the inventory is not qualification.
-2. **JFP2:** reconcile static candidates with live primary and secondary dispatch, hidden
-   arguments, layouts, x87 returns, ownership, adjustment thunks and teardown through callers.
+2. **[JFP2](jfp/ABI.md):** Win32 ABI survey complete, not qualification. Preserve the
+   unpaired private tables, ambiguous cleanup, teardown and dispatch findings through JFP3–4.
 3. **JFP3:** memory, strings, files, plugin/task lifetime, real loader queues, cancellation,
    saturated slots, eviction and independent failure paths. Separate scheduling from logic.
 4. **JFP4:** require positive assets and geometry picks, LOD and bone state, both renderers,

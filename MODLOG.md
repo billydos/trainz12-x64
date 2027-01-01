@@ -4726,3 +4726,13 @@ These runs do not isolate a particular DLL or implicate the new server library.
 - Confirmed two masked shader-constant differences, a Bump argument mismatch, an exception
   description destination mismatch and an order difference on reacquisition of the same
   resource. Keep them open for ABI and subsystem work. No game run.
+
+## Jet Functional Parity — JFP2 (2027-01-01)
+
+- [Win32 ABI and lifetime survey](notes/jfp/ABI.md): all 19 DLLs, normal-name isolated
+  processes, explicit gaps for unresolved returns, private tables and RTTI. No engine changes.
+- Confirmed Bump draw argument differences through a retail cache. Found misplaced DirectInput
+  effect dispatch, missing joystick commands, base modifier result writes and fourteen retained
+  RenderSystem string references at detach. Keep base cleanup and driver unwind risks separate.
+- Nested device → driver release and allocator reuse matched retail in five substitute graphs.
+  No game, physical input device, rendered frame or x64 run.
