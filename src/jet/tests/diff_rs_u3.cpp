@@ -246,7 +246,10 @@ static void CollectCorpus()
                            "WaterSystem_7c.dll", "RenderOpenGL_7c.dll", "RenderDirectX9_7c.dll", "trainz.exe"};
     for (const char* name : files) {
         FILE* f = std::fopen((binDir + "\\" + name).c_str(), "rb");
-        if (!f) continue;
+        if (!f) {
+            std::fprintf(stderr, "missing shader corpus input: %s\n", name);
+            std::exit(2);
+        }
         std::vector<char> d;
         char buf[65536];
         size_t n;
@@ -268,6 +271,10 @@ static void CollectCorpus()
         }
     }
     std::printf("-- corpus: %zu vertex program lists, %zu texture programs\n", vpTexts.size(), tpTexts.size());
+    if (vpTexts.empty() || tpTexts.empty()) {
+        std::fprintf(stderr, "empty shader corpus\n");
+        std::exit(2);
+    }
 }
 static std::vector<std::string> ProgramNames(const std::string& t)
 {

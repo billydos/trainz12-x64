@@ -58,7 +58,7 @@ def stage(folder, row, mode):
     shutil.copytree(RETAIL / 'Microsoft.VC80.CRT', folder / 'Microsoft.VC80.CRT')
     if name != 'diff_ui_region_props' and mode != 'noreg':
         shutil.copyfile(RETAIL / 'plugins.ini', folder / 'plugins.ini')
-    if name == 'diff_rs_u2b':  # Shader strings are read as data.
+    if name in ('diff_rs_u2b', 'diff_rs_u3'):  # Shader strings are read as data.
         shutil.copyfile(RETAIL / 'trainz.exe', folder / 'trainz.exe')
     if name == 'diff_ks_filesub':
         for archive in ('Base.ja', 'Data.ja'):
