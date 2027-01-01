@@ -144,6 +144,7 @@ base cohort. Re-scan if any DLL or map changed. Do not mix stale test programs i
    private bodies and candidate-only matches remain open; the inventory is not qualification.
 2. **[JFP2](jfp/ABI.md):** Win32 ABI survey complete, not qualification. Preserve the
    unpaired private tables, ambiguous cleanup, teardown and dispatch findings through JFP3–4.
+   [JFP2.9](#jfp29--local-ghidra-library) supplies the searchable retail bodies for this work.
 3. **JFP3:** memory, strings, files, plugin/task lifetime, real loader queues, cancellation,
    saturated slots, eviction and independent failure paths. Separate scheduling from logic.
 4. **JFP4:** require positive assets and geometry picks, LOD and bone state, both renderers,
@@ -201,3 +202,82 @@ functional score. In particular:
 JFP0 establishes the denominator and reproducible controls, not Win32 qualification.
 The [JFP1 crosswalk](jfp/Correspondence.md) preserves these outcomes and adds scoped evidence
 for private targets, lifetime, caller boundaries and disputed contracts.
+
+## JFP2.9 — local Ghidra library
+
+Open `build32-jfp29/Jet61388.gpr` in Ghidra. Keep its sibling `Jet61388.rep/` together
+with it. This is a new project from 19 hashed Win32 61388 originals, not a recovery of
+the upstream author's project. Back up the entire closed project **privately** before
+cleaning build trees. Neither the project nor `.scratch/jfp29/` belongs in Git.
+
+### Lookup
+
+Start with `.scratch/jfp29/index.tsv`. The key is **module + RVA**, not the absolute
+address: all 19 image bases are `10000000` hex. `c_line` through `c_end` are one-based
+inclusive lines in `.scratch/jfp29/<module>.dll/<module>.dll.c`. Example: Kernel `17d0`
+is `Jet::UId::Write`, lines 751–777 in this export. To extract one entry by VA:
+
+```bat
+python -B tools/extract_funcs.py .scratch/jfp29/Kernel_7c.dll/Kernel_7c.dll.c @100017d0-100017d1
+```
+
+- `origin=map` or `outside`: `jfp1_line` points into `.scratch/jfp1/<module>/functions.tsv`
+  or `outside-map.tsv` respectively. `new` means neither contained that entry.
+- `local_objects`, `mentions`, `reviewed_source` and EH `parent_objects` use paths relative
+  to `src/jet/`. Keep `link` and `contracts`: an address comment, owner or slot candidate
+  is not proof of implementation. `slots` includes historical observations. `exports` keeps
+  aliases rather than picking one symbol for a folded body.
+- `inside` points to `owner_rva` and that body's lines, **not** to another function.
+  `thunk` records an import or target instead of inventing C. `warnings` means output
+  exists but the decompiler reported problems; `emitted` does not mean correct code.
+  `issues.tsv` records these diagnostics, failures, missing entries, contained addresses
+  and map/ABI differences. Keep per-module `failed-flow.tsv` for failed instructions.
+  `summary.tsv` has original and dump SHA-256 values.
+
+### Scope and limits
+
+The index has 21,225 keys: 20,219 historical entries, 1,001 extra JFP1 addresses and five
+new bodies reached through initializer thunks. Ghidra recorded 21,198 functions including
+1,387 thunks. All **19,811** other entries produced C (17,415 without captured diagnostics,
+2,396 with warnings). No failed or missing entries in the final export. The first 60-second
+attempt timed out at RenderSystem `11f00`, Display::CreateVertexTypeObject (38,054 bytes);
+the 300-second limit produced a full block. Keep the 10,290 original instruction rows in
+the local `first-pass/failed-flow.tsv` as diagnostic evidence, not a current failure.
+
+All 23 previously unassigned jump destinations and four historical Render3DCore entries
+were inside bodies. For `BackgroundResource::CallCallbacks` at `ef90`, Ghidra and REA
+identify five ranges totaling 345 bytes. The old map split off `f030/f06e/f0b0/f0f2`;
+conditional branches at `efe6/f03a/f078/f0ba` reach them, and `f0fa` branches back to
+`efd0`. Do not split out those blocks or merge the intervening catch handlers. Four other
+body sizes differ: InputSystem `10830`, KernelStandard `19880/48420`, RenderSystem `2e830`.
+Retain the historical maps unchanged.
+
+The scripts restore 2,886 vtable labels including thunks and add 981 missing entry points
+without forcing splits. Comparing saved declarations with JFP2 caught 37 cdecl members
+misread as thiscall (nested templates and an operator); the public decorated-name set
+now supplies those spellings. At 8,995 of 9,033 public code addresses the convention
+and, for cdecl members, explicit first `this` match. **22 mixed** receiver/convention
+groups have no single safe choice, and 16 other addresses have no known convention.
+This does not validate all types, imported prototypes, hidden returns or argument order.
+The loader reported relocation markup conflicts and warned about cached MSVCR80 exports.
+Use original instructions and isolated execution for disputed behavior, not pseudocode alone.
+
+### Rebuild
+
+Use the JFP0 verified files, current `jfp_map.py` and `jfp_signatures.py` output, Ghidra
+12.2 and a 64-bit JDK 25. Close the GUI project. Start in a fresh checkout with neither
+output directory present; never overwrite a project containing manual work. Ghidra rejects
+dot-prefixed project path components. From the repository root in `cmd.exe`:
+
+```bat
+set "HEADLESS=D:\Program Files\Ghidra\support\analyzeHeadless.bat"
+python -B tools/jfp_ghidra.py import "%HEADLESS%"
+python -B tools/jfp_ghidra.py annotate "%HEADLESS%"
+python -B tools/jfp_ghidra.py export "%HEADLESS%"
+python -B tools/jfp_decomp.py
+```
+
+Stop on errors. `annotate` uses verified CRT roots, reviewed entries and teardown
+candidates, not unassigned jumps. `export` reopens the saved project read-only with
+analysis disabled. Repeat only the last command to refresh source links from regenerated
+JFP1 tables without invoking Ghidra. Do not mix artifacts from different runs.

@@ -4736,3 +4736,12 @@ These runs do not isolate a particular DLL or implicate the new server library.
   RenderSystem string references at detach. Keep base cleanup and driver unwind risks separate.
 - Nested device → driver release and allocator reuse matched retail in five substitute graphs.
   No game, physical input device, rendered frame or x64 run.
+
+## Jet Functional Parity — JFP2.9 (2027-01-01)
+
+- Rebuilt a [private Ghidra library](notes/JFP.md#jfp29--local-ghidra-library) from all 19
+  Win32 61388 originals. Indexed 19,811 C bodies, 1,387 thunks and 27 contained addresses.
+  The index joins the JFP1 crosswalk and public ABI hints without replacing the old maps.
+- Corrected 37 cdecl annotations in the analysis database, not the engine. A longer timeout
+  recovered the large Display vertex-type routine. Preserve 2,396 warning-bearing bodies
+  and 22 mixed-ABI groups for instruction-level review.

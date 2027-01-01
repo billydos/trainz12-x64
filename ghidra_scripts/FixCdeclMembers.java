@@ -2,6 +2,7 @@
 // as __thiscall, which shifts every argument in the decompiler (strings vanish, `this` becomes param_1...).
 // For every function and external function whose mangled name says "non-static member, __cdecl", this script
 // sets the __cdecl convention and inserts an explicit `this` pointer as the first parameter.
+// Optional JFP directory: omit mixed-ABI RVAs and use known cdecl member spellings.
 //@category Trainz
 
 import ghidra.app.script.GhidraScript;
@@ -21,10 +22,18 @@ import ghidra.program.model.symbol.Symbol;
 
 public class FixCdeclMembers extends GhidraScript {
 	private int fixed, seen;
+	private final java.util.Set<String> cdeclMembers = new java.util.HashSet<>();
 
 	@Override
 	protected void run() throws Exception {
+		var skip = new java.util.HashSet<String>();
+		if (getScriptArgs().length > 0) {
+			var dir = java.nio.file.Path.of(getScriptArgs()[0]);
+			skip.addAll(java.nio.file.Files.readAllLines(dir.resolve(currentProgram.getName()).resolve("mixed.txt")));
+			cdeclMembers.addAll(java.nio.file.Files.readAllLines(dir.resolve("cdecl.txt")));
+		}
 		for (Function f : currentProgram.getFunctionManager().getFunctions(true)) {
+			if (skip.contains(f.getEntryPoint().toString())) continue;
 			for (Symbol s : currentProgram.getSymbolTable().getSymbols(f.getEntryPoint())) fix(f, s.getName());
 		}
 		for (String lib : currentProgram.getExternalManager().getExternalLibraryNames()) {
@@ -51,6 +60,11 @@ public class FixCdeclMembers extends GhidraScript {
 	}
 
 	private void fixOne(Function f, String mangled) throws Exception {
+		// Template arguments can contain @@ before the actual class terminator.
+		if (cdeclMembers.contains(mangled)) {
+			applyConvention(f, mangled, "__cdecl", true);
+			return;
+		}
 		if (mangled == null || !mangled.startsWith("?") || mangled.startsWith("??_")) return;
 		int at = mangled.indexOf("@@");
 		if (at < 0 || at + 4 > mangled.length()) return;
@@ -70,6 +84,10 @@ public class FixCdeclMembers extends GhidraScript {
 		String want = conv == 'A' ? "__cdecl" : conv == 'E' ? "__thiscall" : conv == 'G' ? "__stdcall" :
 			conv == 'I' ? "__fastcall" : null;
 		if (want == null) return;
+		applyConvention(f, mangled, want, member);
+	}
+
+	private void applyConvention(Function f, String mangled, String want, boolean member) throws Exception {
 		seen++;
 		boolean needThis = member && !"__thiscall".equals(want);
 		boolean ok = want.equals(f.getCallingConventionName()) &&

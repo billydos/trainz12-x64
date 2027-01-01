@@ -2,6 +2,7 @@
 // one block per function headed by its address, signature source and size.
 // Out dir comes from the script argument, default D:/trainz12-decomp/decomp.
 // Optional second argument: file of selected function entry VAs, one per line.
+// Optional third argument: per-function timeout in seconds (default 60).
 //@category Trainz
 
 import java.io.File;
@@ -22,6 +23,8 @@ public class DecompileAll extends GhidraScript {
 	@Override
 	protected void run() throws Exception {
 		String[] args = getScriptArgs();
+		int seconds = args.length > 2 ? Integer.parseInt(args[2]) : 60;
+		if (seconds <= 0) throw new IllegalArgumentException("Expected a positive timeout");
 		File dir = new File(args.length > 0 ? args[0] : "D:/trainz12-decomp/decomp");
 		dir.mkdirs();
 		File out = new File(dir, currentProgram.getName() + ".c");
@@ -54,7 +57,7 @@ public class DecompileAll extends GhidraScript {
 				if (selected != null && !selected.remove(f.getEntryPoint().toString())) continue;
 				w.printf("%n// ==== %s  %s  [%s, %d bytes]%n", f.getEntryPoint(), f.getName(true),
 					f.getSymbol().getSource(), f.getBody().getNumAddresses());
-				DecompileResults r = ifc.decompileFunction(f, 60, monitor);
+				DecompileResults r = ifc.decompileFunction(f, seconds, monitor);
 				var body = r != null && r.decompileCompleted() ? r.getDecompiledFunction() : null;
 				if (body != null && !body.getC().isBlank()) {
 					if (selected != null && r.getErrorMessage() != null && !r.getErrorMessage().isBlank())
