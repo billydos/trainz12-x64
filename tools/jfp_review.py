@@ -16,7 +16,7 @@ def review():
     ids = set()
     for row in records('differences'):
         key = row['difference_id']
-        require(key not in ids and row['class'] in ('RECONSTRUCTION_BUG', 'RETAIL_QUIRK',
+        require(key not in ids and row['class'] in ('RECONSTRUCTION_BUG', 'FIXTURE_BUG', 'RETAIL_QUIRK',
                                                     'INTENTIONAL_DIFFERENCE', 'SUSPECTED'), key)
         ids.add(key)
     contracts = set()

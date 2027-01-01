@@ -14,3 +14,12 @@ KRS.bitmap.load	generated TGA	old owner lookup	differential	diff_krs	BitmapResou
 KRS.bitmap.load	generated TGA	normal-name dependency	differential	diff_krs	Constructor, Load, bitmap, Unload and comparisons	1000 loads with positive results	888 loaded; 219530 total checks, 0 mismatches	PASS	JFP0-KRS	diff_krs-base.out	-
 R2D.sprite.text	rejection path	stand-in database	differential	diff_r2d	Rejected files and resulting fields	Matching failure results	2000 files, 0 loaded; no mismatches	PASS	JFP0-A	diff_r2d-base.out	-
 K.lzss.block	20000 bytes levels 1 and 5	normal-name retail dependencies	differential	plugin_probe	Same compressed size and hash, compare decoded length	Stock returns zero	Reconstruction restores 20000 bytes on both levels	FAIL	JFP0-A	plugin_probe-{retail,local}.txt:2723-2724	D002
+K.uid.write	20000 writes per run	fresh buffers	static	-	Stack args, typed fields, block, result	4 + 2 + 2 + 8 with short circuit	Same typed and raw transfers	PASS	JFP1	notes/jfp/Kernel.md	D001
+KS.crash.stack	constructor output	Win32	static	-	Final destination of frame text	Object description at +4	Writes scratch only	FAIL	JFP1	notes/jfp/Core.md:34	D008
+KR.slots	distinct saturation	Win32	static	-	Lock relative to semaphore wait	Wait under lock	Both wait under lock; occurrence unknown	PASS	JFP1	notes/jfp/Core.md:42	D005
+KR.slots	same resource	Win32	static	-	Order around wait	Store used before wait	Local stores after wait	FAIL	JFP1	notes/jfp/Core.md:45	D009
+WS.bump.draw	view transform argument	Win32	static	-	Camera source	Viewport +0x20	Local uses lights	FAIL	JFP1	notes/jfp/WaterSystem.md:8-10	D006
+WS.bump.constants	unmasked 0x2b upload	Win32	differential	diff_ws_u8a	All twelve words	Raw retail vectors	One differing upload	FAIL	JFP1-raw	notes/jfp/WaterSystem.md	D007
+WS.ocean.constants	unmasked 0x2b uploads	Win32	differential	diff_ws_u8a	All twelve words	Raw retail vectors	Seven differing uploads	FAIL	JFP1-raw	notes/jfp/WaterSystem.md	D007
+K.uid.write	success and guard check	minimal, padded and inherited environments	differential	diff_kernel_uid_version	20000 writes per run with distinct guards	Return true, position and size 16, capacity 64, unchanged tails	All matched across four controls	PASS	JFP1-UID	notes/jfp/Kernel.md	D001
+K.lzss.stream	cursor side effects	Win32	static	-	Reads and writes relative to failure	Retail cursor operations	Replacement buffers whole input and output	PARTIAL	JFP1	notes/jfp/Kernel.md	D002

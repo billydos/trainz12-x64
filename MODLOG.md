@@ -4714,3 +4714,15 @@ These runs do not isolate a particular DLL or implicate the new server library.
 - `diff_krs` now checks the normal-name Resource owner used by both modules.
   It no longer silently skips BitmapResource: 888 of 1,000 generated TGAs loaded,
   219,530 total checks, zero mismatches. No Jet implementation changes.
+
+## Jet Functional Parity — JFP1 (2027-01-01)
+
+- [Address correspondence and evidence limits](notes/jfp/Correspondence.md). Resolved all
+  12,057 export names to build objects, 1,381 thunks to destinations and 4,575 EH labels
+  to registered parent sets. Preserve unmatched private functions, slot conflicts and
+  possible extra entry points separately from verified links.
+- Fixed the `UId::Write` comparator: `GetLength` included unused capacity. Distinct guards
+  now check that both implementations preserve the unwritten tail. No engine changes.
+- Confirmed two masked shader-constant differences, a Bump argument mismatch, an exception
+  description destination mismatch and an order difference on reacquisition of the same
+  resource. Keep them open for ABI and subsystem work. No game run.

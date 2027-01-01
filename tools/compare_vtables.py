@@ -24,6 +24,8 @@ class PE:
         opt = pe + 24
         self.base = struct.unpack_from("<I", d, opt + 28)[0]
         self.secs = [struct.unpack_from("<8sIIII", d, opt + optsz + 40 * i) for i in range(nsec)]
+        self.writable = {va for i, (_, _, va, _, _) in enumerate(self.secs)
+                         if struct.unpack_from("<I", d, opt + optsz + 40 * i + 36)[0] & 0x80000000}
         self.code = [(va, va + vs) for name, vs, va, rs, ro in self.secs if b".text" in name]
         exp_rva = struct.unpack_from("<I", d, opt + 96)[0]
         o = self.off(exp_rva)
@@ -63,8 +65,13 @@ class PE:
     def is_code(self, rva):
         return any(a <= rva < b for a, b in self.code)
 
-    def rtti_vtables(self):
-        """{"Class@offset": vftable rva} for every complete object locator in the image"""
+    def vtables(self, rtti):
+        """Yield label, RVA pairs. RTTI class and subobject offset need not be unique."""
+        for name, rva in self.exports.items():
+            if name.startswith("??_7"):
+                yield name, rva
+        if not rtti:
+            return
         d, base = self.d, self.base
         cols = {}
         for name, vs, va, rs, ro in self.secs:
@@ -78,18 +85,15 @@ class PE:
                 if to is None or d[to + 8:to + 11] != b".?A":
                     continue
                 cols[base + va + o - ro] = f"{self.cstr(to + 8)}@{off:x}"
-        out = {}
         for name, vs, va, rs, ro in self.secs:
             if b".text" in name:
                 continue
             for o in range(ro, ro + min(vs, rs) - 4, 4):
                 col = struct.unpack_from("<I", d, o)[0]
                 if col in cols:
-                    out[cols[col]] = va + o - ro + 4
-        return out
+                    yield cols[col], va + o - ro + 4
 
-    def slots(self, vt_rva, limit, local_names=False):
-        out = []
+    def targets(self, vt_rva, limit):
         for i in range(limit):
             o = self.off(vt_rva + 4 * i)
             if o is None:
@@ -97,12 +101,16 @@ class PE:
             target = struct.unpack_from("<I", self.d, o)[0] - self.base
             if not self.is_code(target):
                 break
-            to = self.off(target)
-            if self.d[to:to + 2] == b"\xff\x25":  # jmp dword ptr [iat]
-                out.append(self.imports.get(struct.unpack_from("<I", self.d, to + 2)[0], "?import"))
-            else:
-                out.append(self.names_by_rva.get(target, "local") if local_names else "local")
-        return out
+            yield target
+
+    def slot_name(self, target, local_names=False):
+        to = self.off(target)
+        if self.d[to:to + 2] == b"\xff\x25":  # jmp dword ptr [iat]
+            return self.imports.get(struct.unpack_from("<I", self.d, to + 2)[0], "?import")
+        return self.names_by_rva.get(target, "local") if local_names else "local"
+
+    def slots(self, vt_rva, limit, local_names=False):
+        return [self.slot_name(t, local_names) for t in self.targets(vt_rva, limit)]
 
 
 def matches(left, right):
@@ -119,23 +127,22 @@ def describe(slot):
     return " | ".join(sorted(slot)) if isinstance(slot, set) else slot
 
 
-local_names = "--local-names" in sys.argv
-args = [a for a in sys.argv[1:] if a not in ("--rtti", "--local-names")]
-orig, ours = PE(args[0]), PE(args[1])
-limit = int(args[2]) if len(args) > 2 else 64
-tables_orig = {n: v for n, v in orig.exports.items() if n.startswith("??_7")}
-tables_ours = {n: v for n, v in ours.exports.items() if n.startswith("??_7")}
-if "--rtti" in sys.argv:
-    tables_orig.update(orig.rtti_vtables())
-    tables_ours.update(ours.rtti_vtables())
-bad = 0
-for name in sorted(tables_orig):
-    a = orig.slots(tables_orig[name], limit, local_names)
-    b = ours.slots(tables_ours[name], limit, local_names) if name in tables_ours else []
-    diffs = [(index, left, right) for index, (left, right) in enumerate(zip_longest(a, b, fillvalue="-"))
-             if not matches(left, right)]
-    print(f"{name}: {len(a)} slots, {'same' if not diffs else f'{len(diffs)} differ'}")
-    for index, left, right in diffs:
-        bad += 1
-        print(f"  [{index}] orig {describe(left)}  ours {describe(right)}")
-sys.exit(1 if bad else 0)
+if __name__ == "__main__":
+    local_names = "--local-names" in sys.argv
+    rtti = "--rtti" in sys.argv
+    args = [a for a in sys.argv[1:] if a not in ("--rtti", "--local-names")]
+    orig, ours = PE(args[0]), PE(args[1])
+    limit = int(args[2]) if len(args) > 2 else 64
+    tables_orig = dict(orig.vtables(rtti))
+    tables_ours = dict(ours.vtables(rtti))
+    bad = 0
+    for name in sorted(tables_orig):
+        a = orig.slots(tables_orig[name], limit, local_names)
+        b = ours.slots(tables_ours[name], limit, local_names) if name in tables_ours else []
+        diffs = [(index, left, right) for index, (left, right) in enumerate(zip_longest(a, b, fillvalue="-"))
+                 if not matches(left, right)]
+        print(f"{name}: {len(a)} slots, {'same' if not diffs else f'{len(diffs)} differ'}")
+        for index, left, right in diffs:
+            bad += 1
+            print(f"  [{index}] orig {describe(left)}  ours {describe(right)}")
+    sys.exit(1 if bad else 0)

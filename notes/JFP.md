@@ -131,8 +131,8 @@ base cohort. Re-scan if any DLL or map changed. Do not mix stale test programs i
   differential and game evidence. Count PASS, FAIL, PARTIAL, BLOCKED and UNTESTED separately;
   exclude only justified N/A. No record means no claim. A matching rejection cannot cover a
   successful path. Keep historical failures and record the changed dependency or fixture.
-- [Differences](../tools/jfp/differences.tsv): distinguish reconstruction bugs, retail quirks,
-  intentional departures and suspicions. Include decision and reopening criteria. Never count
+- [Differences](../tools/jfp/differences.tsv): distinguish reconstruction and fixture bugs,
+  retail quirks, intentional departures and suspicions. Include decision and reopening criteria. Never count
   ASLR aliases, shared bodies, repeated assertions or multiple comparison modes as new logic.
 - [Process baseline](../tools/jfp/baseline.tsv): one initial outcome per catalog case, not a
   whitelist. A later control is additional evidence. Invalidate affected verdicts on changes to
@@ -140,8 +140,8 @@ base cohort. Re-scan if any DLL or map changed. Do not mix stale test programs i
 
 ## Remaining gates
 
-1. **JFP1:** classify every address and missing entry, including initialization, callbacks,
-   EH and private factories. Reuse maps; inspect original instructions for disputed behavior.
+1. **[JFP1](jfp/Correspondence.md):** address and evidence inventory complete. Unlinked
+   private bodies and candidate-only matches remain open; the inventory is not qualification.
 2. **JFP2:** reconcile static candidates with live primary and secondary dispatch, hidden
    arguments, layouts, x87 returns, ownership, adjustment thunks and teardown through callers.
 3. **JFP3:** memory, strings, files, plugin/task lifetime, real loader queues, cancellation,
@@ -171,7 +171,7 @@ functional score. In particular:
   (driver 32.0.32031.5009), HAL checked 2D and cube textures with zero remaining device refs.
   WGL reported 320/1,920/24 pixels with zero errors and local/retail CgFX success. This is not
   a game screenshot comparison. `diff_rs_u11 . live` checked 24 tables and 298 slots.
-- **D001 remains open.** `diff_kernel_uid_version` reported 20,000 UId::Write mismatches from
+- **D001 at JFP0 (resolved in [JFP1](jfp/Kernel.md)).** `diff_kernel_uid_version` reported 20,000 UId::Write mismatches from
   round 600,000 even with VC80. In fixed `uid-controls/` (`JFP0-UID`), relative and absolute
   bin arguments both failed with a minimal environment, both passed with the inherited one.
   The same relative invocation with `JFP_PAD` set to 4,096 `X` characters also passed. Console
@@ -199,5 +199,5 @@ functional score. In particular:
   is a local reference, not an x64 result. No controlled game runs were performed.
 
 JFP0 establishes the denominator and reproducible controls, not Win32 qualification.
-Start JFP1 with the environment-sensitive write, private report writers, loader ownership
-and positive-path gaps. The open findings are not a reason to weaken the comparison.
+The [JFP1 crosswalk](jfp/Correspondence.md) preserves these outcomes and adds scoped evidence
+for private targets, lifetime, caller boundaries and disputed contracts.

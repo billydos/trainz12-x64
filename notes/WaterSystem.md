@@ -187,10 +187,10 @@ U8a final exactness pass: `CalculateLerpTexture` now binds the `DirectX` PString
 ExtendedGfxLanguage slot 0x1c, writes the `texSize` local constant (0x5c), binds the frame pair
 on stages 0/1, sets/clears depth and render target, and drives RenderSquare exactly as
 0x10006840/0x10015060. `SetupVertexProgramConstants` follows the full camera-basis/flip/view
-chain, the shifted local copy at 0x100064b4 and the 0x14/0x2b uploads; the only remaining
-difference is one uninitialised stack float the retail build reads one word past `basis*flip`
-and uploads as the first 0x2b component (locally zero; the other eight components and all 0x14
-floats are bit-exact). `SetDisplayState`/`ClearDisplayState` match 0x10006070/0x10006160 and
+chain and the 0x14/0x2b uploads. **Correction from [JFP1](jfp/WaterSystem.md):** the copy
+at 0x100064b4 is not an uninitialized read. A changed ESP was missed. Both Bump and Ocean
+lose the initialized first word; the historical test normalizes four words at 0x2b.
+`SetDisplayState`/`ClearDisplayState` match 0x10006070/0x10006160 and
 touch no fog/blend fields (the original touches only display +0x3c and the material's own
 program/texture pointers). Ocean `RenderChunk` gained the missing 0x2f854 frame gate, display
 0x54 and Setup call. The chunk buffers allocate/upload through display 0x104/0x108 and buffer

@@ -168,7 +168,9 @@ int main(int argc, char** argv)
     auto dbCtor = get<DBCtor>(ks, "??0DynamicBuffer@Jet@@QAE@KK@Z");
     auto dbDtor = get<DBVoid>(ks, "??1DynamicBuffer@Jet@@QAE@XZ");
     auto dbRewind = get<DBVoid>(ks, "?Rewind@DynamicBuffer@Jet@@QAEXXZ");
-    auto dbLen = get<DBLen>(ks, "?GetLength@DynamicBuffer@Jet@@QBEKXZ");
+    auto dbCapacity = get<DBLen>(ks, "?GetLength@DynamicBuffer@Jet@@QBEKXZ");
+    auto dbSize = get<DBLen>(ks, "?GetSize@DynamicBuffer@Jet@@QBEKXZ");
+    auto dbPos = get<DBLen>(ks, "?GetCurrentPos@DynamicBuffer@Jet@@QBEKXZ");
     auto dbData = get<DBData>(ks, "?GetData@DynamicBuffer@Jet@@QBEPAXXZ");
     auto dbWrite = get<DBWriteRaw>(ks, "?Write@DynamicBuffer@Jet@@QAEKPBXKK@Z");
     auto cache = *get<void**>(ks, "?cache@PString@Jet@@0PAVPStringCache@2@A");
@@ -182,12 +184,32 @@ int main(int argc, char** argv)
     for (int i = 0; i < 20000; ++i, ++iter) {
         unsigned char u[16];
         fill(u, 16);
-        dbCtor(bufA, nullptr, 64, 64);
-        dbCtor(bufB, nullptr, 64, 64);
+        // GetLength is capacity, not payload size. Give each unused tail a distinct guard.
+        unsigned char expectedA[64], expectedB[64];
+        std::memset(expectedA, 0xa5, sizeof expectedA);
+        std::memset(expectedB, 0x5a, sizeof expectedB);
+        dbCtor(bufA, nullptr, sizeof expectedA, 64);
+        dbCtor(bufB, nullptr, sizeof expectedB, 64);
+        std::memcpy(dbData(bufA, nullptr), expectedA, sizeof expectedA);
+        std::memcpy(dbData(bufB, nullptr), expectedB, sizeof expectedB);
+        std::memcpy(expectedA, u, sizeof u);
+        std::memcpy(expectedB, u, sizeof u);
         bool ra = get<UIdBuf>(ours, W)(u, bufA), rb = get<UIdBuf>(orig, W)(u, bufB);
-        check(ra == rb && dbLen(bufA, nullptr) == dbLen(bufB, nullptr) &&
-                  std::memcmp(dbData(bufA, nullptr), dbData(bufB, nullptr), dbLen(bufA, nullptr)) == 0,
-              "UId::Write", iter);
+        check(ra && rb, "UId::Write return", iter);
+        check(dbSize(bufA, nullptr) == sizeof u && dbSize(bufB, nullptr) == sizeof u, "UId::Write size", iter);
+        check(dbPos(bufA, nullptr) == sizeof u && dbPos(bufB, nullptr) == sizeof u, "UId::Write position", iter);
+        const bool capacity = dbCapacity(bufA, nullptr) == sizeof expectedA &&
+                              dbCapacity(bufB, nullptr) == sizeof expectedB;
+        check(capacity, "UId::Write capacity", iter);
+        if (capacity) {
+            const auto* a = static_cast<unsigned char*>(dbData(bufA, nullptr));
+            const auto* b = static_cast<unsigned char*>(dbData(bufB, nullptr));
+            check(!std::memcmp(a, expectedA, sizeof u) && !std::memcmp(b, expectedB, sizeof u),
+                  "UId::Write payload", iter);
+            check(!std::memcmp(a + sizeof u, expectedA + sizeof u, sizeof expectedA - sizeof u) &&
+                      !std::memcmp(b + sizeof u, expectedB + sizeof u, sizeof expectedB - sizeof u),
+                  "UId::Write tail", iter);
+        }
         dbDtor(bufA, nullptr);
         dbDtor(bufB, nullptr);
 
