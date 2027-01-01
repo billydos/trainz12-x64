@@ -4745,3 +4745,14 @@ These runs do not isolate a particular DLL or implicate the new server library.
 - Corrected 37 cdecl annotations in the analysis database, not the engine. A longer timeout
   recovered the large Display vertex-type routine. Preserve 2,396 warning-bearing bodies
   and 22 mixed-ABI groups for instruction-level review.
+
+## Jet Functional Parity — JFP3 (2027-01-01)
+
+- [Core survey](notes/jfp/Loading.md): standalone Win32 process pairs for allocation,
+  interned strings, task and plugin ownership, live resource queues, contention, bitmap
+  and texture consumers, exception state and report rejection. Engine code unchanged.
+- Reproduced the ninth distinct lock cycle on both sides and the different used byte for
+  the same resource. Observed the missing exception description, EIP line and report-open
+  diagnostic. Game reachability and a successful crash report remain untested.
+- A real ARGB TGA scaled from 4x4 to 2x2. The old random fixture's null results were
+  not a blanket 32-bit format restriction. At 3x4 both sides can succeed without pixels.

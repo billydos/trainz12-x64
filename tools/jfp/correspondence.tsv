@@ -35,3 +35,34 @@ RS.strings	RenderSystem	0x61810	static_teardown	missing	TextureData.cpp:61 Ensur
 KS.init	KernelStandard	0x2ebb0	export	direct	Memory.cpp:212 KernelStandardInit	Module attach and termination	high	local	notes/jfp/Startup.md
 WS.base.pop	WaterSystem	0x15db0	virtual	folded	WaterManager.cpp:64 WaterManager::Initialize	WaterManager[0,2,4,6] and WaterMaterial[23,24,28]	high	partial	notes/jfp/ABI.md; base bodies only
 RS.base.pop	RenderSystem	0x1dec0	virtual	folded	ShaderLoaders.cpp:409 CGShaderLoader::CreateTechnique	CGShaderLoader[4,5]	high	partial	notes/jfp/ABI.md; GetShader 97d0
+KS.pool	KernelStandard	0x1030	export	direct	Memory.cpp:75 Alloc::New	Pool header and size boundary	high	local	notes/jfp/Memory.md
+KS.pool	KernelStandard	0x1180	export	direct	Memory.cpp:115 Alloc::Delete	Full-bin bypass and reuse	high	local	notes/jfp/Memory.md
+KS.pool	KernelStandard	0x388d0	export	direct	Memory.cpp:647 PoolBlockAlloc::Alloc	Aligned pool reuse	high	local	notes/jfp/Memory.md
+KS.pool	KernelStandard	0x37120	export	direct	Memory.cpp:429 PackedHeap::Alloc	Largest request and bad_alloc	high	local	notes/jfp/Memory.md
+KS.intern	KernelStandard	0x39cc0	export	direct	PString.cpp:240 PStringCache::Create	Text reference count before lock	high	local	notes/jfp/Memory.md
+KS.intern	KernelStandard	0x3a020	export	direct	PString.cpp:314 PStringCache::Create	Concurrent repeated-character overload	high	local	notes/jfp/Memory.md
+KS.intern	KernelStandard	0x3a1c0	export	direct	PString.cpp:412 PStringCache::CollectGarbage	Unpinned collision chain cleanup	high	local	notes/jfp/Memory.md
+KS.io	KernelStandard	0x20d50	export	direct	File.cpp:511 File::Read	Resource worker, partial reads and EOF	high	local	notes/jfp/Loading.md
+KS.io	KernelStandard	0x1f6e0	export	direct	FileSub.cpp:512 File::Subst	Database paths and mounted archives	high	local	notes/jfp/Loading.md
+KS.config	KernelStandard	0x19cf0	export	direct	ConfigParser.cpp:806 ConfigParser::Parse	Frame and colour text assets	medium	local	notes/jfp/Loading.md
+KS.scale	KernelStandard	0xb740	export	direct	Bitmap.cpp:1583 Bitmap::Scale	Power-of-two and null filtering paths	medium	local	notes/jfp/Loading.md
+K.frame	Kernel	0xd390	export	direct	Task.cpp:170 TaskManager::Start	Deferred initialization	high	local	notes/jfp/Scheduler.md
+K.frame	Kernel	0xd3c0	export	direct	Task.cpp:258 TaskManager::Update	Named and deferred mutations	high	local	notes/jfp/Scheduler.md
+K.frame	Kernel	0xd540	export	direct	Task.cpp:211 TaskManager::Stop	Failed initialization and reverse Done	high	local	notes/jfp/Scheduler.md
+K.factory	Kernel	0x7ab0	export	direct	PluginSystem.cpp:536 PluginBase::LookupPluginType	Two compression generations	high	local	notes/jfp/Scheduler.md
+KS.filter	KernelStandard	0x1d330	export	direct	ExceptionHandler.cpp:281 ExceptionHandler::FilterException	Non-prompting shutdown callbacks	high	local	notes/jfp/Errors.md
+KR.worker	KernelResource	0x8090	internal	direct	System.cpp:140 ResourceLoader queue insertion	Resource::Cache	high	local	notes/jfp/Loading.md
+KR.worker	KernelResource	0x8140	internal	direct	System.cpp:155 ResourceLoader queue removal	Database destruction and claim	high	local	notes/jfp/Loading.md
+KR.worker	KernelResource	0x8250	internal	direct	System.cpp:176 ResourceLoader priority heap	Worker dispatch	high	local	notes/jfp/Loading.md
+KR.worker	KernelResource	0x8310	internal	direct	System.cpp:194 ResourceLoader::Claim	Foreground Lock	high	local	notes/jfp/Loading.md
+KR.publish	KernelResource	0x74a0	internal	direct	System.cpp:414 ResourceSystem::QueueLoaded	Worker to Update handoff	high	local	notes/jfp/Loading.md
+KR.publish	KernelResource	0x72a0	internal	direct	System.cpp:378 ResourceSystem completion batch	Loaded and invalid notifications	high	local	notes/jfp/Loading.md
+KR.bin	KernelResource	0x3090	virtual	direct	Resource.cpp:705 ResourceBinCache::Reuse	ResourceDatabase::Get	high	local	notes/jfp/Loading.md
+KR.bin	KernelResource	0x31f0	virtual	direct	Resource.cpp:735 ResourceBinCache::Add	ResourceDatabase LRU	high	local	notes/jfp/Loading.md
+KR.bin	KernelResource	0x32a0	virtual	direct	Resource.cpp:767 ResourceBinCache::Update	ResourceSystem::Update	high	local	notes/jfp/Loading.md
+KRS.image	KernelResources	0x2010	export	direct	BitmapResources.cpp:180 BitmapResource::Load	Real TGA factory	high	local	notes/jfp/Loading.md
+KRS.frame	KernelResources	0x19d0	virtual	direct	BitmapResources.cpp:261 BitmapFrameResource::Lock	Nested lock on referenced TGA	high	local	notes/jfp/Loading.md
+KRS.frame	KernelResources	0x1a90	virtual	direct	BitmapResources.cpp:317 BitmapFrameResource::LoadTxt	Frame image and area	medium	local	notes/jfp/Loading.md
+KRS.tint	KernelResources	0x2320	virtual	direct	BitmapResources.cpp:374 ColourResource::LoadTxt	Color components and blend	medium	local	notes/jfp/Loading.md
+RS.texture.io	RenderSystem	0x48ea0	virtual	direct	TextureResource.cpp:270 TextureResource::Lock	TEX handoff and levels	high	local	notes/jfp/Texture.md
+RS.texture.io	RenderSystem	0x48e80	export	direct	TextureResource.cpp:263 TextureResource::UnloadDataOnly	Detached bitmap and reload	high	local	notes/jfp/Texture.md

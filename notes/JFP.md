@@ -145,8 +145,9 @@ base cohort. Re-scan if any DLL or map changed. Do not mix stale test programs i
 2. **[JFP2](jfp/ABI.md):** Win32 ABI survey complete, not qualification. Preserve the
    unpaired private tables, ambiguous cleanup, teardown and dispatch findings through JFP3–4.
    [JFP2.9](#jfp29--local-ghidra-library) supplies the searchable retail bodies for this work.
-3. **JFP3:** memory, strings, files, plugin/task lifetime, real loader queues, cancellation,
-   saturated slots, eviction and independent failure paths. Separate scheduling from logic.
+3. **[JFP3](jfp/Loading.md):** core survey with ordinary-name allocator, string, file,
+   plugin/task, resource worker, contention, bitmap, texture and exception probes. Matching
+   lock cycles are not evidence of safety. Keep D002–5, D008–9, D013 and D016–17 visible.
 4. **JFP4:** require positive assets and geometry picks, LOD and bone state, both renderers,
    water, input, UI and debug. Prove test sensitivity before accepting critical paths.
 5. **JFP5:** follow the [isolated game runbook](agents/cutover.md#repeatable-game-checks).

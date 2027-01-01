@@ -47,3 +47,8 @@ Static evidence: focused x86 instruction decoding (Capstone), PE exports, import
 ## Test boundary
 
 `diff_ks_eh.cpp:137,204–217,252–295` disables prompting for the calls, copies a hand-built hardware object and uses a synthetic dialog input. It does not construct from a real exception record or exercise either reporter. An isolated comparison would need to distinguish `Description()` from scratch, observe prompt/ignore and SEH results, and contain temp files, child launches, blocking UI and process termination. `diff_kr_system.cpp:114,212–229,610–619,763–771` exercises slot-0 locks with synthetic loads and no running queue workload. It does not hold eight loads inside their callbacks while a ninth competes with release, or observe the same-resource used byte around the wait. No controlled interleaving, runtime parity or game-level deadlock is claimed.
+
+**JFP3 update:** [Loading](Loading.md) demonstrates the conditional nine-thread cycle and
+the different used byte during reacquisition in isolated processes. [Errors](Errors.md)
+exercises constructed exception records, the EIP frame and a report open failure. The
+earlier limits above describe JFP1 only; none of these probes establishes game reachability.
