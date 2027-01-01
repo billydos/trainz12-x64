@@ -4845,3 +4845,16 @@ These runs do not isolate a particular DLL or implicate the new server library.
 - No confirmed new port defect. D059/60 remain open. Higher private memory
   (D062) and WGL frame tails (D063) are not assigned to a single owner.
   No unrestricted sign-off or transition to JFP6.
+
+## Jet Functional Parity — JFP5.9.1–5 (2027-01-02)
+
+- [KernelStandard](notes/KernelStandard.md#jfp591--archive-index-ownership-d062):
+  restore packed file records, chunked buckets and interned directory
+  ownership. The stock daemon no longer retains the extra 26 MiB (D062).
+- [Game evidence](notes/jfp/Game.md#final-paired-replay): 17 further
+  verified launches, including four complete DX9/WGL replays without
+  injected probes. Both processes exited 0 in each. Incoming lab restored.
+- D059 matches the previously corrected Water quad ABI. D060 follows
+  Trainz's time-scaled scrolling. D063 remains open: MainTask peaks on
+  both graphs and extra local viewport time; no attribution of the old
+  extreme to the driver. No unrestricted sign-off or start of JFP6.

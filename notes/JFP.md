@@ -485,7 +485,12 @@ Only the Jet graph changes inside a pair. This is not a test of pristine
 TNI, an alternative daemon, the installed game or x64.
 
 The [historical failure](jfp/Game.md#historical-quick-drive-failure-d059)
-remains a failed control, not a proven UI fault. Keep the [slow WGL
-water cycle](jfp/Game.md#slow-water-modulation-d061) distinct from the
-repaired DX9 flash. A match in a particular camera, run or frame sequence
-is not a whole-module verdict. JFP6 remains a separate decision.
+was an old Water draw ABI error, not a UI control. The [briefing](jfp/Game.md#briefing-dispatch-d060)
+uses the game's time-scaled track. Keep the [slow WGL water cycle](jfp/Game.md#slow-water-modulation-d061)
+distinct from the repaired DX9 flash.
+
+JFP5.9.1–5: [archive storage](jfp/Game.md#archive-ownership-d062) corrected;
+[full DX9 and WGL pairs](jfp/Game.md#final-paired-replay) repeated with
+the archived daemon. The [WGL profile](jfp/Game.md#wgl-profiling-d063)
+separates MainTask stalls from extra viewport time, not the cause of the
+historical extreme. D063 remains open. JFP6 remains a separate decision.

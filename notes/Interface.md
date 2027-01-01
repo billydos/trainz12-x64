@@ -115,7 +115,7 @@ Use the [isolated lab](agents/cutover.md#repeatable-game-checks). Do not save th
 
 - `ui-reference01` failed in QuickDrive with retail UI and a mixed graphics fixture:
   `msvcr80+0x1500a`, next frame `RenderDirectX9_7c+0x111a1`. This is not a passing control;
-  the stack alone does not establish the root cause.
+  [D059](jfp/Game.md#historical-quick-drive-failure-d059) later identified the old Water draw arguments.
 - `ui-reference02` and `ui-local01` used identical retail Jet dependencies, changing only the
   UI pair. Both reached the menu, route and session previews, QuickDrive environment panel,
   return to routes, Elevated Railroad, Easy Mode, briefing, HUD, cab and external views,
@@ -133,8 +133,9 @@ An 85 ms track press moved the briefing by 366 and 274 client pixels in the pair
 not a deterministic scroll test. `NormalState::UpdateAutomatic` (`0xfba0`) dispatches FastLeft
 on every held update; RepeatLeft waits 400 ms and then 40 ms. `Slider::LDown` (`0x451c0`) pages
 outside the thumb. In both desktop probes a normal press advanced once, three fast updates
-advanced one page each, and release stopped paging. The briefing's actual callback count was
-not instrumented; its exact offset difference remains unexplained.
+advanced one page each, and release stopped paging. The later
+[game trace](jfp/Game.md#briefing-dispatch-d060) shows that the briefing uses
+the EXE's own time-scaled track, not that fixed-page Jet slider.
 
 Intentional bounds: stop a counted wrap at the end of the prefix, do not walk past a trailing
 escape or a malformed bitmap sheet, bound signed OSD glyph lookups and formatted output, stop

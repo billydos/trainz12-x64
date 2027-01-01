@@ -2,7 +2,7 @@
 
 **Decision to make:** can the reconstructed Win32 Jet serve as the behavioral reference for the next steps in [PORT_PLAN](PORT_PLAN.md)? Replacing the exports is not sufficient. Do not start the TNI reconstruction or qualify an x64 port on this evidence before JFP6. The [runbook](notes/JFP.md) owns commands and measurements; [MODLOG](MODLOG.md) records changes.
 
-**Position:** JFP0–3 and [JFP3 exit replay](notes/JFP.md#jfp3-fix) recorded. [JFP4.9](notes/JFP.md#jfp49) passed the scoped subsystem gate. [JFP5.9](notes/jfp/Game.md#jfp59) recorded 14 isolated runs. **Hold unrestricted sign-off**: D059/60 remain open; D062 memory and D063 WGL timing need attribution. JFP6 has not started. See the [register](tools/jfp/differences.tsv) and [observations](tools/jfp/observations.tsv).
+**Position:** JFP0–3 and [JFP3 exit replay](notes/JFP.md#jfp3-fix) recorded. [JFP4.9](notes/JFP.md#jfp49) passed the scoped subsystem gate. [JFP5.9.1–5](notes/jfp/Game.md#final-paired-replay) recorded 17 additional launches after the initial 14. D059 traced to the prior Water fix, D060/61 shared, D062 corrected. **Hold unrestricted sign-off**: D063 performance remains open. JFP6 has not started. See the [register](tools/jfp/differences.tsv) and [observations](tools/jfp/observations.tsv).
 
 ## Scope and evidence
 
@@ -77,6 +77,12 @@ Exit: reproducible pairs, explained deltas and explicit unexercised cells. Corre
 ### JFP5.9 — integration consolidation
 
 Reduce each integration failure to the narrowest boundary possible. Recheck repairs on that boundary, its consumers and the original paired game scenario from restored snapshots. Repeat affected backends and shutdown; reconcile variance and limitations. No unexplained regression or outstanding confirmed reconstruction defect passes to final review.
+
+1. [D062](notes/jfp/Game.md#archive-ownership-d062): compare archive ownership and stock daemon heaps; fix and replay the mount contract.
+2. [D063](notes/jfp/Game.md#wgl-profiling-d063): separate task, viewport and display timings from uninstrumented frame intervals.
+3. [D059](notes/jfp/Game.md#historical-quick-drive-failure-d059): check historical dumps against the exact caller without running the unsafe mix.
+4. [D060](notes/jfp/Game.md#briefing-dispatch-d060): measure actual held updates, step inputs and positions through release.
+5. [Paired replay](notes/jfp/Game.md#final-paired-replay): repeat DX9 and WGL without hooks, verify shutdown and restore the incoming lab.
 
 ## JFP6 — independent decision
 

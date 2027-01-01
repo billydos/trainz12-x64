@@ -113,8 +113,34 @@ by count, checks capacity and calls Lock at `1117f`. `1119c → 13606` jumps
 through the CRT memcpy import at `14164`. The saved arguments and exception
 are consistent with a read at the first byte of a non-null 64-byte source,
 not a failed lock or a proven UI writer. Compare [UploadDynamic](../../src/jet/graphics/RenderDirectX9_7c/DisplayBuffers.cpp).
-Do not replay that unsafe mixed graph. Reopen on a matching failure with
-known buffer producer, pointer lifetime and both loaded-image manifests.
+
+**JFP5.9.3 — resolved retrospectively.** The same failure is in
+`tad-fp6-05ow3wm-stock` and `tad-u789-elevated01`. In all three dumps,
+`memcpy(dst, 5, 64)` has a non-null destination and the exception is a
+read at **5**. The saved stack words include DX9 `+113e1` and `+5e79`
+immediately after calls, then Water `+11c72` at ESP+132. This is a stack
+scan checked against instructions and arguments, not an EBP unwind.
+
+The exact old Water image `4fab16707618` loads display `+10c`, pushes
+format 35 and display on top of the four pending draw arguments, calls
+at `11c64` and **does not pop those two words**. After pushing type and
+display it calls `+e4` at `11c70`. Relative to the resulting `11c72`
+return address the vertex slot (+20) is **5**, count (+24) is 2,
+and the real quad (`.data` at image RVA `33128`) and 4 are still at
++28/+32. The same four words follow that return at ESP+300 in both
+`gl-omp-control01` and `tad-u789-elevatedgl01` (`atioglxx+c55a4`).
+Both used retail GL, not retail Water. This does not diagnose the
+separate Moscow `atioglxx+a7a8fa` incident.
+
+Retail Water `1128a → 11292 → 11297` removes eight bytes between
+lookup and draw. [The earlier correction](../WaterSystem.md#2026-12-30-water-draw-abi)
+`ccffec5ef7` restores that boundary. No unsafe replay. Current Water
+`b2669b091b2e` passed Quick Drive and Elevated on DX9 `m59p` and WGL
+`p59l`/`p59l2`, with matching retail controls `m59b` and `p59a`/`p59b`.
+Run `20270101T230023445548Z`: U8a 3,246 checks, U7 111 scenarios,
+U5 26 scenarios and 13 standalone checks, zero mismatches. These
+supplement the actual scene, not a byte comparison of every GPU pass.
+`ui-reference02` changed three DLLs and is not the isolating evidence.
 
 ## Slow water modulation (D061)
 
@@ -308,7 +334,7 @@ reload, posting release without a deliberate delay (0.99/1.06 ms)
 moved 26/30 px. Neither pair moved farther at a second capture two
 seconds later. This distinguishes brief from sustained input but does
 not isolate callback deltas. [Fixed-count dispatch](../Interface.md#jfp48)
-matches; no in-game callback hook or change to the repeat algorithm.
+matches; see the later [in-game callback trace](#briefing-dispatch-d060).
 
 ### Reciprocal UI controls
 
@@ -362,8 +388,8 @@ retail RenderOpenGL on local dependencies. Both retain an intact graphics
 owner graph on their respective sides of the plugin ABI. The lower average
 in `glx` does not track the slow tail: only one interval over 250 ms,
 vs 13 in `gll2`. Nor do local dependencies alone reproduce that tail.
-Keep D063 open for a repeated, frame-aligned trace separating streaming,
-driver waits and callback time. No single-DLL attribution or FPS guarantee.
+The [subsequent trace](#wgl-profiling-d063) separates callback time from
+buffer exchange. No single-DLL attribution or FPS guarantee.
 
 The static window is the seven-second wait after Page Up. Steady motion
 is `drive0` to the next cab switch, before braking. Each cell below is
@@ -404,9 +430,166 @@ FPS / p95 ms. Do not mix in first loads, the water pause or operator time.
   seven fixed hashes, all 40,691 profile file records and eight Builtin
   archives. Per-run changes and the independent snapshot remain private.
 
-**Decision:** integration exercised, not an unrestricted parity pass.
-No confirmed new reconstruction error. Retain the old D059 failure and
-unmeasured D060 callbacks; D061 is shared. D062 is a measured footprint
-increase with unknown ownership. D063 has variable frame tails and
-insufficient evidence for a cause. Do not sign off memory or performance
-parity or automatically advance to JFP6.
+**Initial decision (before the investigations below):** no unrestricted
+sign-off. Preserve the measurements, not the initial attribution: D059
+was a historical water caller defect, D061 is shared and the excess
+archive storage in D062 has since been corrected. No automatic JFP6.
+
+## Archive ownership (D062)
+
+**JFP5.9.1 supersedes the earlier open attribution**, not the original
+measurements. The stock daemon executable is byte-identical to archive
+`7b066f745b65` throughout; neither the lab patch nor the reconstructed
+daemon is used. New run suffixes follow the same directory convention.
+Large private captures and deltas are archived under `jfp59-se3uag70`
+on the local evidence drive, with hashes compared during transfer.
+
+Compare after the stationary Quick Drive → Elevated → menu path, without
+a second load. Sample private bytes first. Read only heap headers, block
+counts and offsets from the verified lab process. Then attach a bounded
+REA Frida probe to **that daemon**, identify VC80, UCRT and VC71 by
+`_get_heap_handle`, lock one at a time, accumulate `HeapWalk` busy
+`cbData` by size in native memory, unlock before reporting. All walks
+ended with `ERROR_NO_MORE_ITEMS`. No payload retained. The UCRT handle
+is also the process heap: these are heap totals, not a call-stack claim.
+Do not use the instrumented launches as FPS controls.
+
+| Run | Jet | Private MiB | Archive blocks | Carved bytes | UCRT busy bytes |
+|---|---|---:|---:|---:|---:|
+| m59b | retail | 294.64 | 12 | 11818996 | 312870 |
+| m59l | old | 320.98 | 8 | 7926464 | 29091684 |
+| m59f | compact index, CRT directory nodes | 294.92 | 12 | 11818996 | 824890 |
+| m59p | corrected directory owner | 295.02 | 12 | 11818996 | 336930 |
+
+`m59a` was an initial retail menu sample only. `m59l` also had an early
+heap measurement; the original uninstrumented `dxl`/`dxl2` measurements
+above independently show the excess. Every loaded graph had 152,432
+live archive records in **both** processes. `m59l` retained 152,437
+four-byte and 196,010 48-byte process-heap blocks, plus repeated name
+buffers. The intermediate removed these but retained 24,219 twenty-byte
+blocks. The final change moved the directory nodes to Jet's allocator.
+The VC80 24-byte class rose from 10,694 to 34,858 (retail 35,021).
+No exact match claimed for unrelated allocations or transient counters.
+The [source and differential control](../KernelStandard.md#jfp591--archive-index-ownership-d062)
+identify the cause; an absence of continued growth alone would not.
+
+## WGL profiling (D063)
+
+JFP5.9.2: alternate retail/local then local/retail. Use a bounded
+client probe, QPC and wall-clock markers, PID-filtered PresentMon
+intervals wholly between traction and the stopped capture, and process
+I/O and CPU samples about 25 ms apart. The second pair includes the
+actual virtual handlers from the TaskManager queue. Tracing changes
+scheduling; these are not uninstrumented FPS results.
+
+| Run | Intervals | p50 / p95 / p99 / max ms | >100 ms | Max in Present API ms |
+|---|---:|---|---:|---:|
+| p59a retail | 2130 | 17.39 / 30.77 / 62.95 / 228.59 | 4 | 0.66 |
+| p59l local | 1900 | 19.09 / 35.31 / 66.48 / 197.53 | 7 | 0.80 |
+| p59l2 local | 1917 | 19.11 / 34.92 / 64.38 / 221.79 | 6 | 0.66 |
+| p59b retail | 2111 | 17.30 / 32.01 / 61.83 / 231.71 | 5 | 0.84 |
+
+No interval exceeded 250 ms here. Timed `SwapBuffers` calls stayed
+below 2 ms (not the same quantity as the last column). At the two
+reverse-order maxima the game's `MainTask` took 214 / 223 ms. Samples
+bracketing them included 598 / 622 reads (925.1 / 973.4 KiB), no
+writes. This is correlation, not an attribution to disk or the driver.
+
+Separately, at rest in the same exterior view for 12 seconds (`p59c`
+retail, `p59d` local), group `Layer::UpdateLayer` by the virtual update
+target. The `trainz.exe+3d3dce` import thunk resolves to
+`Render3DCore!ViewPort::Update` (retail `737f0`). Its inclusive time
+per parent `LayerManager::Update` was 8.678 / 10.448 ms, with 14.000 /
+14.005 calls per parent. The scene outside the HUD differed by 1.468
+mean channel units. The extra 1.77 ms is localized to the viewport
+path, **not** evidence of a wrong traversal or an explanation for
+932.9 ms. Separate `ViewPoint::RemoveAll` and scene traversal with
+matched work counts before assigning a specific owner.
+
+## Briefing dispatch (D060)
+
+JFP5.9.4: the fixed-count `diff_ui_desktop` check still matched on
+both dependency sets (`20270101T230225143666Z`, 3/6/9/12 then stationary).
+**The game does not use that slider for this track.** The focus seen in
+`NormalState::UpdateAutomatic` (retail `fba0`, local `25ff0`) has table
+`trainz.exe+6d04ec`, FastLeft clear. One down/up pair (`f2780`, `f2880`)
+reaches the game's own controls. The 16×612 track has table `6cef3c`,
+mouse handler `e73c0`. A down (state 1) and each held update (state 3)
+produce steps, without repeating Jet `Slider::LDown` or `Progress::IncPage`.
+
+At client (566,371), starting at zero, mode `+104` is 2 and snap `+db`
+is off. `e74ca` multiplies the current float at EXE RVA `835550` by 80;
+slot `+dc` (`e76e0`) multiplies `+fc` (612) by that argument, then by
+0.05, and adds the old `+f0`. `e5890` stores the position. Replaying
+**each** operation in float32 from the measured input reproduced every
+argument and resulting position exactly. No clamp in these samples.
+
+| Run / press | Posted ms | Held updates | Step inputs (ms) | Position | Pixels / +2 s |
+|---|---:|---:|---|---:|---:|
+| i59a real | 91.20 | 4 | 24.5269 23.8663 24.5107 24.6569 24.3333 | 298.39676 | 299/299 |
+| i59l initial | 91.11 | 7 | 13.1901 15.0311 15.2497 14.3251 13.7997 14.1153 14.1180 13.4640 | 277.34128 | 278/278 |
+| i59a fast | 0.94 | 0 | 12.1479 | 29.73806 | 30/30 |
+| i59l fast | 0.93 | 0 | 14.1513 | 34.64238 | 35/35 |
+
+`i59a` retail, `i59l` rebuilt. Fresh briefing for each measured sequence,
+except that `real` reused a verified top after an exploratory press with
+zero image displacement. That intermediate routing probe and an earlier
+failed hook are excluded, not counted as matches. On both graphs the
+position stayed fixed at subsequent idle calls 1, 25 and 130; both image
+measurements were within one pixel. Equal callback count alone is
+insufficient even for a single step. This explains the measured variation
+without changing the game's timing or inferring unrecorded past events.
+
+## Final paired replay
+
+JFP5.9.5: four full paths **without injected probes**. Same controls as
+above; local `jfp59-se3uag70` changes only KernelStandard (`28ce9a169a1e`)
+from `jfp47`. DX9 retail then rebuilt, WGL rebuilt then retail. The `a`
+and `l` suffixes denote retail and rebuilt. PresentMon, process sampling
+and verified-window capture were active. The first table uses the entire
+traction-to-stop interval, not just the pre-braking window.
+
+| Run | FPS | p50 ms | p95 | p99 | Max | >100/250/500 | Near | Away ms |
+|---|---:|---:|---:|---:|---:|---|---:|---:|
+| d59a | 66.86 | 14.6 | 28.6 | 60.3 | 152.0 | 10/0/0 | 0 | 152.0 |
+| d59l | 61.53 | 16.1 | 31.0 | 60.1 | 156.8 | 8/0/0 | 0 | 156.8 |
+| g59l | 58.75 | 17.1 | 32.1 | 62.5 | 138.3 | 8/0/0 | 0 | 138.3 |
+| g59a | 63.14 | 15.7 | 28.7 | 62.9 | 154.1 | 7/0/0 | 0 | 154.1 |
+
+Respectively 2,421 / 2,256 / 2,152 / 2,318 complete intervals. A
+413.6 ms interval straddled the **start** of traction in `d59a` and
+is not inside the window. Both rebuilt runs had lower average FPS.
+The extreme WGL tail did not repeat. Do not infer a speedup from D062
+or dismiss D063 on one more pair. Earlier runs had much wider variance.
+
+Same [load and private-byte columns](#loads-and-memory); `Late` here
+counts client / daemon enumeration errors, all after the close request.
+
+| Run | Quick | First | Repeat | Trainz MiB | Daemon MiB | Gaps | Late |
+|---|---:|---:|---:|---|---|---|---|
+| d59a | 32.40 | 19.11 | 25.66 | 937.2/637.2/540.1 | 293.7/293.7 | 0.52/2.06 | 5/0 |
+| d59l | 32.03 | 20.02 | 25.65 | 948.4/647.0/533.4 | 294.6/294.6 | 0.53/2.06 | 6/1 |
+| g59l | 32.06 | 20.07 | 25.66 | 1036.7/736.3/656.8 | 294.9/294.9 | 0.52/2.06 | 5/0 |
+| g59a | 30.94 | 20.07 | 26.62 | 1029.7/758.2/648.1 | 294.3/294.3 | 0.52/2.06 | 6/1 |
+
+- No repeat of the roughly 26 MiB daemon excess. Each log records two
+  database writes and the same eight `error -2` entries. No new unknown
+  command, vertex format, exception or rejected command reports.
+- Forty Quick Drive frames per run: short-return maxima 0.1667 / 0.1667 /
+  0.3333 / 1.3788. No repeat of 46.4848. This does not remeasure the
+  minute-long modulation. Both briefings scrolled in each run.
+- Elevated: stationary, roof, cab, external, motion and braking to zero,
+  exit without saving, reload and return to menu. Moving captures had
+  24 / 21 / 24 / 24 distinct frames out of 24. The settled three-crop
+  mean absolute differences were 3.350 / 2.935 / 3.396 on DX9 and
+  0.206 / 0.489 / 0.172 on WGL. No general draw-distance claim.
+- All 17 additional launches (five memory, six profiling, two UI, four
+  full replays) verified, 0/0 exits and no primary exception. Sampled
+  16 client and eight daemon Jet modules, no renamed originals. Restored
+  the incoming mix including daemon `238557d709ab` **after** testing;
+  verified 23 mutable files, seven fixed hashes, 40,691 profile records
+  and eight Builtin archives with both processes gone.
+
+D059 and D062 have failing and passing controls. D060 and D061 are
+shared behavior. D063 stays open; no unrestricted performance or
+integration sign-off, no new Moscow run or JFP6 decision.

@@ -1281,3 +1281,25 @@ Internal functions of orig can be reached by RVA (`diff_blowfish.cpp`).
   time; not repeated in 2 reruns). x64 harness: 0 differences. In game: 3 menu checks with JetLog identical to the
   baseline; an input run (hover, SELECT ROUTE with Cyrillic route names, Esc, the Main menu dropdown) shows the same
   screens as the U14a build; the Launcher shows no "faulty" box.
+
+## JFP5.9.1 — archive index ownership (D062)
+
+The U10b/U14b substitution above retained duplicate path storage
+outside Jet for the full mount lifetime. See the [game controls](jfp/Game.md#archive-ownership-d062).
+Retail RVAs `27a40` and `27a71` allocate 0x19 + name length in the
+FileSubArchive heap and copy the name at +0x16. `28680` selects a
+bucket modulo 401; `28d20` and `288d0` append 13 and 61 pointers per
+chunk. `287c0` scans in insertion order, including duplicates. `28090`
+allocates a 20-byte directory tree node via `1030` (Jet::Alloc::New)
+and takes a PString reference. The cache and allocator are per module.
+Keep wildcard unlink lifetime distinct from literal hash removal.
+
+`diff_ks_filesub` now compares the live-reference delta at mount and
+unmount for each real archive. With the old DLL, `Base.ja` retained
+one reference vs 330 on retail (`20270101T221801257150Z`).
+After restoring record, hash and directory ownership, 72,439 checks
+including 2,964 real files and 107,469,230 bytes per side passed
+(`20270101T222625380610Z`, cohort `jfp59-se3uag70`). File, Alloc,
+PString, ConfigData and IOSlave also passed. All 1,762 exports checked,
+three existing CRT jumps, no original imports or forwarders, no new
+named table differences; the 14 RTTI comparison candidates remain.

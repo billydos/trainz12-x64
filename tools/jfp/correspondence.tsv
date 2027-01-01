@@ -187,3 +187,4 @@ UI.keys	InterfaceSystem	0x48c50	export	direct	StateBinds.cpp:RestoreKey	Callback
 UI.title	InterfaceSystem	0x7be0	virtual	direct	Row.cpp:SetTitle	Cluster caption	high	local	7c09 reload after unlink
 UI.sprite	InterfaceSystem	0x24110	export	direct	Sprite.cpp:SharedInstance	Final release	high	local	24153 dangling data
 KR.base.pop	KernelResource	0x85a0	virtual	folded	Resource.cpp:ResourceBin	Base slots 1 and 5	high	local	Concrete Cache 2fe0/32a0 and Instant 3810
+KS.archive	KernelStandard	0x27a40	private	direct	FileSubArchive.cpp:375 FileSubArchive::NewRecord	FileSubArchive::ReadIndex and AddRecord	high	local	Packed name at 0x16; hash 28680; directory allocation 28090; notes/KernelStandard.md
