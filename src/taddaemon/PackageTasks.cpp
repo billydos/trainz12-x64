@@ -99,9 +99,9 @@ bool Paths(const AssetStore& store, KUID id, bool editing, TStream& output)
     return output.WriteString({}) && output.WriteString("");
 }
 
-bool Adopt(AssetStore& store, Staging& source, KUID id, std::string name)
+bool Adopt(AssetStore& store, Staging& source, KUID id, std::string name, bool importing = false)
 {
-    if (!id.author || id == invalid || store.Index().Find(id)) return false;
+    if (!id.author || id == invalid || (!importing && store.Index().Find(id))) return false;
     name.resize(std::min<size_t>(name.size(), 40));
     name = LocalAsset::Lower(name);
     for (char& c : name) if (!(c >= 'a' && c <= 'z') && !(c >= '0' && c <= '9') && c != ' ') c = '_';
@@ -114,7 +114,8 @@ bool Adopt(AssetStore& store, Staging& source, KUID id, std::string name)
     fs::create_directory(target.parent_path());
     fs::rename(source.path, target);
     if (!store.AdoptEdit(id, "editing\\" + name)) {
-        if (!store.Index().Find(id)) fs::rename(target, source.path);
+        const auto* row = store.Index().Find(id);
+        if (!row || row->text5c.empty()) fs::rename(target, source.path);
         return false;
     }
     source.path.clear();
@@ -162,8 +163,14 @@ bool Clone(AssetStore& store, KUID source, unsigned mode, KUID& result)
 {
     const auto* row = store.Index().Find(source);
     if (!row || !(row->flags[12] & 8) || !IsLocal(store.Index(), *row)) return false;
-    if (mode == 1 && (source.author != store.Index().generatorAuthor || IsObsolete(store.Index(), *row))) return false;
-    const auto folder = store.Directory(source);
+    // 4BE694/8 test both currency bits from 4BD52F–4BD564.
+    if (mode == 1 && (source.author != store.Index().generatorAuthor ||
+                      !PrimaryMatchesSecondary(store.Index(), *row) || IsObsolete(store.Index(), *row))) return false;
+    // 4BE0EE opens a read handle. A draft must never substitute for the committed source.
+    const auto folder = InstalledPackageDirectory(store.Root(), source);
+    if (row->text68.empty()) {
+        if (row->text64 != "original" || folder != store.Root() / "original" / row->text60) return false;
+    } else if (folder != store.Root() / row->text68) return false;
     std::string bytes;
     if (!PlainTree(folder) || !ConfigBytes(folder, bytes)) return false;
     Staging stage(store);
@@ -183,7 +190,25 @@ bool Clone(AssetStore& store, KUID source, unsigned mode, KUID& result)
     bytes.resize(16);
     bytes += body;
     Acs::FinishTag(bytes, 12);
-    return Editable(stage.path, bytes) && Adopt(store, stage, result, row->text50);
+    if (!Editable(stage.path, bytes) || !Adopt(store, stage, result, row->text50)) return false;
+    if (!mode) { // 4BEC07 sets the second RPC 21 attribute only for an ordinary clone.
+        auto& index = store.MutableIndex();
+        index.records[index.Find(result) - index.records.data()].flags[4] |= 2;
+    }
+    return true;
+}
+
+// 4BA173 routes a new draft through the same erasure rules as RPC 36.
+bool Erasable(const AssetIndex& index, const AssetRecord& row)
+{
+    return !(row.flags[4] & 0xa0) && !IsArchived(index, row);
+}
+
+void EraseRow(AssetIndex& index, KUID id)
+{
+    index.RemoveVersion(id);
+    index.records.erase(index.records.begin() + (index.Find(id) - index.records.data()));
+    index.Rebuild();
 }
 
 // 4B9EF9 / 4BA1F0: "unchanged only" must not discard an edited file, even at identical size.
@@ -219,7 +244,14 @@ bool Install(AssetStore& store, const fs::path& path, unsigned flags, bool promp
     LocalConfig config;
     if (!Validate(store, path, invalid, config)) return false;
     const auto* before = store.Index().Find(config.record.id);
-    if (before && IsInstalled(*before) && (prompt || !before->text5c.empty())) return false;
+    if (before) {
+        if (!(before->flags[12] & 8) || !before->text5c.empty()) return false;
+        if (IsInstalled(*before)) {
+            if (prompt) return false;
+            // 48FD1B/48FD2F → 4900B5: an installed conflict always clears auto-commit.
+            flags &= ~2u;
+        } else if ((flags & 2) && !(before->flags[12] & 4)) return false;
+    }
     // 490DB1 selects commit vs leaving the imported asset in editing.
     if (flags & 2) {
         if (!store.Install(path, id)) return false;
@@ -231,7 +263,7 @@ bool Install(AssetStore& store, const fs::path& path, unsigned flags, bool promp
             if (!ConfigBytes(stage.path, bytes) || !Editable(stage.path, bytes)) return false;
         }
         id = config.record.id;
-        if (!Adopt(store, stage, id, config.record.text50)) return false;
+        if (!Adopt(store, stage, id, config.record.text50, true)) return false;
     }
     RateInstalled(store, id);
     return true;
@@ -471,18 +503,10 @@ PackageTasks::~PackageTasks() = default;
 void PackageTasks::Tick(AssetStore& store)
 {
     if (!repair) return;
-    const auto level = repair->level;
-    // 4A1FED uses a signed threshold, not a whitelist. Only private folders are scanned here.
-    const bool ok = int(level) <= 50 || store.RepairStep(repair->scan, int(level) >= 150);
-    if (ok && !repair->scan.pending.empty()) return;
-    auto& state = store.MutableIndex().tables.state;
-    if (!ok) {
-        state = std::max(state, level);
-        store.MarkDirty(0x10);
-    } else if (int(level) >= int(state)) { // 447FB0 also marks a zero pending level.
-        state = 0;
-        store.MarkDirty(0x10);
-    }
+    const int level = int(repair->level);
+    const bool ok = store.RepairStep(repair->scan, level);
+    if (ok && repair->scan.More()) return;
+    store.FinishRepair(level, ok);
     repair.reset();
 }
 
@@ -492,12 +516,14 @@ void PackageTasks::Disconnect(unsigned connection)
 }
 
 bool PackageTasks::ValidationPath(const AssetStore& store, const AssetRecord& row,
-                                  std::string& package, std::string& path)
+                                  std::string& package, std::string& path, bool installed)
 {
-    // 4B3F40 selects an open draft before a local override or its mounted source.
-    if (!row.text5c.empty() || !row.text68.empty()) {
-        package = row.text5c.empty() ? "local" : "editing";
-        const auto& relative = row.text5c.empty() ? row.text68 : row.text5c;
+    // 476C4C / 4BBFEC / 4BC805: validate through the same edit or read gate as an open.
+    const bool editing = !installed && !row.text5c.empty();
+    if (editing ? !(row.flags[12] & 8) : !IsLocal(store.Index(), row)) return false;
+    if (editing || !row.text68.empty()) {
+        package = editing ? "editing" : "local";
+        const auto& relative = editing ? row.text5c : row.text68;
         if (!relative.starts_with(package + "\\")) return false;
         path = relative.substr(package.size() + 1);
     } else {
@@ -530,9 +556,9 @@ bool PackageTasks::Dispatch(unsigned cmd, unsigned connection, AssetStore& store
         return true;
     }
     if (cmd == 4) {
-        const auto total = repair ? repair->scan.total : 0;
-        const float fraction = total ? float(total - repair->scan.pending.size()) / float(total) : 0.f;
-        const View phase = !repair ? View{} : total ? "$tadtask_repair_changes" : "$tadtask_repair_start";
+        const float fraction = repair ? repair->scan.Progress() : 0.f;
+        const View phase = !repair ? View{} : repair->scan.CheckingMounted() ? "$tadtask_repair_deletes" :
+                           repair->scan.total ? "$tadtask_repair_changes" : "$tadtask_repair_start";
         return Done(input) && Flag(output, repair != nullptr) && output.Write(&fraction, 4) == 4 && output.WriteString(phase);
     }
     if (cmd == 30 || cmd == 35) {
@@ -581,12 +607,16 @@ bool PackageTasks::Dispatch(unsigned cmd, unsigned connection, AssetStore& store
         if (cmd == 32) return Paths(store, handle.id, handle.editing, output);
         const auto* row = store.Index().Find(handle.id);
         bool ok = false;
+        bool reverted = false;
         if (cmd == 34) {
             ok = handle.editing && row && (row->flags[12] & 4) && store.Commit(handle.id, (flags & 1) != 0);
         } else if (row) {
             // 4B9E6F / 4BA1C1 distinguish edits, new assets and overlays of originals.
             if (!row->text5c.empty()) {
                 const bool existing = !row->text68.empty() || !row->text60.empty();
+                const bool erase = !existing && Erasable(store.Index(), *row);
+                // 44CE88 rejects a zero-row TDX. Do not lose the last draft before save.
+                if (erase && store.Index().records.size() == 1) return Flag(output, 0);
                 ok = handle.editing && (flags & (existing ? 1 : 2)) && Files([&] {
                     if (flags & 8) {
                         fs::path edit, source;
@@ -598,7 +628,17 @@ bool PackageTasks::Dispatch(unsigned cmd, unsigned connection, AssetStore& store
                     }
                     return store.Revert(handle.id);
                 });
-            } else if ((flags & 4) && !row->text68.empty() && !row->text60.empty()) {
+                if (!ok) return Flag(output, 0);
+                if (erase) {
+                    EraseRow(store.MutableIndex(), handle.id);
+                    std::erase_if(handles, [&](const auto& entry) { return entry.second.id == handle.id; });
+                    return Flag(output, 1);
+                }
+                reverted = true;
+                row = store.Index().Find(handle.id);
+            }
+            // 4BA1A9 continues after disposing the draft, even if the overlay comparison fails.
+            if ((flags & 4) && !row->text68.empty() && !row->text60.empty()) {
                 ok = Files([&] {
                     fs::path local, source;
                     if ((flags & 8) && (row->text64 != "original" || !store.PrivatePath(row->text68, local) ||
@@ -609,7 +649,7 @@ bool PackageTasks::Dispatch(unsigned cmd, unsigned connection, AssetStore& store
         }
         // 4B9D56 downgrades the committing handle. Other editors still own a retained draft.
         if (ok && cmd == 34 && (flags & 1)) it->second.editing = false;
-        else if (ok) for (auto& [key, other] : handles) if (other.id == handle.id) other.editing = false;
+        else if (ok || reverted) for (auto& [key, other] : handles) if (other.id == handle.id) other.editing = false;
         // 4B9B3D reports failure to dispose of the edit separately. Our publisher moves it before success.
         return Flag(output, ok) && (cmd != 34 || Flag(output, 0));
     }
@@ -623,7 +663,16 @@ bool PackageTasks::Dispatch(unsigned cmd, unsigned connection, AssetStore& store
         if (cmd == 36) {
             if (!row || std::any_of(handles.begin(), handles.end(), [&](const auto& h) { return h.second.id == id; }))
                 return Flag(output, 0);
-            const bool eraseRow = erase && !(row->flags[4] & 0xa0) && !IsArchived(store.Index(), *row);
+            const bool eraseRow = erase && Erasable(store.Index(), *row);
+            if (eraseRow && store.Index().records.size() == 1) return Flag(output, 0);
+            // 4B8879/4B8B32: even a hit without locations can be erased, including its SQL edges.
+            if (!IsInstalled(*row)) {
+                if (eraseRow) {
+                    if (!store.Remove(id)) return Flag(output, 0);
+                    EraseRow(store.MutableIndex(), id);
+                }
+                return Flag(output, 1);
+            }
             bool removed = false;
             if (!row->text5c.empty()) {
                 removed = store.Revert(id);
@@ -634,11 +683,7 @@ bool PackageTasks::Dispatch(unsigned cmd, unsigned connection, AssetStore& store
                 removed = true;
             }
             row = store.Index().Find(id);
-            if (removed && eraseRow && row && !IsInstalled(*row)) {
-                auto& index = store.MutableIndex();
-                index.records.erase(index.records.begin() + (row - index.records.data()));
-                index.Rebuild();
-            }
+            if (removed && eraseRow && !IsInstalled(*row)) EraseRow(store.MutableIndex(), id);
             return Flag(output, removed);
         }
         if (cmd == 49) {

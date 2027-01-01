@@ -218,7 +218,7 @@ bool HostResult(TStream& input, uint8_t& flags)
     for (unsigned i = 0; i < count; ++i) {
         const auto level = input.Read32(); // 59CC44: warning, error, fatal.
         if (level == 2) flags |= 0x10;
-        if (level == 3 || level == 4) flags |= 8;
+        if (level == 3) flags |= 8; // 476D05 compares errors (+20), not fatal entries (+24).
         input.ReadString();
         if (input.Read32()) {
             input.ReadString();
@@ -230,6 +230,20 @@ bool HostResult(TStream& input, uint8_t& flags)
 }
 } // namespace
 
+std::optional<bool> RpcServer::CheckPackage(unsigned caller, const std::string& package, const std::string& path,
+                                            Jet::DynamicBuffer& result, uint8_t& flags)
+{
+    const unsigned start = result.size;
+    Jet::DynamicBuffer data;
+    TBuffer body(data);
+    if (body.Write32(0) != 4 || !body.WriteString(package) || !body.WriteString(path) ||
+        !HostCall(caller, data, result)) return std::nullopt;
+    TBuffer report(result);
+    report.Seek(start);
+    if (!HostResult(report, flags) || report.Position() + 1 != result.size) return std::nullopt;
+    return result.data[result.size - 1] != 0;
+}
+
 // 476794 / 45AAD0: at most two attempts. A host connection identifies its own outstanding job.
 bool RpcServer::Validate(Pending& job, Jet::DynamicBuffer& output)
 {
@@ -239,7 +253,7 @@ bool RpcServer::Validate(Pending& job, Jet::DynamicBuffer& output)
     std::string package, path;
     const bool byId = job.request.command == 37;
     KUID id{};
-    uint32_t token = 0;
+    uint64_t generation = 0;
     if (byId) {
         id = input.ReadKUID();
         if (input.Failed() || !input.AtEnd()) return false;
@@ -247,7 +261,7 @@ bool RpcServer::Validate(Pending& job, Jet::DynamicBuffer& output)
         const auto* row = index.Find(id);
         if (!row || !PackageTasks::ValidationPath(*store, *row, package, path))
             return reply.Write("\0", 1) == 1;
-        token = row->word10;
+        generation = store->PackageGeneration();
     } else {
         if (!Acs::ReadText(input, package) || !Acs::ReadText(input, path) || !input.AtEnd() ||
             path.empty() || path.size() >= 260 ||
@@ -259,19 +273,14 @@ bool RpcServer::Validate(Pending& job, Jet::DynamicBuffer& output)
         if (directory.ends_with('/') || directory.ends_with('\\')) directory.pop_back();
         if (store && (directory.empty() || !store->PrivatePath(package + "/" + directory, checked))) return false;
     }
-    Jet::DynamicBuffer data;
-    TBuffer body(data);
-    if (body.Write32(0) != 4 || !body.WriteString(package) || !body.WriteString(path)) return false;
     // ResultsLogRemote (444639, 4446AB): send the request ID and localized
     // entries to this client only, before replying with the status byte.
     Jet::DynamicBuffer result;
     TBuffer report(result);
     uint8_t flags = 0;
     if (report.Write32(job.request.id) != 4) return false;
-    if (!HostCall(job.session->id, data, result)) return reply.Write("\0", 1) == 1;
-    report.Seek(4);
-    if (!HostResult(report, flags) || report.Position() != result.size - 1) return reply.Write("\0", 1) == 1;
-    const uint8_t passed = result.data[result.size - 1] != 0;
+    const auto passed = CheckPackage(job.session->id, package, path, result, flags);
+    if (!passed) return reply.Write("\0", 1) == 1;
     // 59CF65 notifies the remote listener even when the entry count is zero.
     {
         std::lock_guard writer(job.session->writes);
@@ -282,26 +291,28 @@ bool RpcServer::Validate(Pending& job, Jet::DynamicBuffer& output)
         std::scoped_lock lock(store->Mutex(), store->EditGate());
         auto& current = store->MutableIndex();
         const auto* row = current.Find(id);
-        if (row && row->word10 == token && row->text5c.empty() &&
+        if (row && store->PackageGeneration() == generation && row->text5c.empty() &&
             (package == "local" ? row->text68 == "local\\" + path :
              row->text68.empty() && row->text64 == package && row->text60 == path)) {
-            if (!passed) flags |= 8;
-            auto& record = current.records[row - current.records.data()];
-            const auto prior = record.flags[5];
-            record.flags[5] = (prior & ~0x18) | 0x80 | flags;
-            if (prior != record.flags[5]) {
-                InvalidateDependencies(current);
-                if (!store->MarkDirty(2)) return false;
+            // 476D38: the explicit check invalidates a contradictory cached result.
+            // Only 4594B0, not this caller, publishes the next installed verdict.
+            if (!*passed) flags |= 8;
+            if ((row->flags[5] & 0x80) && !(row->flags[6] & 1) && (row->flags[5] & 0x18) != flags) {
+                auto& record = current.records[row - current.records.data()];
+                record.flags[5] &= 0x7f;
+                if (!store->MarkRowDirty(record, 2)) return false;
             }
         }
     }
-    return reply.Write(&passed, 1) == 1;
+    const uint8_t status = *passed;
+    return reply.Write(&status, 1) == 1;
 }
 
 bool RpcServer::HostCall(unsigned caller, Jet::DynamicBuffer& data, Jet::DynamicBuffer& reply)
 {
     std::unique_lock lock(mutex);
     auto active = [&] {
+        if (!caller) return !stop && !draining;
         return !stop && std::any_of(sessions.begin(), sessions.end(), [&](const auto& s) { return s->id == caller; });
     };
     auto available = [&] {
@@ -368,6 +379,79 @@ bool RpcServer::HostCall(unsigned caller, Jet::DynamicBuffer& data, Jet::Dynamic
         peer->socket.Shutdown();
     }
     return false;
+}
+
+// 465CFD / 465D38. One background worker; host waits must not stall RPC dispatch.
+void RpcServer::RunValidation()
+{
+    std::unique_lock lock(mutex);
+    while (!hostReply.wait_for(lock, std::chrono::seconds(1), [&] { return stop || draining; })) {
+        lock.unlock();
+        ValidateNext();
+        lock.lock();
+    }
+}
+
+bool RpcServer::ValidateNext()
+{
+    if (!store) return false;
+    std::unique_lock lock(store->Mutex(), std::defer_lock);
+    std::unique_lock gate(store->EditGate(), std::defer_lock);
+    std::lock(lock, gate);
+    if (tasks->packages.Repairing()) return false;
+    // 44B723 scans the display permutation, retaining the last matching KUID.
+    const auto& order = index.displayOrder;
+    const auto stale = [&](const auto* row) {
+        return (row->flags[5] & 0xc4) != 0xc4 && IsLocal(index, *row);
+    };
+    // A missing archive or unavailable host must not starve the rest of the index.
+    const auto start = order.rend() - std::min(validationEnd, order.size());
+    auto it = std::find_if(start, order.rend(), stale);
+    if (it == order.rend()) {
+        it = std::find_if(order.rbegin(), start, stale);
+        if (it == start) return false;
+    }
+    const size_t retryBefore = size_t(order.rend() - it - 1);
+    validationEnd = SIZE_MAX;
+    const auto& row = **it;
+    const auto id = row.id;
+    const auto missing = HasMissingDependencies(index, row);
+    const auto faulty = HasFaultyDependencies(index, row);
+    if (!missing || !faulty) return false;
+    uint8_t next = (row.flags[5] & ~0x22) | 0x44 | (*missing ? 2 : 0) | (*faulty ? 0x20 : 0);
+    const auto prior = row.flags[5];
+    if (!(prior & 0x80)) {
+        // 459521: a missing dependency suppresses the package check, not the dependency bits.
+        next = (next & ~0x18) | 0x80;
+        if (!*missing) {
+            std::string package, path;
+            if (!PackageTasks::ValidationPath(*store, row, package, path, true)) {
+                validationEnd = retryBefore;
+                return false;
+            }
+            const auto generation = store->PackageGeneration();
+            uint8_t flags = 0;
+            Jet::DynamicBuffer result;
+            gate.unlock();
+            lock.unlock();
+            const auto passed = CheckPackage(0, package, path, result, flags);
+            std::lock(lock, gate);
+            if (tasks->packages.Repairing() || store->PackageGeneration() != generation) return false;
+            if (!passed) {
+                validationEnd = retryBefore;
+                return false;
+            }
+            next |= (*passed ? 0 : 8) | (flags & 0x10);
+        }
+    }
+    const auto* current = index.Find(id);
+    if (!current || current->flags[5] != prior || !IsLocal(index, *current)) return false;
+    auto& db = store->MutableIndex();
+    auto& updated = db.records[current - db.records.data()];
+    const bool changed = ((prior ^ next) & 0x18) != 0;
+    if (changed && !InvalidateDependents(db, id)) return false;
+    updated.flags[5] = next;
+    return changed ? store->MarkDirty(2) : store->MarkRowDirty(updated, 2);
 }
 
 // A queued edit waiting for capture must not monopolize the sole RPC worker.

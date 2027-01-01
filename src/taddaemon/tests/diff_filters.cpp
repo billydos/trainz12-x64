@@ -68,6 +68,45 @@ void Check(const AssetIndex& index, auto write, std::initializer_list<KUID> expe
     assert(out.AtEnd() && !out.Failed());
 }
 
+void VersionFilters()
+{
+    AssetIndex index;
+    AssetRecord builtin;
+    builtin.id = charlie;
+    builtin.text60 = "package";
+    builtin.flags[4] = 0x81;
+    builtin.flags[5] = 1;
+    builtin.text50 = "Original";
+    index.StorePackage(std::move(builtin), true);
+    const auto replace = [&](bool enabled, bool compatible, bool hidden) {
+        AssetRecord row;
+        row.id = bravo;
+        row.text50 = "Replacement";
+        row.text68 = "local";
+        row.flags[4] = enabled;
+        row.flags[5] = compatible;
+        row.flags[12] = hidden ? 0x20 : 0;
+        index.StorePackage(std::move(row), true);
+    };
+    const auto current = [](TStream& s) { Flag(s, 5); };
+    const auto obsolete = [](TStream& s) { Flag(s, 6); };
+    replace(false, true, false);
+    Check(index, current, {bravo});
+    Check(index, obsolete, {});
+    replace(true, false, false);
+    Check(index, obsolete, {});
+    replace(true, true, true);
+    Check(index, obsolete, {});
+    index.listed.insert(bravo);
+    replace(true, true, true);
+    Check(index, current, {charlie, bravo});
+    Check(index, obsolete, {charlie});
+    Check(index, [](TStream& s) { Flag(s, 16); }, {charlie});
+    replace(false, true, false);
+    Check(index, current, {bravo});
+    Check(index, obsolete, {});
+}
+
 void Populate(AssetIndex& index)
 {
     index.records.resize(4);
@@ -239,6 +278,7 @@ void Malformed(const AssetIndex& index)
 int main()
 {
     Trainz::AssetIndex index;
+    VersionFilters();
     Populate(index);
     Values(index);
     States(index);

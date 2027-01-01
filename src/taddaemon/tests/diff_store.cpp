@@ -6,6 +6,7 @@
 #include "../RpcServer.h"
 #include "Commands.h"
 #include "Stream.h"
+#include "TestRepair.h"
 
 #include <windows.h>
 #include <algorithm>
@@ -66,6 +67,17 @@ auto ConnectClient(AssetStore& store, RpcServer& server, const fs::path& primary
     return std::pair(std::move(client), std::async(std::launch::async, &RpcServer::Serve, &server, std::move(peer)));
 }
 
+using Body = std::vector<uint8_t>;
+
+Body Wire(auto write)
+{
+    Jet::DynamicBuffer buffer;
+    TBuffer stream(buffer);
+    write(stream);
+    assert(!stream.Failed());
+    return {buffer.data, buffer.data + buffer.size};
+}
+
 void ValidationReport(AssetStore& store, const fs::path& primary)
 {
     RpcServer server(store);
@@ -74,9 +86,25 @@ void ValidationReport(AssetStore& store, const fs::path& primary)
     Frame reply;
     assert(host.SendRequest({140, 1, {}}) && host.ReadReply(reply));
     const std::vector<uint8_t> key{21, 0, 0, 0, 1, 0, 0, 0};
-    for (uint8_t valid : {0, 1}) {
+    const auto& installed = *store.Index().Find(asset);
+    const bool draft = !installed.text5c.empty();
+    const auto flags = installed.flags;
+    const auto info = [&] {
+        assert(client.SendRequest({21, 71, Wire([](TStream& s) { s.WriteKUID(asset); s.Write32(8); })}));
+        assert(client.ReadReply(reply) && reply.command == ReplyType && reply.id == 71);
+        // KUID and three null strings precede the state bytes.
+        assert(reply.payload.size() >= 41 && reply.payload[20 + 4] && reply.payload[20 + 9]);
+        assert(!reply.payload[20 + 10]);
+        return reply.payload;
+    };
+    const auto before = draft ? info() : Body{};
+    for (uint8_t valid = 0; valid <= 1; ++valid) {
+        const auto prior = installed.flags[5];
         assert(client.SendRequest({37, 73, key}) && host.ReadReply(reply));
         assert(reply.command == NoticeType && reply.id == 1);
+        if (draft) assert(reply.payload == Wire([](TStream& s) {
+            s.Write32(0); s.WriteString("editing"); s.WriteString("open builtin");
+        }));
         Jet::DynamicBuffer message;
         TBuffer output(message);
         output.Write32(0);
@@ -94,20 +122,179 @@ void ValidationReport(AssetStore& store, const fs::path& primary)
         assert(client.ReadReply(reply) && reply.command == NoticeType && reply.id == 3 && reply.payload == expected);
         assert(client.ReadReply(reply) && reply.command == ReplyType && reply.id == 73 &&
                reply.payload == std::vector<uint8_t>{valid});
-        assert(IsFaulty(store.Index(), *store.Index().Find(asset)) == !valid);
+        if (draft) {
+            assert(info() == before && installed.flags == flags && !store.Dirty());
+        } else {
+            // 476D5C invalidates a contradictory prior verdict, never replaces it in this RPC.
+            const bool differs = (prior & 0x18) != (valid ? 0 : 8);
+            assert(installed.flags[5] == (differs ? prior & 0x7f : prior));
+        }
     }
     assert(client.Disconnect() && host.Disconnect() && !a.get() && !b.get());
 }
 
-using Body = std::vector<uint8_t>;
-
-Body Wire(auto write)
+void WarmBuiltinEdit(const fs::path& root, const fs::path& base)
 {
-    Jet::DynamicBuffer buffer;
-    TBuffer stream(buffer);
-    write(stream);
-    assert(!stream.Failed());
-    return {buffer.data, buffer.data + buffer.size};
+    const auto primary = root / "assets.tdx";
+    AssetIndex index;
+    auto& row = index.records.emplace_back();
+    row.id = asset;
+    row.text60 = "hash-14\\kuid 1 21";
+    row.text64 = "builtin\\ts12a";
+    row.text5c = "editing\\open builtin";
+    row.flags[4] = 0xc0;
+    row.flags[5] = 0xc5; // valid installed state, missing and faulty dependency caches populated
+    row.flags[12] = 0x0c;
+    index.tables.build = 61388;
+    assert(fs::create_directories(root / row.text5c));
+    std::ofstream(root / row.text5c / "config.txt") << "kuid <kuid:1:21>\n";
+    assert(WriteIndex(primary, index));
+    const auto saved = Bytes(primary);
+    DependencyDatabase db;
+    assert(db.Open((root / "assets.sql").string().c_str()));
+    db.Close();
+    AssetStore store(root);
+    assert(store.Open(base) && store.Source() == IndexSource::Primary && !store.Dirty());
+    assert(store.Index().Find(asset)->text5c == row.text5c);
+    ValidationReport(store, primary);
+    assert(store.Close() && Bytes(primary) == saved);
+}
+
+void DependentCaches()
+{
+    const KUID alias{1, 23, 0}, parent{1, 42, 0}, outer{1, 52, 0};
+    AssetIndex index;
+    for (auto id : {asset, parent, outer}) {
+        auto& row = index.records.emplace_back();
+        row.id = id;
+        row.flags[5] = 0xc5;
+        row.flags[6] = 4;
+    }
+    index.secondaryMappings[alias] = asset;
+    index.Rebuild();
+    DependencyDatabase db;
+    index.dependencies = &db;
+    assert(!InvalidateDependents(index, asset) && index.Find(parent)->flags[5] == 0xc5);
+    assert(db.Open(":memory:"));
+    const KUID edges[]{alias, outer};
+    assert(db.Replace(parent, edges) && db.Replace(outer, {&parent, 1}));
+    assert(InvalidateDependents(index, asset));
+    assert(index.Find(parent)->flags[5] == 1 && index.Find(outer)->flags[5] == 1);
+    assert(index.Find(asset)->flags[5] == 0xc5 && index.Find(asset)->flags[6] == 4);
+}
+
+void BackgroundValidation(const fs::path& root, const fs::path& base)
+{
+    const auto primary = root / "assets.tdx";
+    AssetIndex index;
+    index.tables.build = 61388;
+    const auto add = [&](int number, const char* name, uint8_t flags) {
+        auto& row = index.records.emplace_back();
+        row.id = {1, number, 0};
+        row.text50 = name;
+        row.text68 = std::string("local\\") + name;
+        row.flags[5] = flags;
+        row.flags[6] = 4;
+        assert(fs::create_directories(root / row.text68));
+        return row.id;
+    };
+    const auto child = add(10, "Zulu", 1);
+    index.records.back().text5c = "editing\\alternate";
+    const auto parent = add(11, "Parent", 0xc5);
+    const auto outer = add(12, "Outer", 0xc5);
+    const auto missing = add(13, "Missing", 0x19);
+    const auto other = add(14, "Other", 0xc5);
+    index.records.back().flags[12] = 8;
+    const auto hidden = add(15, "ZuluHidden", 1);
+    index.records.back().flags[12] = 0x20;
+    const auto draft = add(16, "ZuluDraft", 1);
+    index.records.back().text68.clear();
+    index.records.back().text5c = "editing\\only";
+    assert(WriteIndex(primary, index));
+    DependencyDatabase db;
+    assert(db.Open((root / "assets.sql").string().c_str()));
+    const KUID absent{1, 999, 0};
+    assert(db.Replace(parent, {&child, 1}) && db.Replace(outer, {&parent, 1}) &&
+           db.Replace(missing, {&absent, 1}));
+    db.Close();
+
+    {
+        AssetStore store(root);
+        assert(store.Open(base) && !store.Dirty());
+        // Shutdown must wake the worker even when the host never answers.
+        {
+            RpcServer timer(store);
+            auto [peer, done] = ConnectClient(store, timer, primary, 1);
+            Frame frame;
+            assert(peer.SendRequest({140, 1, {}}) && peer.ReadReply(frame));
+            auto background = std::async(std::launch::async, &RpcServer::RunValidation, &timer);
+            assert(peer.ReadReply(frame) && frame.command == NoticeType && frame.id == 1);
+            assert(frame.payload == Wire([](TStream& s) { s.Write32(0); s.WriteString("local"); s.WriteString("zulu"); }));
+            timer.Shutdown();
+            background.get();
+            assert(!done.get() && store.Index().Find(child)->flags[5] == 1 && !store.Dirty());
+        }
+        RpcServer server(store);
+        auto [client, a] = ConnectClient(store, server, primary, 0);
+        auto [host, b] = ConnectClient(store, server, primary, 1);
+        Frame reply;
+        assert(host.SendRequest({140, 1, {}}) && host.ReadReply(reply));
+        const auto flags = [&](KUID id) { return store.Index().Find(id)->flags[5]; };
+        const auto begin = [&](const char* path) {
+            auto task = std::async(std::launch::async, &RpcServer::ValidateNext, &server);
+            assert(host.ReadReply(reply) && reply.command == NoticeType && reply.id == 1);
+            assert(reply.payload == Wire([&](TStream& s) { s.Write32(0); s.WriteString("local"); s.WriteString(path); }));
+            return task;
+        };
+        const auto finish = [&](bool passed) {
+            assert(host.SendRequest({141, 2, Wire([&](TStream& s) {
+                s.Write32(0); s.Write32(0); s.Write(&passed, 1);
+            })}) && host.ReadReply(reply) && reply.id == 2);
+        };
+        auto first = begin("zulu");
+        assert(client.SendRequest({3, 3, {0, 0, 0, 0, 0}}) && client.ReadReply(reply) && reply.id == 3);
+        finish(false);
+        assert(!first.get() && !server.ValidateNext() && flags(child) == 1);
+        server.Tick(1);
+        auto stale = begin("zulu");
+        assert(fs::create_directories(root / "editing/second"));
+        std::ofstream(root / "editing/second/config.txt") << "kuid <kuid:1:14>\nkind \"library\"\ntrainz-build 3.3\n";
+        assert(store.AdoptEdit(other, "editing\\second"));
+        finish(true);
+        assert(!stale.get() && flags(child) == 1);
+        auto broken = begin("zulu");
+        assert(host.SendRequest({141, 2, {1}}) && host.ReadReply(reply));
+        assert(!broken.get() && flags(child) == 1);
+        // The failed row does not starve earlier rows. Missing suppresses the host and clears stale errors.
+        assert(server.ValidateNext() && flags(missing) == 0xe7);
+        auto second = begin("zulu");
+        finish(false);
+        assert(second.get() && flags(child) == 0xcd && (store.Dirty() & 2));
+        assert(flags(parent) == 1 && flags(outer) == 1 && flags(other) == 0xc5);
+        assert(!(store.Index().Find(parent)->flags[6] & 4) && (store.Index().Find(other)->flags[6] & 4));
+        const auto info = [&](KUID id) {
+            assert(client.SendRequest({21, 4, Wire([&](TStream& s) { s.WriteKUID(id); s.Write32(8); })}));
+            assert(client.ReadReply(reply) && reply.command == ReplyType && reply.id == 4 && reply.payload.size() >= 41);
+            return reply.payload;
+        };
+        assert(info(child)[30] && info(parent)[33] && info(outer)[33] && !info(other)[33]);
+        for (auto path : {"parent", "outer"}) {
+            auto task = begin(path);
+            finish(true);
+            assert(task.get());
+        }
+        assert(flags(parent) == 0xe5 && flags(outer) == 0xe5);
+        assert(info(missing)[32] && info(missing)[33] && !info(missing)[30]);
+        assert(!server.ValidateNext() && flags(hidden) == 1 && flags(draft) == 1);
+        assert(host.SendRequest({141, 5, {}}) && host.ReadReply(reply) && reply.command == ReplyType && reply.id == 5);
+        assert(client.Disconnect() && host.Disconnect() && !a.get() && !b.get() && store.Close());
+    }
+    AssetStore reopened(root);
+    assert(reopened.Open(base) && !reopened.Dirty());
+    const auto& saved = reopened.Index();
+    assert(IsFaulty(saved, *saved.Find(child)) && HasFaultyDependencies(saved, *saved.Find(outer)) == true);
+    assert(HasMissingDependencies(saved, *saved.Find(missing)) == true && saved.Find(outer)->flags[5] == 0xe5);
+    assert(reopened.Close());
 }
 
 void RequestBoundaries(AssetStore& store, const fs::path& primary)
@@ -376,6 +563,7 @@ void Exercise(const fs::path& root, const fs::path& base)
     const auto primary = root / "assets.tdx", backup = root / "cache/assets.bku", temp = root / "cache/assets.tdx";
     Seed(base / "assets.tdx", "Prebuilt");
     Seed(primary, "Warm");
+    WriteRepairArchive(base.parent_path() / "builtin/ts12a.ja", "hash-14\\kuid 1 21", asset);
     DependencyDatabase db;
     assert(db.Open((root / "assets.sql").string().c_str()));
     db.Close();
@@ -478,6 +666,7 @@ void Exercise(const fs::path& root, const fs::path& base)
     fs::remove(backup);
     fs::remove(primary);
     fs::remove(base / "assets.tdx");
+    assert(fs::remove(base.parent_path() / "builtin/ts12a.ja"));
     {
         AssetStore store(root);
         assert(!store.Open(base) && !fs::exists(primary));
@@ -640,6 +829,9 @@ int main(int argc, char** argv)
     }
     const auto dir = fs::temp_directory_path() / ("Trainz-store-" + std::to_string(GetCurrentProcessId()));
     assert(fs::create_directory(dir) && fs::create_directory(dir / "private") && fs::create_directory(dir / "base"));
+    WarmBuiltinEdit(dir / "draft", dir / "base");
+    DependentCaches();
+    BackgroundValidation(dir / "background", dir / "base");
     Exercise(dir / "private", dir / "base");
     if (argc >= 2) Scan(fs::absolute(argv[1]), dir, argc == 3 ? fs::absolute(argv[2]) : fs::path{});
     fs::remove_all(dir);

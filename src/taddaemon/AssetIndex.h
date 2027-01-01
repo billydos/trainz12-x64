@@ -35,7 +35,9 @@ struct AssetIndex {
     void Rebuild();
     void RefreshDisplayOrder();
     // Returns whether the final display permutation needs refreshing.
-    bool StorePackage(AssetRecord&& row, bool keepDisplaySorted);
+    bool StorePackage(AssetRecord&& row, bool keepDisplaySorted, std::span<const KUID> obsolete = {});
+    bool MapVersion(KUID from, KUID to);  // Returns whether secondary resolution changed.
+    void RemoveVersion(KUID id);
     void RefreshGenerator();
     const AssetRecord* Find(const KUID& id) const;
     std::span<const size_t> Versions(const KUID& id) const;
@@ -44,6 +46,9 @@ struct AssetIndex {
 
 private:
     std::vector<size_t> byId;
+    decltype(aliases) localAliases;
+    void AddVersion(KUID id, std::span<const KUID> obsolete = {});
+    void InvalidateObsolete(KUID id);
 };
 
 }  // namespace Trainz

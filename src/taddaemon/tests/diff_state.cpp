@@ -74,6 +74,42 @@ void Versions(AssetIndex& index)
     assert(count.Run(index, 72) && count.output.Read32() == 5 && count.output.AtEnd());
 }
 
+void VersionChanges()
+{
+    AssetIndex index;
+    const auto install = [&](KUID id, bool builtin = false) {
+        AssetRecord row;
+        row.id = id;
+        row.text50 = "Same name";
+        row.flags[4] = builtin ? 0x81 : 1;
+        row.flags[5] = 1;
+        if (builtin) row.text60 = "builtin";
+        else row.text68 = "local";
+        index.StorePackage(std::move(row), true);
+    };
+    install(base, true);
+    index.records.front().flags[8] = 1; // Warm, not obsolete.
+    install(local);
+    assert(!index.Find(base)->flags[8] && IsObsolete(index, *index.Find(base)));
+    assert(index.MapVersion(leaf, local));
+    install(latest);
+    Query(index, 43, {latest}, {base, local, gap, leaf});
+    Query(index, 71, {base, local, gap, leaf}, {latest, latest, latest, latest});
+    assert(index.tables.directMappings.at(leaf) == local);
+    assert(index.tables.directSecondaryMappings.at(leaf) == local);
+    install(local); // A tied display name and a later write of an older version do not promote it.
+    assert(index.records.size() == 3 && index.displayOrder.size() == 3);
+    Query(index, 76, {base, local}, {latest, latest});
+    index.RemoveVersion(latest);
+    Query(index, 43, {local}, {base});
+    Query(index, 71, {base, local, gap, leaf}, {local, local, gap, leaf});
+    assert(!IsObsolete(index, *index.Find(local)) && index.tables.directMappings.empty());
+    install(legacy);
+    constexpr KUID negative{-2, 5, 0};
+    Query(index, 26, {negative}, {negative});
+    Query(index, 27, {negative}, {negative});
+}
+
 void Flags(AssetIndex& index)
 {
     AssetRecord r;
@@ -185,6 +221,7 @@ int main()
     index.secondaryMappings = {{legacy, latest}, {base, latest}, {local, latest}, {absent, latest}};
     index.Rebuild();
     Versions(index);
+    VersionChanges();
     Flags(index);
     Dependencies(index);
     InvalidInput(index);

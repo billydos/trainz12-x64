@@ -31,6 +31,90 @@ void Tree(TStream& s, std::string_view body)
     s.Write(body.data(), static_cast<unsigned>(body.size()));
 }
 
+void VersionLifecycle(AssetStore& store, bool reopen)
+{
+    constexpr KUID first{8, 42, 1}, newer{8, 42, 3};
+    constexpr KUID prior{8, 41, 127}, other{8, 43, 7};
+    const auto& index = store.Index();
+    const auto source = store.Root() / "incoming";
+    const auto config = [](const fs::path& path, KUID id, unsigned replaces, bool valid = true) {
+        std::ofstream(path / "config.txt") << "kuid <kuid2:8:42:" << id.revision << ">\n"
+            "obsolete-table { previous <kuid:8:" << replaces << "> }\n"
+            "kind \"library\"\ncategory-class \"YL\"\ntrainz-build 3.3\nusername \"Library\"\n"
+            "kuid-table { part <kuid:17:100001> }\n" << (valid ? "" : "mesh-table { default { mesh \"missing.im\" } }\n");
+    };
+    const auto install = [&](KUID id, unsigned replaces, bool valid = true) {
+        config(source, id, replaces, valid);
+        KUID installed;
+        assert(store.Install(source, installed) == valid);
+        if (valid) assert(installed == id);
+    };
+    const auto enable = [&](uint8_t enabled) {
+        Jet::DynamicBuffer message, reply;
+        TBuffer in(message), out(reply);
+        in.WriteKUID(newer);
+        in.Write(&enabled, 1);
+        in.Seek(0);
+        assert(store.Update(51, in, out) && (index.Find(newer)->flags[4] & 1) == enabled);
+    };
+    const auto state = [&](bool current, bool obsolete) {
+        Jet::DynamicBuffer message, reply;
+        TBuffer in(message), out(reply);
+        in.WriteKUID(first);
+        in.Write32(8);
+        in.Seek(0);
+        InfoQueries info;
+        assert(info.Dispatch(21, 1, store, in, out));
+        out.Seek(0);
+        assert(out.ReadKUID() == first && !out.Read32() && !out.Read32() && !out.Read32());
+        uint8_t flags[2];
+        assert(out.Read(flags, 2) == 2 && flags[0] == uint8_t(current) && flags[1] == uint8_t(obsolete));
+        assert(IsObsolete(index, *index.Find(first)) == obsolete);
+    };
+    if (!reopen) {
+        assert(fs::create_directory(source));
+        install(first, 41);
+        assert(ResolveSecondary(index, prior) == first);
+        state(true, false);
+        // The second member fails after staging the first. Neither map may publish early.
+        const auto stage = store.Root() / ".package-versions" / "new";
+        const auto target = store.Root() / "packages" / "versions";
+        const auto item = stage / "content" / PackageLeaf(newer);
+        assert(fs::create_directories(item));
+        config(item, newer, 43);
+        const KUID ids[] = {newer, {8, 45, 0}};
+        assert(!store.InstallPackage(stage, target, ids));
+        assert(!index.Find(newer) && !fs::exists(target) && ResolvePrimary(index, other) == other);
+        assert(ResolveSecondary(index, prior) == first && ResolveSecondary(index, other) == other);
+        assert(store.InstallPackage(stage, target, {&newer, 1}));
+        assert(ResolveSecondary(index, prior) == newer && ResolveSecondary(index, other) == newer);
+        install(newer, 44, false);
+        assert(ResolveSecondary(index, other) == newer && !index.mappings.contains({8, 44, 0}));
+        enable(0); // 4B470A changes the bit; only a subsequent refresh rebuilds the maps.
+        state(true, true);
+        install(newer, 44);
+        assert(ResolvePrimary(index, other) == other && ResolveSecondary(index, prior) == first);
+        state(false, false);
+        enable(1);
+        install(newer, 43);
+    }
+    state(true, true);
+    assert(ResolvePrimary(index, first) == newer && ResolveSecondary(index, first) == newer);
+    assert(ResolveSecondary(index, other) == newer && index.tables.directMappings.at(prior) == first);
+    const auto path = store.Directory(newer);
+    std::vector<KUID> edges;
+    assert(fs::exists(path / "config.chump") && index.dependencies->Forward(newer, edges));
+    assert(edges == std::vector<KUID>{asset});
+    if (reopen) {
+        assert(store.Remove(newer) && !fs::exists(path) && !IsInstalled(*index.Find(newer)));
+        assert(index.dependencies->Forward(newer, edges) && edges.empty());
+        assert(ResolvePrimary(index, first) == newer && ResolveSecondary(index, first) == first);
+        assert(ResolveSecondary(index, prior) == first && ResolvePrimary(index, prior) == newer);
+        assert(ResolveSecondary(index, other) == other && ResolvePrimary(index, other) == other);
+        state(false, false);
+    }
+}
+
 void Exercise(AssetStore& store, bool reopen)
 {
     IndexTasks tasks;
@@ -200,10 +284,13 @@ int main()
         AssetStore store(root);
         assert(store.Open(root / "base"));
         Exercise(store, reopen);
+        VersionLifecycle(store, reopen);
         assert(store.Close());
     }
     AssetIndex restored;
     assert(ReadIndex(root / "assets.tdx", restored));
+    assert((ResolveSecondary(restored, {8, 42, 1}) == KUID{8, 42, 1}));
+    assert((ResolvePrimary(restored, {8, 42, 1}) == KUID{8, 42, 3}));
     assert(restored.tables.kuidData.empty() && !restored.tables.sections.contains("prefs"));
     fs::remove_all(root);
     std::puts("Index tasks: private backups, named data, aliases, generator, settings, authors and reload passed");

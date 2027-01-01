@@ -8,6 +8,7 @@
 #include <deque>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <mutex>
 #include <thread>
 
@@ -27,6 +28,8 @@ public:
     // One reader per accepted connection. Return the number of unclaimed requests cancelled on exit.
     size_t Serve(Connection socket);
     void RunWorker(std::stop_token stop);
+    void RunValidation();
+    bool ValidateNext();
     bool PumpMain();
     bool Tick(float now, bool busy = false);
     bool Stopping();
@@ -45,6 +48,8 @@ private:
     bool Notify(unsigned owner, unsigned event, std::span<const uint8_t> body);
     bool ServeIndependentRead(const Session& editor);
     bool Validate(Pending& job, Jet::DynamicBuffer& output);
+    std::optional<bool> CheckPackage(unsigned caller, const std::string& package, const std::string& path,
+                                     Jet::DynamicBuffer& result, uint8_t& flags);
     bool HostCall(unsigned caller, Jet::DynamicBuffer& request, Jet::DynamicBuffer& reply);
     struct Tasks;
     std::shared_ptr<Tasks> tasks;
@@ -57,6 +62,7 @@ private:
     std::vector<std::shared_ptr<Session>> sessions;
     std::condition_variable hostReply;
     double lastNotice = 0;
+    size_t validationEnd = SIZE_MAX;
     const AssetIndex& index;
     AssetStore* store = nullptr;
     std::mutex mutex;

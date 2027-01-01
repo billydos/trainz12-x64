@@ -176,6 +176,7 @@ void Serve(AssetStore& store, RpcServer& server)
     auto lastActive = start;
     std::fprintf(stderr, "ready port=%u records=%zu\n", store.Endpoint().Port(), store.Index().records.size());
     server.Ready();
+    std::jthread validation([&] { server.RunValidation(); });
     while (!server.Stopping()) {
         const auto now = GetTickCount64();
         if (server.HasClients()) lastActive = now;

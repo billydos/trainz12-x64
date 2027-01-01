@@ -47,6 +47,7 @@ void Exercise(const fs::path& root, const fs::path& source)
     const auto* r = index.Find(parent);
     assert(r && r->text64 == "original" && r->text60 == "hash-15\\kuid2 4 17 3");
     assert(!IsModified(*r) && packages.Directory(parent) == original);
+    assert((r->flags[4] & 0xc1) == 0x41 && r->value30 && !r->value38);
     WIN32_FILE_ATTRIBUTE_DATA attrs;
     assert(GetFileAttributesExW((original / "config.txt").c_str(), GetFileExInfoStandard, &attrs));
     const uint64_t ticks = (uint64_t(attrs.ftLastWriteTime.dwHighDateTime) << 32) | attrs.ftLastWriteTime.dwLowDateTime;
@@ -139,25 +140,51 @@ void Exercise(const fs::path& root, const fs::path& source)
     assert(packages.Scan() && index.Find(parent)->text5c.empty());
     assert(index.Find(parent)->text50 == "Revised");
 
-    // A failed SQL update must not discard the only copy of a package.
+    // Discarding an edit must not revalidate unchanged installed content or rewrite its SQL.
+    auto& installedRow = index.records[index.Find(parent) - index.records.data()];
+    installedRow.value38 = 123;
+    installedRow.flags[5] = 0x45; // stale installed verdict, valid dependency caches
+    installedRow.flags[6] |= 4;
+    const auto savedFlags = installedRow.flags;
     db.Close();
+    assert(packages.Edit(parent, edit) && packages.Revert(parent));
+    assert(!fs::exists(edit) && installedRow.value38 == 123 && installedRow.flags == savedFlags);
+    // A failed SQL update must not discard the only copy of a package.
     assert(!packages.Remove(parent) && !packages.Changed());
     assert(fs::exists(local / "config.chump") && packages.Directory(parent) == local);
     assert(db.Open(":memory:"));
+    Config(original, "Wrong KUID", false, true);
+    assert(!packages.Remove(parent) && !packages.Changed());
+    assert(fs::exists(local / "config.chump") && fs::exists(original / "config.txt"));
+    Config(original, "Original", true);
     assert(packages.Remove(parent) && !fs::exists(local));
     assert(packages.Directory(parent) == original && index.Find(parent)->text50 == "Original");
+    assert(!IsModified(*index.Find(parent)) && !index.Find(parent)->value38);
+    assert(db.Reverse(child, edges) && edges == std::vector<KUID>{parent});
+    std::ofstream(original / "config.txt") << "kuid <kuid2:4:17:3>\nkind \"library\"\ntrainz-build 3.8\n"
+        "kuid-table\n{\n  part <kuid:4:18>\n}\n";
+    assert(packages.Invalidate(parent) && IsFaulty(index, *index.Find(parent)));
+    assert(!(index.Find(parent)->flags[5] & 1) && db.Forward(parent, edges) && edges == std::vector<KUID>{child});
     fs::remove_all(original);
     assert(packages.Scan() && !IsInstalled(*index.Find(parent)));
+    assert(db.Reverse(child, edges) && edges.empty());
     assert(packages.Scan() && !packages.Changed());
     // A builtin can be open for edit without a committed local override.
     const auto working = root / "editing/builtin edit";
     auto& installedBuiltin = index.records[index.Find(builtin.id) - index.records.data()];
-    installedBuiltin.text5c = "editing\\builtin edit";
+    installedBuiltin.flags[5] = 0xc5;
+    installedBuiltin.flags[6] = 6;
     installedBuiltin.text50 = "Installed";
     installedBuiltin.flags[4] = 0xc0;
     assert(db.Replace(builtin.id, std::span(&child, 1)));
     fs::create_directories(working);
-    std::ofstream(working / "config.txt") << "kuid <kuid:7:42>\nusername \"Draft\"\n";
+    std::ofstream(working / "config.txt") << "kuid <kuid:7:42>\nusername \"Draft\"\nkind \"library\"\ntrainz-build 3.3\n";
+    assert(!packages.AdoptEdit(builtin.id, "editing\\builtin edit") && !packages.Changed());
+    installedBuiltin.flags[12] = 8; // edit, but not commit
+    const auto builtinFlags = installedBuiltin.flags;
+    assert(packages.AdoptEdit(builtin.id, "editing\\builtin edit") && packages.Changed());
+    assert(!packages.AdoptEdit(builtin.id, "editing\\builtin edit") && !packages.Changed());
+    assert(!packages.Commit(builtin.id) && fs::exists(working / "config.txt"));
     assert(packages.Scan() && !packages.Changed() && packages.Directory(builtin.id) == working);
     assert(packages.Scan(true) && !packages.Changed() && installedBuiltin.text50 == "Installed");
     assert(db.Forward(builtin.id, edges) && edges == std::vector<KUID>{child});
@@ -166,6 +193,7 @@ void Exercise(const fs::path& root, const fs::path& source)
     assert(packages.Revert(builtin.id) && packages.Changed() && !fs::exists(working));
     assert(installedBuiltin.text5c.empty() && installedBuiltin.text60 == builtin.text60 &&
            installedBuiltin.text64 == builtin.text64 && !IsModified(installedBuiltin));
+    assert(installedBuiltin.flags == builtinFlags);
     assert(db.Forward(builtin.id, edges) && edges == std::vector<KUID>{child});
     installedBuiltin.text5c = "editing\\missing";
     assert(packages.Scan() && packages.Changed() && installedBuiltin.text5c.empty());
@@ -175,10 +203,19 @@ void Exercise(const fs::path& root, const fs::path& source)
     const auto overlay = root / "local/hash-15/kuid2 4 17 3";
     auto& base = index.records[index.Find(parent) - index.records.data()];
     base.text60 = "hash-15\\kuid2 4 17 3";
+    base.text64 = "base";
+    base.flags[4] = 0xc0;
+    base.flags[12] = 0x20;
+    Config(overlay, "Overlay", true);
+    assert(packages.Scan() && !packages.Changed() && base.text68.empty());
+    assert(fs::exists(overlay / "config.txt") && db.Forward(parent, edges) && edges.empty());
     base.text64 = "builtin\\ts12h";
-    Config(overlay, "Overlay");
     assert(packages.Scan() && index.Find(parent)->text50 == "Overlay");
     assert(index.Find(parent)->text64 == "builtin\\ts12h" && packages.Directory(parent) == overlay);
+    assert(base.flags[4] == 0xc0 && base.flags[12] == 0x20 && !base.value30 && base.value38);
+    assert(IsModified(base) && !IsLocal(index, base) && !packages.Edit(parent, edit));
+    assert(!packages.Remove(parent) && !packages.Changed() && fs::exists(overlay / "config.txt"));
+    assert(db.Forward(parent, edges) && edges == std::vector<KUID>{child});
     assert(IsInstalled(*index.Find(builtin.id)) && fs::exists(source / "config.txt"));
 
     const auto draft = root / "editing/draft";

@@ -214,6 +214,34 @@ bool QuerySets(unsigned command, const AssetIndex& index, TStream& input, TStrea
 }
 }  // namespace
 
+bool InvalidateDependents(AssetIndex& index, KUID changed)
+{
+    // 44F190 -> 46EA60 -> 475100: include aliases and gaps in their revision ranges.
+    std::vector<KUID> pending{changed}, aliases, parents;
+    std::unordered_set<const AssetRecord*> affected;
+    while (!pending.empty()) {
+        const auto id = pending.back();
+        pending.pop_back();
+        Aliases(index, id, true, aliases);
+        if (!index.dependencies || !index.dependencies->ReverseRanges(aliases, parents)) return false;
+        for (const auto& parent : parents) {
+            if (parent == changed) continue;
+            const auto* row = index.Find(parent);
+            if (!row) continue;
+            const bool valid = (row->flags[5] & 0x80) && !(row->flags[6] & 1);
+            if (!valid && !(row->flags[5] & 0x44)) continue;
+            if (affected.insert(row).second) pending.push_back(parent);
+        }
+    }
+    // 44F0F0 / 459DAB. Collect first: do not leave a partially cleared chain on SQL failure.
+    for (const auto* row : affected) {
+        auto& flags = index.records[row - index.records.data()].flags;
+        flags[5] &= flags[6] & 1 ? 0xbb : 0x3b;
+        flags[6] &= 0xfb;
+    }
+    return true;
+}
+
 std::optional<bool> HasMissingDependencies(const AssetIndex& index, const AssetRecord& record)
 {
     return DependencyIssue(index, record, false);

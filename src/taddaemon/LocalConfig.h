@@ -9,7 +9,7 @@ namespace Trainz {
 
 struct LocalConfig {
     AssetRecord record;
-    std::vector<KUID> dependencies, scriptIncludes;
+    std::vector<KUID> dependencies, scriptIncludes, obsolete;
     std::string script, className;
     std::vector<std::string> errors, warnings;
     bool parsed = false; // A structurally readable config with a usable ID can still be faulty.

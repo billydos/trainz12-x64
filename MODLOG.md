@@ -4607,3 +4607,21 @@ These runs do not isolate a particular DLL or implicate the new server library.
 - Correct archive miss and removal behavior, package and metadata queries,
   search tokens after a vertical bar, mapped size updates and scalar patch rows.
   The stock read capture covers 24 commands; the ledger is not a parity claim.
+
+## TADDaemon — FP3 warm builtin edit
+
+- [Validation by KUID](notes/TADDaemon.md#fp3--asset-lifecycle) respects edit
+  permission and listing visibility before contacting a host. Never validate the
+  installed copy as a fallback for a blocked draft. Check that failed and passed
+  draft results leave the installed state and warm index unchanged.
+
+## TADDaemon — FP3 asset lifecycle comparison
+
+- [Compare lifecycle transitions](notes/TADDaemon.md#fp3--asset-lifecycle)
+  against client state, records, files, dependency edges and reopened profiles.
+  Keep imports over installed assets as drafts, clone the committed source,
+  preserve originals on revert and refresh version aliases on replacement.
+- Distinguish explicit validation from background checks. Recheck installed
+  content outside repair and invalidate dependent caches on changed results.
+- Check base and builtin archives during repair. Leave incomplete work pending
+  instead of treating inaccessible or unindexed archive contents as removed.

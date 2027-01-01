@@ -36,13 +36,12 @@ public:
     bool PrivatePath(std::string_view input, std::filesystem::path& result) const;
     bool SetKUID(std::string_view section, std::string_view key, KUID id);
     std::filesystem::path Directory(KUID id) const { return packages.Directory(id); }
+    uint64_t PackageGeneration() const { return packages.Generation(); }
     bool MarkDirty(unsigned mask);
     bool MarkTablesDirty(unsigned noticeMask = 0);
     bool MarkRowDirty(const AssetRecord& row, unsigned mask);
-    bool RepairStep(LocalPackages::RepairScan& scan, bool force)
-    {
-        return active && PackageResult(packages.Step(scan, force));
-    }
+    bool RepairStep(LocalPackages::RepairScan& scan, int level, unsigned batch = 32);
+    bool FinishRepair(int level, bool success);
     void Touch();
     bool Update(unsigned command, TStream& input, TStream& output);
 

@@ -292,14 +292,90 @@ bool AssetStore::PackageResult(bool success)
     return success;
 }
 
+bool AssetStore::RepairStep(LocalPackages::RepairScan& scan, int level, unsigned batch)
+{
+    if (!active) return false;
+    if (level < 20) return true;
+    if (!scan.total && scan.mounts.empty()) {
+        // 4A191C–4A1FC0: the discovery list is fixed; do not walk arbitrary package names from the TDX.
+        scan.mounts.try_emplace("base");
+        if (level > 20) {
+            for (auto name : {"1", "2", "3", "4", "5", "6", "7", "8", "ts12a", "ts12b", "ts12c",
+                              "ts12d", "ts12e", "ts12f", "ts12g", "ts12h", "ptp2", "trainz-mobile-development-studio"})
+                scan.mounts.try_emplace(std::string("builtin\\") + name);
+        }
+        for (const auto& row : index.records) {
+            if (row.text60.empty()) continue;
+            auto it = scan.mounts.find(row.text64);
+            if (it == scan.mounts.end()) continue;
+            it->second.push_back(row.id);
+            ++scan.mounted;
+        }
+    }
+    unsigned remaining = batch;
+    while (!scan.mounts.empty()) {
+        const auto& [package, ids] = *scan.mounts.begin();
+        if (!scan.archive) scan.archive.emplace();
+        while (scan.next < ids.size()) {
+            if (!remaining) return true;
+            --remaining;
+            const auto* row = index.Find(ids[scan.next++]);
+            ++scan.checked;
+            // 4A0A7F / 457500: the short passes select flagged rows, base only at 20.
+            if (!row || row->text64 != package || (level <= 50 && !(row->flags[4] & 0x80))) continue;
+            if (!scan.archive->CheckOriginal(*this, *row)) {
+                scan.complete = false;
+                continue;
+            }
+            // 4A1306–4A14FD: a missing edit is independent of the installed source and its SQL edges.
+            if (level <= 50 && !row->text5c.empty()) {
+                fs::path edit;
+                if (!row->text5c.starts_with("editing\\") || !PrivatePath(row->text5c, edit)) {
+                    scan.complete = false;
+                } else if (!Exists(edit)) {
+                    index.records[row - index.records.data()].text5c.clear();
+                    if (!MarkRowDirty(*row, 1)) return false;
+                }
+            }
+        }
+        if (!scan.archive->CheckArchive(*this, package, ids)) scan.complete = false;
+        scan.archive.reset();
+        scan.mounts.erase(scan.mounts.begin());
+        scan.next = 0;
+    }
+    if (level > 50 && !PackageResult(packages.Step(scan, level >= 150, batch))) return false;
+    return scan.More() || scan.complete;
+}
+
+bool AssetStore::FinishRepair(int level, bool success)
+{
+    auto& state = index.tables.state;
+    if (!active) return false;
+    if (success && level >= 150) {
+        // 4A38A5 -> 49FFE2: discard both dependency results and their validity, including untouched rows.
+        bool changed = false;
+        for (auto& row : index.records) {
+            if (!(row.flags[5] & 0x66)) continue;
+            row.flags[5] &= 0x99;
+            changed = true;
+        }
+        if (changed && !MarkDirty(1)) return false;
+    }
+    if (level < int(state)) return success;
+    // 447FFD–448032 marks even an already-clear level. Keep incomplete work pending locally.
+    state = success ? 0 : unsigned(level);
+    return scheduler.MarkDirty(0x10, clock) && success;
+}
+
 bool AssetStore::Repair(unsigned level)
 {
     std::lock_guard lock(Mutex());
     if (!active || (level != 20 && level != 50 && level != 100 && level != 150)) return false;
-    if (level >= 100 && !PackageResult(packages.Scan(level >= 150))) return false;
-    if (level < index.tables.state) return true;
-    index.tables.state = 0;
-    return scheduler.MarkDirty(0x10, clock);
+    LocalPackages::RepairScan scan;
+    do {
+        if (!RepairStep(scan, int(level), UINT_MAX)) return FinishRepair(int(level), false);
+    } while (scan.More());
+    return FinishRepair(int(level), true);
 }
 
 bool AssetStore::Install(const fs::path& directory, KUID& id)

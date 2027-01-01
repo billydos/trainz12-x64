@@ -209,7 +209,7 @@ bool LocalPackages::Run(auto&& operation, RepairScan* scan)
     diagnostics = {};
     // CDP members use the normal install and adopt paths under one outer operation.
     const bool outer = !running;
-    if (outer) changed = reordered = live = false;
+    if (outer) changed = graphChanged = reordered = live = false;
     bool ok = false;
     try {
         if (outer) {
@@ -234,7 +234,7 @@ bool LocalPackages::Run(auto&& operation, RepairScan* scan)
     if (changed) {
         ++generation;
         // Repairs can span many ticks. Refreshed rows have no valid dependency caches.
-        if (!scan || !scan->invalidated) {
+        if (graphChanged && (!scan || !scan->invalidated)) {
             InvalidateDependencies(index);
             if (scan) scan->invalidated = true;
         }
@@ -263,8 +263,10 @@ fs::path LocalPackages::Directory(KUID id) const
     if (!r) return {};
     const auto name = PackageName(id);
     fs::path path;
-    if (r->text68 == "local\\" + name) path = root / "local" / name;
-    else if (SafeEdit(r->text5c)) path = root / r->text5c;
+    if (!r->text68.empty()) {
+        if (r->text68 != "local\\" + name) return {};
+        path = root / "local" / name;
+    } else if (SafeEdit(r->text5c)) path = root / r->text5c;
     else if (Original(*r) && r->text60 == name) path = root / "original" / name;
     try {
         if (SafePath(path) && Attributes(path)) return path;
@@ -273,14 +275,15 @@ fs::path LocalPackages::Directory(KUID id) const
 }
 
 struct LocalPackages::PendingPackage {
-    std::vector<AssetRecord> rows;
+    struct Row { AssetRecord record; std::vector<KUID> obsolete; };
+    std::vector<Row> rows;
     std::vector<DependencyDatabase::Update> updates;
 };
 
-bool LocalPackages::Store(KUID id, AssetRecord record, std::span<const KUID> edges)
+bool LocalPackages::Store(KUID id, AssetRecord record, std::span<const KUID> edges, std::span<const KUID> obsolete)
 {
     if (pending) {
-        pending->rows.push_back(std::move(record));
+        pending->rows.push_back({std::move(record), {obsolete.begin(), obsolete.end()}});
         pending->updates.push_back({id, {edges.begin(), edges.end()}});
         return true;
     }
@@ -288,11 +291,14 @@ bool LocalPackages::Store(KUID id, AssetRecord record, std::span<const KUID> edg
     if (!dependencies.Forward(id, old)) return Fail("Cannot read package dependencies");
     if (!dependencies.Replace(id, edges)) {
         // 474780 releases even partially successful inserts.
-        if (!dependencies.Replace(id, old)) return Fail("Dependency database needs repair");
+        if (!dependencies.Replace(id, old)) {
+            changed = graphChanged = true;
+            return Fail("Dependency database needs repair");
+        }
         return Fail("Cannot replace package dependencies");
     }
-    reordered |= index.StorePackage(std::move(record), live);
-    changed = true;
+    reordered |= index.StorePackage(std::move(record), live, obsolete);
+    changed = graphChanged = true;
     return true;
 }
 
@@ -303,6 +309,8 @@ bool LocalPackages::Refresh(KUID id, bool local, bool original, const std::strin
     const auto localName = "local\\" + name;
     const bool builtin = before && !before->text60.empty() && !Original(*before);
     if (!edit.empty() && !SafeEdit(edit)) return Fail("Unsafe editing path");
+    // 448CB1 / 45885D discard local paths for the base mount, including on reload.
+    if (builtin && before->text64 == "base" && local && !original && before->text68.empty()) return true;
     // 4A2741 / 4A27C8: an open edit and its builtin source are independent.
     // Never publish the draft's metadata or dependencies over the installed asset.
     if (builtin && !local && !original && before->text68.empty() && SafeEdit(before->text5c)) {
@@ -342,7 +350,14 @@ bool LocalPackages::Refresh(KUID id, bool local, bool original, const std::strin
     if (unchanged) {
         const auto [it, first] = stamps.try_emplace(id, files.stamp);
         unchanged = first || it->second == files.stamp;
-        if (unchanged && !force && before->text5c == edit && (before->flags[5] & 0x80)) return true;
+        if (unchanged && !force && (before->text5c != edit || (before->flags[5] & 0x80))) {
+            // 4BA134 / 4BA2DD: closing a draft alone does not reload the installed package.
+            if (before->text5c != edit) {
+                index.records[before - index.records.data()].text5c = edit;
+                changed = true;
+            }
+            return true;
+        }
     }
     diagnostics = {};
     const bool parsed = ReadLocalConfig(directory, diagnostics);
@@ -353,6 +368,7 @@ bool LocalPackages::Refresh(KUID id, bool local, bool original, const std::strin
          (!Attributes(directory / "config.txt") && !Attributes(directory / "config.chump")))) {
         r = {};
         diagnostics.dependencies.clear();
+        diagnostics.obsolete.clear();
         r.id = id;
         r.flags[12] = 0x0c;
         r.text50 = before ? before->text50 : edit.substr(8);
@@ -388,17 +404,19 @@ bool LocalPackages::Refresh(KUID id, bool local, bool original, const std::strin
         r.value30 = before->value30;
         r.value40 = before->value40;
         r.flags[4] |= before->flags[4] & 0x3b;
-    }
+    } else r.flags[4] |= 1; // 457126: newly constructed rows start enabled.
     if (builtin) {
         // A modified copy can overlay a builtin: keep the original location and download flags.
         r.text60 = before->text60;
         r.text64 = before->text64;
         r.flags[4] |= before->flags[4] & 0xc0;
+        // A private config cannot grant permissions or remove listing restrictions on a mounted asset.
+        r.flags[12] = before->flags[12];
     }
     // 459B4D: modified packages have an update time; preserve the first installation date.
     if (local) r.text68 = localName;
     if (local || !original) r.value38 = Jet::Time::TimeStamp();
-    if (!r.value30) r.value30 = r.value38 ? r.value38 : Jet::Time::TimeStamp();
+    if (!r.value30 && !(r.flags[4] & 0x80)) r.value30 = r.value38 ? r.value38 : Jet::Time::TimeStamp();
     if (original) {
         r.text64 = "original";
         r.text60 = name;
@@ -407,9 +425,10 @@ bool LocalPackages::Refresh(KUID id, bool local, bool original, const std::strin
     r.text5c = edit;
     r.word0c = files.size;
     r.word10 = files.token;
-    r.flags[5] = 0x81 | (valid ? 0 : 8) | (diagnostics.warnings.empty() ? 0 : 16);
+    // 448CD1 clears availability above the supported build, even on forced path requests.
+    r.flags[5] = (r.flags[5] & 1) | 0x80 | (valid ? 0 : 8) | (diagnostics.warnings.empty() ? 0 : 16);
     r.flags[13] = files.scripts;
-    if (!Store(id, r, diagnostics.dependencies)) return false;
+    if (!Store(id, r, diagnostics.dependencies, diagnostics.obsolete)) return false;
     stamps[id] = files.stamp;
     return true;
 }
@@ -625,21 +644,24 @@ bool LocalPackages::InstallPackage(const fs::path& staged, const fs::path& targe
         if (ready) {
             const auto result = dependencies.ReplacePackage(package.updates);
             if (result == DependencyDatabase::PackageResult::Stored) {
-                for (auto& row : package.rows) reordered |= index.StorePackage(std::move(row), false);
-                changed = true;
+                for (auto& row : package.rows)
+                    reordered |= index.StorePackage(std::move(row.record), false, row.obsolete);
+                changed = graphChanged = true;
                 return true;
             }
             rollbackFailed = result == DependencyDatabase::PackageResult::RollbackFailed;
             Fail("Cannot store content package dependencies");
         }
         std::error_code ec;
-        for (const auto& row : package.rows) {
+        for (const auto& entry : package.rows) {
+            const auto& row = entry.record;
             stamps.erase(row.id);
             fs::rename(root / row.text68, staged.parent_path() / PackageLeaf(row.id), ec);
             if (ec) rollbackFailed = true;
         }
         fs::rename(target, staged, ec);
         if (ec || rollbackFailed) {
+            if (rollbackFailed) changed = graphChanged = true;
             std::fprintf(stderr, "Content package rollback failed: %ls\n", target.c_str());
             return Fail("Content package rollback failed; repair required");
         }
@@ -652,6 +674,7 @@ bool LocalPackages::Edit(KUID id, fs::path& directory)
     return Run([&] {
         const auto* r = index.Find(id);
         if (!r || !r->text5c.empty()) return Fail("Package missing or already open for edit");
+        if (!(r->flags[12] & 8)) return Fail("Editing not permitted");
         const auto source = Directory(id);
         Contents files;
         // 4BBF60: an indexed archive member has no package yet. The host fills the empty edit.
@@ -688,6 +711,7 @@ bool LocalPackages::Edit(KUID id, fs::path& directory)
         change.Finish();
         directory = target;
         changed = true;
+        graphChanged |= archived;
         return true;
     });
 }
@@ -695,8 +719,20 @@ bool LocalPackages::Edit(KUID id, fs::path& directory)
 bool LocalPackages::AdoptEdit(KUID id, const std::string& edit)
 {
     return Run([&] {
-        if (!id.author || id == invalid || !SafeEdit(edit) || index.Find(id)) return Fail("Invalid new edit");
-        return Refresh(id, false, false, edit, true);
+        if (!id.author || id == invalid || !SafeEdit(edit)) return Fail("Invalid new edit");
+        const auto* r = index.Find(id);
+        if (r && (!r->text5c.empty() || !(r->flags[12] & 8))) return Fail("Cannot open package for edit");
+        if (!r || !IsInstalled(*r)) return Refresh(id, false, false, edit, true);
+        // 49013C / 4BBF60: an import over existing content opens an edit, not a new installed row.
+        const auto path = root / edit;
+        Contents files;
+        if (!Inspect(path, files) || !ReadLocalConfig(path, diagnostics) || diagnostics.record.id != id)
+            return Fail("Invalid imported edit");
+        auto& current = index.records[r - index.records.data()];
+        current.text5c = edit;
+        if (!current.value30) current.value30 = Jet::Time::TimeStamp();
+        changed = true;
+        return true;
     });
 }
 
@@ -705,6 +741,7 @@ bool LocalPackages::Commit(KUID id, bool keepEdit)
     return Run([&] {
         const auto* r = index.Find(id);
         if (!r || !SafeEdit(r->text5c)) return Fail("Not open for edit");
+        if (!(r->flags[12] & 4)) return Fail("Commit not permitted");
         return Publish(root / r->text5c, nullptr, keepEdit);
     });
 }
@@ -730,6 +767,9 @@ bool LocalPackages::Remove(KUID id)
     return Run([&] {
         const auto* r = index.Find(id);
         if (!r || !r->text5c.empty()) return Fail("Package missing or open for edit");
+        // 4520FB / 4502B5: erasing even a locationless record clears its outgoing edges.
+        if (!IsInstalled(*r)) return Refresh(id, false, false, {}, true);
+        if (!r->text60.empty() && !Original(*r)) return Fail("Cannot restore mounted package metadata");
         const auto path = Directory(id);
         Contents files;
         if (!Inspect(path, files)) return Fail("Unsafe removal target");

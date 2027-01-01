@@ -73,7 +73,7 @@ if(NOT TAD_REFERENCE_SQLITE)
 endif()
 
 foreach(test IN ITEMS index tables dependencies state filters config packages script writer scheduler store
-                      info index_tasks archives tasks downloads services)
+                      info index_tasks archives tasks downloads services repair)
     add_executable(diff_${test} taddaemon/tests/diff_${test}.cpp)
     target_link_libraries(diff_${test} PRIVATE taddaemon_server)
 endforeach()

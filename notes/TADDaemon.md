@@ -220,6 +220,9 @@ do not promote a helper solely because a caller or an imported library is mapped
 
 #### First discrepancy: repair levels and progress
 
+This section describes the FP1 baseline. See [FP3](#fp3--asset-lifecycle)
+for the subsequent repair implementation and the remaining limitations.
+
 - **Start (3).** `45D6D0` reads a level and a flag, constructs a remote log
   from the two request IDs at `45D784`, then calls `4B6170` → `4B60A0`.
   The task constructor `475E00` stores level, flag and log at `+28/+2C/+30`.
@@ -420,6 +423,97 @@ a second stock capture. Neither replay exercises writes or asynchronous notices.
   effects in the ledger before inferring persistence from a reply. The 270
   and 57 checks above and these edge cases use instruction-derived expectations,
   not new captures of a running stock service.
+
+### FP3 — asset lifecycle
+
+Comparison complete for the transitions below. FP1 and the [FP2 ledger](../tools/tad_rpc.tsv)
+describe earlier baselines. These regressions pair original instructions with
+isolated replacement-side operations, not live write captures or proof of full parity.
+
+**Warm builtin edit, RPC 37.** `4BD40D–4BD41E` sets info bit 1 at `+19`
+from a nonempty edit path (`+5C`). `4BDC82–4BDC88` extracts it; `476C4C`
+passes that choice to `4BBF60`. The edit branch checks `+2C & 8` **before**
+reusing a draft (`4BBFEC/4BC1A9`). Failure cannot fall through to the installed
+copy. Without an edit, `4BC7F3–4BC81C` requires local or mounted content and
+checks listing membership when `+2C & 20h`. `4B3F40` selects the path for
+the resulting handle. `476CFF` skips installed-cache updates for a draft.
+
+[The store test](../src/taddaemon/tests/diff_store.cpp) opens a private warm
+TDX and SQL pair, checks RPC 21 before and after failing and passing the draft
+through a loopback host, and compares notice 1, notice 3, the reply, record
+flags, dirty state and TDX bytes on close. [Package tests](../src/taddaemon/tests/diff_tasks.cpp)
+distinguish a blocked edit from a hidden installed asset. These expectations
+come from instructions, not a live stock write capture.
+
+#### Installed state and validation
+
+- **Layers.** `448CB1`, `45885D`, `459B6F`: a local override keeps the
+  builtin path and permissions. A private copy cannot replace `base`.
+  `4BA134–4BA2DD` and `457790` distinguish discarding an edit from changing
+  the installed source. [Layer checks](../src/taddaemon/tests/diff_info.cpp)
+  compare 21/23 with files, SQL and reopen. [Package checks](../src/taddaemon/tests/diff_packages.cpp)
+  cover the private original fallback and rollback on a mismatched KUID.
+  Removing an overlay that needs an unimplemented JA metadata rebuild is
+  rejected rather than exposing the wrong metadata.
+- **Versions.** `44BDE0`, `44C2E1`, `44C332–44C40A` maintain known vs
+  usable replacements. Gaps below a nonnegative author's revision count;
+  enabled, supported, local and listed targets enter the usable map.
+  `44EF50` removes incoming links and replays survivors; changing the enabled
+  bit alone (`4B470A`) does not replay. [VersionChanges](../src/taddaemon/tests/diff_state.cpp),
+  [VersionFilters](../src/taddaemon/tests/diff_filters.cpp) and
+  [VersionLifecycle](../src/taddaemon/tests/diff_index_tasks.cpp) check
+  resolution, aliases, equal names, flags, rollback and persistence.
+  [Config tests](../src/taddaemon/tests/diff_config.cpp) cover explicit
+  `obsolete-table` entries. Local limits: 1,048,576 expanded IDs per config,
+  selective validity reset, direct TDX edges rather than rereading every
+  survivor's config and no external `obsoletes-list.txt`.
+- **Explicit vs background.** `476D38–476D5C` clears the validity bit on
+  a contradictory installed check, not on a draft. `465D38 → 465C40 → 4656D0`
+  schedules a separate check outside repair. The [worker](../src/taddaemon/RpcServer.cpp)
+  examines the display order backwards (`44B723`), ignoring draft-only and
+  unlisted rows. Missing dependencies suppress host operation 0 (`459521`).
+  Otherwise check the installed source, even with an edit open. Drop both
+  store locks during the call; discard the reply after a package generation
+  change, changed validation flags or active repair. On host failure leave
+  the row stale and try earlier candidates before retrying it. This fairness
+  rule and the one-second timer are local scheduling choices.
+- **Dependencies.** On a changed installed fault or warning, `459671`,
+  `44F190 → 46EA60` and `459DAB–459DC2` walk reverse ranges and clear
+  cached ancestors. [BackgroundValidation and DependentCaches](../src/taddaemon/tests/diff_store.cpp)
+  check alias ranges, cycles, unavailable SQL, unrelated records, two-level
+  propagation, failed host input, shutdown, repair overlap, RPC 21 and reopen.
+  Reads do not synchronously start a host. Package graph replacement still
+  invalidates dependency caches conservatively rather than relying on stale edges.
+
+#### Package operations and repair
+
+[PackageTransitions](../src/taddaemon/tests/diff_tasks.cpp) compares 21 and
+package handles to private files, installed metadata, SQL and two reopens.
+An installed conflict clears auto-commit (`48FD1B/4900B5`); keep the import
+as an edit, without replacing the committed source. `4BE0EE/4B4013` clone
+from the installed copy. `4BE694–4BE6D5` gate revision mode on author and
+currency, while `4BEC07` tags ordinary clones. `4B8DDB/4B9D56` distinguish
+failed publication, retained edits and a downgraded committing handle.
+`4BA173/4BA1A9` can discard an edit before a second revert comparison fails.
+`4B888F → 4520C0` removes outgoing SQL even for an uninstalled row. Local
+policy refuses erasure of the last row before deleting files: `44CE88`
+rejects an empty TDX. Interactive conflicts, full commit flags, remote logs,
+mounted cloning and disposal errors still differ.
+
+| Level | Original selection | Replacement and [repair checks](../src/taddaemon/tests/diff_repair.cpp) |
+|---|---|---|
+| 20 | `4A0A7F`, `457500`: flagged base rows | Check mounted KUID and missing edit separately. Do not clear a higher pending level. |
+| 50 | `4A191C–4A1FC0`: include named builtin archives | Inspect the two directory levels and flagged originals, not arbitrary archive names from TDX. |
+| 100 | `4A1FED–4A21F7`: all registered sources plus private folders | Include unflagged members, changed and removed private packages; retain pending status if a required mount fails. |
+| 150 | `4A2323–4A232E`, `49FFE2–49FFFA`: force and clear dependency caches | Reread even at equal size and stamp; clear mask `66h` on success. |
+
+Replacement of RPC 3 cancels remaining work; disconnect does not. RPC 4
+reports approximate phase progress, RPC 5 the pending level. The local
+archive pass is read-only: missing, wrong or unindexed members leave work
+pending rather than deleting metadata or inventing a package. No full JA
+reconstruction, synchronous host/SQL rebuild (`4A3AD9/4A3D71`), or online
+listing reset (`4A3F1E`) is claimed. Keep interrupted publication and
+concurrent scheduling checks separate in FP4 and FP5.
 
 ### Class and dispatch map
 
@@ -640,7 +734,7 @@ build directory and the same dependency paths as [Jet](../README.md#-building-32
 cmake -S src -B build32-all -A Win32 -DIMPLIB=<jet-import-directory>
 cmake --build build32-all --config Release --target diff_stream diff_transport diff_rpc
 cmake --build build32-all --config Release --target diff_index diff_tables diff_dependencies diff_state diff_filters
-cmake --build build32-all --config Release --target diff_config diff_script diff_packages diff_writer diff_scheduler diff_store
+cmake --build build32-all --config Release --target diff_config diff_script diff_packages diff_writer diff_scheduler diff_store diff_repair
 cmake --build build32-all --config Release --target diff_info diff_index_tasks diff_tasks diff_downloads diff_archives diff_services TADDaemonLab
 ```
 

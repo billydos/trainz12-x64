@@ -620,7 +620,7 @@ struct Metadata {
             const bool own = !depth && key == "kuid";
             const bool linked = !depth && key == "map-kuid";
             const bool reference = own || linked || t.type == 13 || parent == "kuid-table" ||
-                                   parent == "script-include-table" || key == "mesh-asset";
+                                   parent == "script-include-table" || parent == "obsolete-table" || key == "mesh-asset";
             if (reference) {
                 // Legacy integer asset numbers are in the -1 namespace (e.g. original/hash-A6).
                 const auto id = t.type == 13 ? Acs::TagKUID(t.data)
@@ -630,7 +630,9 @@ struct Metadata {
                     if (hasID) return false;
                     hasID = true;
                     result.record.id = id;
-                } else if (parent != "obsolete-table") {
+                } else if (parent == "obsolete-table") {
+                    if (depth == 1 && id != invalid) result.obsolete.push_back(id);
+                } else {
                     if (linked) result.record.linked = id;
                     if (key == "mesh-asset" && id != invalid) external = true;
                     if (depth == 1 && parent == "script-include-table" && id != invalid) result.scriptIncludes.push_back(id);
@@ -827,6 +829,24 @@ struct Metadata {
         std::erase(deps, r.id);
         std::sort(deps.begin(), deps.end(), KUIDLess{});
         deps.erase(std::unique(deps.begin(), deps.end()), deps.end());
+
+        // 44BEA6 / 44BF71 reject self and (for nonnegative owners) foreign obsoletions.
+        auto& obsolete = result.obsolete;
+        std::erase_if(obsolete, [&](KUID old) {
+            return old.author == r.id.author ? old.asset == r.id.asset : r.id.author >= 0;
+        });
+        for (auto& old : obsolete) if (old.author > 0) old.revision = 0;
+        std::sort(obsolete.begin(), obsolete.end(), KUIDLess{});
+        obsolete.erase(std::unique(obsolete.begin(), obsolete.end()), obsolete.end());
+        // Bound the expanded map, not just the input file, before any package is published.
+        unsigned expanded = 0;
+        for (auto old : obsolete) expanded += old.author > 0 ? 128 : 1;
+        if (expanded > (1u << 20)) {
+            result.errors.emplace_back("Too many obsolete KUIDs");
+            result.parsed = false;
+            r.id = invalid;
+            obsolete.clear();
+        }
     }
 };
 } // namespace

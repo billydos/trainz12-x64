@@ -294,6 +294,95 @@ void Exercise(const fs::path& dir)
     index.dependencies = attached;
     assert(store.Close());
 }
+
+void Layers(const fs::path& dir)
+{
+    const auto root = dir / "UserData", prebuilt = dir / "prebuilt";
+    const auto original = root / "original/hash-14/kuid 1 21", local = root / "local/hash-14/kuid 1 21";
+    const auto overlay = root / "local/hash-08/kuid 447264 1022";
+    fs::create_directories(prebuilt);
+    fs::create_directories(dir / "Builtin");
+    Archive(dir / "Builtin/ts12a.ja");
+    AssetIndex seed;
+    seed.tables.build = 61388;
+    auto& mounted = seed.records.emplace_back();
+    mounted.id = builtin;
+    mounted.text64 = "builtin\\ts12a";
+    mounted.text60 = "hash-08\\kuid 447264 1022";
+    mounted.text54 = "Middle";
+    mounted.flags[4] = 0xc1;
+    mounted.flags[12] = 0x18; // edit, but serve the mounted path
+    assert(WriteIndex(prebuilt / "assets.tdx", seed));
+    const auto config = [](const fs::path& path, const char* id, const char* name, bool link = false) {
+        fs::create_directories(path);
+        std::ofstream out(path / "config.txt");
+        out << "kuid " << id << "\nkind \"library\"\ncategory-class \"YL\"\ntrainz-build 3.3\n"
+            << "username \"" << name << "\"\ndescription \"" << name << "\"\n";
+        if (link) out << "kuid-table\n{\n  part <kuid:447264:1022>\n}\n";
+        assert(out);
+    };
+    config(overlay, "<kuid:447264:1022>", "Overlay");
+    config(original, "<kuid:1:21>", "Zulu", true);
+    InfoQueries queries;
+    std::vector<KUID> edges;
+    const auto check = [&](AssetStore& store, KUID id, const char* name, bool modified, bool editing) {
+        Jet::DynamicBuffer message, reply;
+        TBuffer in(message), out(reply);
+        in.WriteKUID(id); in.Write32(1); in.Seek(0);
+        assert(queries.Dispatch(21, 1, store, in, out));
+        out.Seek(0);
+        assert(out.ReadKUID() == id && out.ReadString() == name && out.ReadString().empty() && out.ReadString().empty());
+        uint8_t state[21];
+        assert(out.Read(state, sizeof(state)) == sizeof(state));
+        assert(state[2] == uint8_t(modified) && state[3] && state[4] == uint8_t(id == builtin) && state[5] && state[6]);
+        assert(state[9] == uint8_t(editing) && state[17] && state[18] == uint8_t(id != builtin));
+    };
+    const auto checkOriginal = [&](AssetStore& store) {
+        check(store, asset, "Zulu", false, false);
+        const auto* row = store.Index().Find(asset);
+        assert(row->text68.empty() && row->text64 == "original" && !row->value38 && row->value30);
+        assert(store.Directory(asset) == original && fs::exists(original / "config.txt") && !fs::exists(local));
+        assert(store.Index().displayOrder.back() == row);
+        assert(store.Index().dependencies->Forward(asset, edges) && edges == std::vector<KUID>{builtin});
+    };
+    {
+        AssetStore store(root);
+        assert(store.Open(prebuilt));
+        checkOriginal(store);
+        check(store, builtin, "Middle", true, false);
+        const auto* b = store.Index().Find(builtin);
+        assert(b->text50 == "Overlay" && b->text58 == "middle" && store.Directory(builtin) == overlay);
+        // 446C19 reads the overlay config; 4BDEE0 still serves the mounted path without commit permission.
+        assert(queries.ReadConfig(store, *b).data.find("Overlay") != std::string::npos);
+        Jet::DynamicBuffer message, reply;
+        TBuffer in(message), out(reply);
+        in.WriteKUID(builtin); in.Write("", 1); in.Seek(0);
+        assert(queries.Dispatch(23, 1, store, in, out));
+        out.Seek(0);
+        assert(out.ReadString() == mounted.text64 && out.ReadString() == mounted.text60 && out.AtEnd());
+        fs::path edit;
+        assert(store.Edit(builtin, edit) && !store.Commit(builtin));
+        check(store, builtin, "Middle", true, true);
+        assert(store.Revert(builtin) && !fs::exists(edit) && fs::exists(overlay / "config.txt"));
+        assert(store.Edit(asset, edit));
+        config(edit, "<kuid:1:21>", "Alpha");
+        check(store, asset, "Zulu", false, true);
+        assert(store.Commit(asset) && !fs::exists(edit) && fs::exists(local / "config.chump"));
+        check(store, asset, "Alpha", true, false);
+        assert(store.Index().displayOrder.front()->id == asset && fs::exists(original / "config.txt"));
+        assert(store.Index().dependencies->Forward(asset, edges) && edges.empty());
+        assert(store.Remove(asset));
+        checkOriginal(store);
+        assert(store.Close());
+    }
+    AssetStore reopened(root);
+    assert(reopened.Open(prebuilt) && reopened.Source() == IndexSource::Primary && !reopened.Dirty());
+    checkOriginal(reopened);
+    check(reopened, builtin, "Middle", true, false);
+    const auto* saved = reopened.Index().Find(builtin);
+    assert(saved->flags[12] == mounted.flags[12] && saved->text64 == mounted.text64 && saved->text60 == mounted.text60);
+    assert(reopened.Directory(builtin) == overlay && reopened.Close());
+}
 } // namespace
 
 int main()
@@ -306,5 +395,6 @@ int main()
     const auto dir = fs::temp_directory_path() / ("Trainz-info-" + std::to_string(GetCurrentProcessId()));
     assert(fs::create_directory(dir));
     Exercise(dir);
+    Layers(dir / "layers");
     fs::remove_all(dir);
 }

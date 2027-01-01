@@ -6,6 +6,7 @@
 #include "../InfoQueries.h"
 #include "../PackageTasks.h"
 #include "Stream.h"
+#include "TestRepair.h"
 #include "TestResources.h"
 #include "../../jet/core/Kernel_7c/JetLzss.h"
 
@@ -91,7 +92,7 @@ struct Client {
     void Import(unsigned command, std::string_view path, unsigned flags)
     {
         in.WriteString(path); in.Write32(flags); Byte(0); Send(command);
-        assert(out.Size() == (command == 39 ? 9 : 5));
+        assert(out.Size() == (command == 39 ? 9u : 5u));
     }
 };
 
@@ -314,6 +315,14 @@ void TextureEdit(Client& client, const fs::path& local)
     std::string mount, path;
     assert(PackageTasks::ValidationPath(client.store, *client.store.Index().Find(asset), mount, path));
     assert(mount == "editing" && client.store.Root() / mount / path == edit);
+    auto blocked = *client.store.Index().Find(asset);
+    blocked.flags[12] &= ~8;
+    assert(!PackageTasks::ValidationPath(client.store, blocked, mount, path));
+    assert(PackageTasks::ValidationPath(client.store, blocked, mount, path, true) && mount == "local");
+    blocked.text5c.clear();
+    assert(PackageTasks::ValidationPath(client.store, blocked, mount, path) && mount == "local");
+    blocked.flags[12] |= 0x20;
+    assert(!PackageTasks::ValidationPath(client.store, blocked, mount, path));
     client.Handle(33, handle, 9);
     assert(client.Result() && !fs::exists(edit));
     client.Handle(31, handle);
@@ -358,6 +367,7 @@ void BuiltinEdit(Client& a, Client& b)
     assert(edit != UINT64_MAX && path == draft);
     const auto read = b.Open(row.id, false, path, "builtin\\ts12a");
     assert(read != UINT64_MAX && path == "seed");
+    WriteRepairArchive(store.GameRoot() / "builtin/ts12a.ja", row.text60, row.id);
     a.Queue(100);
     a.tasks.Tick(store);
     assert(b.Repair() == 0 && a.Path(edit) == draft && row.text50 == "Seed");
@@ -458,6 +468,184 @@ fs::path InstallAndEdit(const fs::path& root)
     return path;
 }
 
+struct Locations {
+    bool draft = false, local = false, original = false, clone = false;
+};
+
+// Inspect the client projection separately from the persisted row and forward SQL edges.
+void CheckPackage(AssetStore& store, KUID id, std::string_view name = {}, KUID dependency = invalid, Locations where = {})
+{
+    const auto& index = store.Index();
+    const auto* row = index.Find(id);
+    std::vector<KUID> edges;
+    assert(index.dependencies->Forward(id, edges));
+    if (dependency == invalid) assert(edges.empty());
+    else assert(edges == std::vector<KUID>{dependency});
+    assert(bool(row) == !name.empty());
+    if (row) {
+        assert(row->text50 == name && !row->text5c.empty() == where.draft && !row->text68.empty() == where.local);
+        assert(!row->text60.empty() == where.original && (row->text64 == "original") == where.original);
+        assert(bool(row->flags[4] & 2) == where.clone);
+    }
+
+    Jet::DynamicBuffer message, reply;
+    TBuffer in(message), out(reply);
+    in.WriteKUID(id); in.Write32(9); message.Rewind();
+    assert(InfoQueries{}.Dispatch(21, 7, store, in, out));
+    reply.Rewind();
+    uint8_t flags[21], attributes[3], found;
+    assert(out.ReadKUID() == id && out.ReadString() == name && !out.Read32() && !out.Read32());
+    assert(out.Read(flags, 21) == 21);
+    assert(flags[2] == (where.local || (where.draft && !where.original)));
+    assert(flags[3] == (where.draft || where.local || where.original) && flags[5] == (where.local || where.original));
+    assert(flags[6] == uint8_t(where.original) && flags[9] == uint8_t(where.draft));
+    assert(out.Read32() == unsigned(row ? id.author : 0) && !out.Read32() && !out.Read32());
+    assert(out.Read32() == (row ? row->word0c : UINT32_MAX) && !out.Read32() && !out.Read32());
+    assert(out.Read(attributes, 3) == 3 && attributes[1] == uint8_t(where.clone));
+    assert(out.Read32() == (row ? row->rating : 255u));
+    out.Seek(4 + 3 * 8 + 8, TStream::Origin::Current);
+    assert(out.Read(&found, 1) == 1 && found == uint8_t(row != nullptr) && out.AtEnd() && !out.Failed());
+}
+
+void LastPackage(const fs::path& root)
+{
+    const auto source = root / "local/hash-71/kuid 123 10";
+    Config(source, 10, "Last ");
+    AssetStore store(root);
+    assert(store.Open(root / "base") && store.Index().records.size() == 1);
+    PackageTasks tasks;
+    Client client{tasks, store, 9};
+    client.in.WriteKUID(asset); client.Byte(1); client.Send(36);
+    assert(!client.Result() && fs::exists(source / "config.txt") && IsInstalled(*store.Index().Find(asset)));
+    assert(store.Close());
+    AssetIndex saved;
+    assert(ReadIndex(root / "assets.tdx", saved) && IsInstalled(*saved.Find(asset)));
+}
+
+void PackageTransitions(const fs::path& root)
+{
+    constexpr KUID oldPart{123, 80, 0}, newPart{123, 81, 0}, clone{123, 101, 0}, revision{123, 10, 1};
+    const auto original = root / "original/hash-71/kuid 123 10";
+    const auto local = root / "local/hash-71/kuid 123 10";
+    const auto incoming = root / "incoming";
+    Config(original, 10, "Original ");
+    Config(incoming, 10, "Edited ");
+    std::ofstream(original / "config.txt", std::ios::app) << "kuid-table { part <kuid:123:80> }\n";
+    std::ofstream(incoming / "config.txt", std::ios::app) << "kuid-table { part <kuid:123:81> }\n";
+    std::ofstream(incoming / "new.bin") << "incoming";
+    fs::path draft;
+    {
+        AssetStore store(root);
+        assert(store.Open(root / "base"));
+        PackageTasks tasks;
+        Client a{tasks, store, 7};
+        auto copy = [&](unsigned mode) {
+            a.in.WriteKUID(asset); a.in.Write32(mode); a.Send(49);
+            assert(a.out.Size() == 8);
+            return a.out.ReadKUID();
+        };
+        assert(copy(1) == invalid); // Wrong author.
+        assert(store.SetKUID("kuid-generator", "base-kuid", {123, 100, 0}));
+        store.MutableIndex().secondaryMappings[asset] = missing;
+        assert(copy(1) == invalid && !store.Index().Find(revision)); // Primary and secondary disagree.
+        store.MutableIndex().secondaryMappings.erase(asset);
+
+        a.Import(39, "incoming", 2);
+        assert(a.out.ReadKUID() == asset && !a.Result() && !fs::exists(local));
+        CheckPackage(store, asset, "Original 10", oldPart, {.draft=true, .original=true});
+        fs::path edit;
+        const auto handle = a.Open(asset, true, edit);
+        assert(handle != UINT64_MAX && fs::file_size(edit / "new.bin") == 8);
+        a.Import(39, "incoming", 2);
+        assert(a.out.ReadKUID() == invalid && !a.Result() && a.Path(handle) == edit);
+        assert(copy(0) == clone && copy(1) == revision && copy(1) == invalid);
+        CheckPackage(store, clone, "Original 10", oldPart, {.draft=true, .clone=true});
+        CheckPackage(store, revision, "Original 10", oldPart, {.draft=true});
+        assert(a.Open(revision, false, draft) == UINT64_MAX && draft.empty());
+        draft = store.Directory(revision);
+        LocalConfig config;
+        assert(ReadLocalConfig(draft, config) && config.record.id == revision && !fs::exists(draft / "new.bin"));
+        fs::rename(edit / "house.im", edit / "saved.im");
+        a.Handle(34, handle);
+        assert(!a.Result() && !a.Result() && a.Path(handle) == edit && !fs::exists(local));
+        CheckPackage(store, asset, "Original 10", oldPart, {.draft=true, .original=true});
+        fs::rename(edit / "saved.im", edit / "house.im");
+        a.Handle(34, handle);
+        assert(a.Result() && !a.Result() && a.Path(handle) == local && !fs::exists(edit));
+        assert(fs::exists(local / "config.chump") && !fs::exists(original / "new.bin"));
+        CheckPackage(store, asset, "Edited 10", newPart, {.local=true, .original=true});
+        a.Handle(31, handle);
+        const auto cloned = a.Open(clone, true, edit);
+        assert(cloned != UINT64_MAX && !fs::exists(edit / "new.bin"));
+        a.Handle(34, cloned);
+        assert(a.Result() && !a.Result() && !fs::exists(edit));
+        a.Handle(31, cloned);
+        assert(store.Close());
+    }
+    {
+        AssetStore store(root);
+        assert(store.Open(root / "base") && store.Source() == IndexSource::Primary);
+        PackageTasks tasks;
+        Client a{tasks, store, 7};
+        CheckPackage(store, asset, "Edited 10", newPart, {.local=true, .original=true});
+        CheckPackage(store, clone, "Original 10", oldPart, {.local=true, .clone=true});
+        CheckPackage(store, revision, "Original 10", oldPart, {.draft=true});
+        fs::path edit;
+        auto handle = a.Open(revision, true, edit);
+        assert(handle != UINT64_MAX && edit == draft);
+        a.Handle(33, handle, 1);
+        assert(!a.Result() && a.Path(handle) == draft);
+        a.Handle(33, handle, 2);
+        assert(a.Result() && !fs::exists(draft) && a.Path(handle).empty());
+        CheckPackage(store, revision);
+        handle = a.Open(asset, true, edit);
+        assert(handle != UINT64_MAX);
+        a.Handle(33, handle, 13); // Draft matches local, but local differs from original.
+        assert(!a.Result() && !fs::exists(edit) && a.Path(handle) == local);
+        CheckPackage(store, asset, "Edited 10", newPart, {.local=true, .original=true});
+        a.Handle(31, handle);
+        handle = a.Open(asset, true, edit);
+        assert(handle != UINT64_MAX);
+        a.Handle(33, handle, 5);
+        assert(a.Result() && !fs::exists(edit) && !fs::exists(local) && fs::exists(original / "config.txt"));
+        assert(a.Path(handle, "original") == original.lexically_relative(root / "original"));
+        CheckPackage(store, asset, "Original 10", oldPart, {.original=true});
+        a.Handle(31, handle);
+        const auto folder = store.Directory(clone);
+        a.in.WriteKUID(clone); a.Byte(0); a.Send(36);
+        assert(a.Result() && !fs::exists(folder));
+        CheckPackage(store, clone, "Original 10", invalid, {.clone=true});
+        assert(store.Close());
+    }
+    // A catalog-only row can still have outgoing edges in a warm database.
+    DependencyDatabase db;
+    const auto sql = (root / "assets.sql").u8string();
+    assert(db.Open(reinterpret_cast<const char*>(sql.c_str())) && db.Replace(clone, {&oldPart, 1}));
+    db.Close();
+    AssetStore store(root);
+    assert(store.Open(root / "base"));
+    PackageTasks tasks;
+    Client a{tasks, store, 7};
+    CheckPackage(store, asset, "Original 10", oldPart, {.original=true});
+    CheckPackage(store, revision);
+    CheckPackage(store, clone, "Original 10", oldPart, {.clone=true});
+    a.in.WriteKUID(clone); a.Byte(0); a.Send(36);
+    assert(a.Result() && !store.Dirty());
+    CheckPackage(store, clone, "Original 10", oldPart, {.clone=true});
+    a.in.WriteKUID(clone); a.Byte(1); a.Send(36);
+    assert(a.Result());
+    CheckPackage(store, clone);
+    a.in.WriteKUID(clone); a.Byte(1); a.Send(36);
+    assert(!a.Result());
+
+    Config(root / "fresh", clone.asset, "Fresh ");
+    a.Import(39, "fresh", 0);
+    assert(a.out.ReadKUID() == clone && !a.Result());
+    CheckPackage(store, clone, "Fresh 101", invalid, {.draft=true});
+    assert(store.Index().Find(clone)->rating == 5 && fs::exists(store.Directory(clone) / "config.txt"));
+    assert(store.Close());
+}
+
 void Exercise(const fs::path& root)
 {
     const auto abandoned = InstallAndEdit(root);
@@ -486,7 +674,7 @@ void Exercise(const fs::path& root)
     assert(a.out.Read32() == 0 && a.out.Read32() == 1 && !a.Result() && a.out.AtEnd());
     assert(a.Path(created) == createdPath);
     a.Handle(33, created, 2);
-    assert(a.Result() && !fs::exists(createdPath));
+    assert(a.Result() && !fs::exists(createdPath) && !store.Index().Find(missing));
     a.Handle(31, created);
 
     a.in.WriteString("desktop"); a.in.WriteString("export"); a.in.Write32(UINT32_MAX); a.Send(61, false);
@@ -566,10 +754,13 @@ void Exercise(const fs::path& root)
     a.Import(40, "example.cdp", 2);
     assert(a.out.Read32() == 1 && !a.Result() && fs::file_size(store.Directory(archived) / "bytes") == 512);
     assert(store.Index().Find(archived)->rating == 5);
-    Archive(archive, "bytes", 512, 3);
+    Archive(archive, "replacement", 512, 3);
     a.Import(40, "example.cdp", 2);
     assert(a.out.Read32() == 3 && !a.Result());
     const auto& index = store.Index();
+    const auto draft = root / index.Find(archived)->text5c;
+    assert(fs::file_size(draft / "replacement") == 512 && !fs::exists(draft / "bytes"));
+    assert(fs::exists(store.Directory(archived) / "bytes") && !fs::exists(store.Directory(archived) / "replacement"));
     const auto checkDisplay = [&] {
         assert(index.displayOrder.size() == index.records.size());
         for (const auto& row : index.records) {
@@ -583,6 +774,7 @@ void Exercise(const fs::path& root)
     archives.emplace_back().assets.push_back(archived);
     a.in.WriteKUID(archived); a.Byte(1); a.Send(36);
     assert(a.Result() && a.out.AtEnd() && index.Find(archived) && !IsInstalled(*index.Find(archived)));
+    assert(!fs::exists(draft));
     archives.pop_back();
 
     for (unsigned i = 100; i < 136; ++i) Config(root / "editing" / std::to_string(i), i);
@@ -640,6 +832,8 @@ int main(int argc, char** argv)
     if (argc == 3) Replay(root, argv[1], argv[2]);
     else {
         Exercise(root);
+        PackageTransitions(root / "transitions");
+        LastPackage(root / "last");
         PackageBatch(root / "batch");
     }
     fs::remove_all(root);

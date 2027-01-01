@@ -21,9 +21,10 @@ public:
     ~PackageTasks();
     bool Dispatch(unsigned cmd, unsigned connection, AssetStore& store, TStream& input, TStream& output);
     void Tick(AssetStore& store);
+    bool Repairing() const { return repair != nullptr; }
     void Disconnect(unsigned connection);
     static bool ValidationPath(const AssetStore& store, const AssetRecord& row,
-                               std::string& package, std::string& path);
+                               std::string& package, std::string& path, bool installed = false);
 
     // CDP entries and CMPA member trees share this body. The caller owns the new staging directory.
     static bool UnpackMember(const AssetStore& store, const std::filesystem::path& folder,

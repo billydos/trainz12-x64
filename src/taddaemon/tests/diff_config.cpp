@@ -42,7 +42,7 @@ script-include-table { ext <kuid:31:5> }
 mesh-table { default { mesh "cab.im" position 0,1.25,2 } }
 thumbnails { 0 { image "cab.bmp" width 4 height 2 } }
 kuid-table { 0 <kuid:31:5> 1 <kuid:-1:42> 2 <kuid2:1234:56:3> }
-obsolete-table { 0 <kuid:1234:55> }
+obsolete-table { 0 <kuid:1234:55> 1 <kuid2:1234:55:7> 2 <kuid:31:5> 3 <kuid:1234:56> }
 )cfg");
     WriteTestResources(dir, "cab");
     assert(fs::remove(dir / "cab.im"));
@@ -63,6 +63,7 @@ obsolete-table { 0 <kuid:1234:55> }
         assert(config.script == "MyScript" && config.className == "MyClass");
         assert((config.scriptIncludes == std::vector<KUID>{{31, 5, 0}}));
         assert((config.dependencies == std::vector<KUID>{{31, 5, 0}, {-1, 42, 127}}));
+        assert((config.obsolete == std::vector<KUID>{{1234, 55, 0}}));
     };
     check();
     std::string compiled, exported;

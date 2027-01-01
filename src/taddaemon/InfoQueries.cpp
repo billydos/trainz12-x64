@@ -406,10 +406,16 @@ std::string InfoQueries::Directory(const AssetStore& store, const AssetRecord& r
 {
     if (!r.text68.empty() || (r.text60.empty() && r.text64 != "data") || r.text64 == "original")
         return store.Directory(r.id).string();
-    if (r.text64 != "base" && r.text64 != "data" &&
-        !(r.text64.starts_with("builtin\\") && SafeName(View(r.text64).substr(8)))) return {};
     if (r.text60.find_first_of(":*?") != r.text60.npos || r.text60.find("..") != r.text60.npos) return {};
-    const auto path = store.GameRoot() / (r.text64 + ".ja");
+    const auto name = Mount(store, r.text64);
+    return name.empty() ? std::string{} : name + ":" + r.text60;
+}
+
+std::string InfoQueries::Mount(const AssetStore& store, const std::string& package)
+{
+    if (package != "base" && package != "data" &&
+        !(package.starts_with("builtin\\") && SafeName(View(package).substr(8)))) return {};
+    const auto path = store.GameRoot() / (package + ".ja");
     const auto archive = path.string();
     auto it = mounts.find(archive);
     if (it == mounts.end()) {
@@ -420,7 +426,56 @@ std::string InfoQueries::Directory(const AssetStore& store, const AssetRecord& r
         it = mounts.emplace(archive, name).first;
         Jet::File::Subst(Jet::PString(name.c_str()), archive.c_str(), false);
     }
-    return it->second + ":" + r.text60;
+    return it->second;
+}
+
+bool InfoQueries::CheckOriginal(const AssetStore& store, const AssetRecord& row)
+{
+    // The local override and the open draft are not substitutes for the mounted source.
+    AssetRecord original;
+    original.id = row.id;
+    original.text64 = row.text64;
+    original.text60 = row.text60;
+    const auto config = ReadConfig(store, original);
+    const auto id = Field(config.data, "kuid");
+    return (id.type == 13 ? Acs::TagKUID(id.data) : Acs::TextKUID(Acs::TagText(id))) == row.id;
+}
+
+bool InfoQueries::CheckArchive(const AssetStore& store, const std::string& package, std::span<const KUID> registered)
+{
+    try {
+        const auto path = store.GameRoot() / (package + ".ja");
+        if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
+            const auto error = GetLastError();
+            return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND; // Optional mount; rows checked separately.
+        }
+        const auto name = Mount(store, package);
+        if (name.empty()) return false;
+        const Jet::PString mount(name.c_str());
+        Jet::File::Find folders;
+        if (!folders.Open("*", mount)) return false;
+        std::unordered_set<View> known;
+        for (auto id : registered) {
+            const auto* row = store.Index().Find(id);
+            if (row && row->text64 == package) known.insert(row->text60);
+        }
+        // 453240 -> 452EE0: two directory levels. Leave unindexed members pending, never invent a row.
+        do {
+            if (!folders.IsDir()) continue;
+            const auto folder = Lower(folders.name);
+            if (!SafeName(folder) || folder.size() + 2 > 0x102) return false;
+            Jet::File::Find entries;
+            if (!entries.Open((folder + "/*").c_str(), mount)) return false;
+            do {
+                if (entries.IsDir() && !known.contains(folder + "\\" + Lower(entries.name))) return false;
+            } while (entries.Next());
+        } while (folders.Next());
+        return true;
+    } catch (const Jet::FileEx&) {
+        return false;
+    } catch (const fs::filesystem_error&) {
+        return false;
+    }
 }
 
 // 4BF5A0 resolves the path; 4D1680 succeeds only if Jet can open a nonempty file.

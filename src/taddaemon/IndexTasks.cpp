@@ -228,34 +228,6 @@ bool Section(AssetStore& store, TStream& input)
     return store.MarkDirty(0x40);
 }
 
-// 443F50: redirect aliases of the old target, retaining the original direct edge
-// for serialization. A later replacement of an existing alias does not retarget peers.
-void Redirect(auto& map, auto& direct, auto& reverse, KUID from, KUID to, KUID resolved)
-{
-    if (from == resolved) return;
-    auto assign = [&](KUID key, KUID edge) {
-        if (edge == resolved) direct.erase(key);
-        else direct[key] = edge;
-        map[key] = resolved;
-    };
-    if (auto old = map.find(from); old != map.end()) {
-        const auto [first, end] = reverse.equal_range(old->second);
-        auto it = std::find_if(first, end, [&](const auto& row) { return row.second == from; });
-        if (it != end) reverse.erase(it);
-    }
-    for (;;) {
-        const auto it = reverse.find(from);
-        if (it == reverse.end()) break;
-        auto entry = reverse.extract(it);
-        const auto edge = direct.find(entry.mapped());
-        assign(entry.mapped(), edge == direct.end() ? from : edge->second);
-        entry.key() = resolved;
-        reverse.insert(std::move(entry));
-    }
-    assign(from, to);
-    reverse.emplace(resolved, from);
-}
-
 bool Mappings(AssetStore& store, bool batch, TStream& input, TStream& output)
 {
     const unsigned count = batch ? input.Read32() : 1;
@@ -263,8 +235,6 @@ bool Mappings(AssetStore& store, bool batch, TStream& input, TStream& output)
     const unsigned bytes = input.Size() - input.Position();
     if (input.Failed() || bytes % stride || bytes / stride != count) return false;
     auto& index = store.MutableIndex();
-    auto& tables = index.tables;
-    decltype(index.aliases) secondary;
     const auto start = output.Position();
     unsigned requested = 0;
     if (batch && output.Write32(0) != 4) return false;
@@ -273,31 +243,14 @@ bool Mappings(AssetStore& store, bool batch, TStream& input, TStream& output)
         const auto from = input.ReadKUID(), to = input.ReadKUID();
         const auto size = batch ? input.Read32() : 0;
         if (input.Failed()) return false;
-        const auto* record = index.Find(to);
         if (from != invalid && to != invalid && from != to) {
             if (!changed && !store.MarkTablesDirty(2)) return false;
             changed = true;
-            // 44F5A0: +4C is the second map on disk. +68 requires a usable local target.
-            Redirect(index.secondaryMappings, tables.directSecondaryMappings, index.aliases,
-                     from, to, ResolvePrimary(index, to));
-            if (record && (record->flags[4] & 1) && (record->flags[5] & 1) && IsLocal(index, *record)) {
-                if (secondary.empty()) {
-                    if (count > 1) secondary.reserve(index.mappings.size());
-                    for (const auto& [key, target] : index.mappings)
-                        if (count > 1 || target == from) secondary.emplace(target, key);
-                }
-                const auto resolved = ResolveSecondary(index, to);
-                // Later entries in this batch already query the updated graph.
-                if (!invalidated && from != resolved && ResolveSecondary(index, from) != resolved) {
-                    if (!store.MarkDirty(2)) return false;
-                    InvalidateDependencies(index);
-                    invalidated = true;
-                }
-                Redirect(index.mappings, tables.directMappings, secondary, from, to, resolved);
-                if (auto* alias = const_cast<AssetRecord*>(index.Find(from)); alias && alias->flags[8]) {
-                    alias->flags[8] = 0;
-                    if (!store.MarkRowDirty(*alias, 2)) return false;
-                }
+            // Later entries in this batch already query the updated graph.
+            if (index.MapVersion(from, to) && !invalidated) {
+                if (!store.MarkDirty(2)) return false;
+                InvalidateDependencies(index);
+                invalidated = true;
             }
         }
         if (!batch) continue;
