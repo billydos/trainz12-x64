@@ -1,0 +1,14 @@
+contract_id	module	original_rva	kind	relationship	source_symbol	caller_or_slot	risk	implemented	static_evidence
+K.uid.write	Kernel	0x17d0	export	direct	UId.cpp:108 UId::Write	diff_kernel_uid_version.cpp:187	high	local	export 246; result, length and bytes compared together
+K.lzss.block	Kernel	0x2a10	export	direct	CompressEncrypt.cpp:40 Compress::DecompressBlock	plugin_probe	high	local	MODLOG.md:281
+KS.crash.filter	KernelStandard	0x1e920	private	unresolved	ExceptionHandler.cpp:100 HandlerWork::CrashFilter	ExceptionHandler::Main	critical	conditional-retail	Address referenced by source; no independent entry in the function map
+KS.crash.report	KernelStandard	0x1ee20	private	direct	ExceptionHandler.cpp:107 HandlerWork::Report	ExceptionHandler.cpp:253	critical	conditional-retail	FUN_1001ee20; no report without renamed retail
+KS.crash.stack	KernelStandard	0x1cd60	export	direct	ExceptionHandler.cpp:410 HardwareException::GetCallStack	HardwareException	high	partial	export 813; bounded EBP walk
+KR.slots	KernelResource	0x7530	private	part	System.cpp:424 ResourceSystem::AcquireSlot	Resource load	critical	local	FUN_10007530; inspect ninth distinct claimant
+KR.slots	KernelResource	0x7610	private	part	System.cpp:447 ResourceSystem::ReleaseSlot	Resource load	critical	local	FUN_10007610; signals under slotsLock
+KR.worker	KernelResource	0x7c90	private	direct	System.cpp:65 ResourceLoader::Run	ResourceLoader::Main	critical	local	FUN_10007c90; worker not driven by deterministic queue tests
+KRS.bitmap.load	KernelResources	0x2010	export	direct	BitmapResources.cpp:205 BitmapResource::Load	diff_krs.cpp:382	high	local	Load export; inspect system lookup before trusting totals
+R2D.sprite.text	Render2DCore	0x4010	virtual	direct	Sprites.cpp:79 SpriteResource::LoadTxt	SpriteResource[11]	high	local	vtnames_Render2DCore_7c.dll.tsv; diff_r2d.cpp:721
+R3D.pick	Render3DCore	0x73b40	export	direct	ViewPort.cpp:664 ViewPort::GetElementAt	diff_r3d_u8.cpp:1083	high	local	export 1281; MODLOG.md:4027
+WS.bump.draw	WaterSystem	0x5f60	export	direct	WaterBumpMaterial.cpp:285 WaterBumpMaterial::RenderChunk	WaterBumpMaterial	high	local	export 370; verify lights argument before treating it as a camera
+WS.bump.constants	WaterSystem	0x61d0	private	direct	WaterBumpMaterial.cpp:374 constant upload	WaterBumpMaterial	high	local	WaterBumpMaterial.cpp:410; notes/WaterSystem.md:191

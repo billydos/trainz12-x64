@@ -389,12 +389,9 @@ static void TestBitmapResource(int cases)
     const Pair<BrSetMax> setMax("?SetMaxSizeTextureStreaming@BitmapResource@Jet@@SAXH@Z");
     // Resource's constructor reads its resource system (+0xdc): give it a zeroed stand-in
     static unsigned char fakeSystem[0x400];
-    HMODULE kr = GetModuleHandleA("KernelResource_7c_orig.dll");
-    void** rs = kr ? reinterpret_cast<void**>(GetProcAddress(kr, "?resourceSystem@Resource@Jet@@0PAVResourceSystem@2@A")) : nullptr;
-    if (!rs) {
-        std::printf("no Resource::resourceSystem\n");
-        return;
-    }
+    // Both DLLs import Resource's constructor from the same normal-name dependency.
+    HMODULE kr = GetModuleHandleA("KernelResource_7c.dll");
+    void** rs = Get<void**>(kr, "?resourceSystem@Resource@Jet@@0PAVResourceSystem@2@A");
     if (!*rs) *rs = fakeSystem;
     dbVt[3] = reinterpret_cast<void*>(&DbGetFileName);
     FakeDb db = {dbVt};

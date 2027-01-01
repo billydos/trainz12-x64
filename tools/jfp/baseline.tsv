@@ -1,0 +1,180 @@
+probe	mode	arguments	run	exit	outcome	review	control_run
+cfgp_probe	base	.	20270101T155641705598Z	0	exit-zero	diagnostic only	-
+diff_blowfish	base	.	20270101T155641705598Z	0	exit-zero	-	-
+diff_debug_interface	pair	-	20270101T155641705598Z	0,0	equal	-	-
+diff_debug_support	pair	-	20270101T155641705598Z	0,0	equal	-	-
+diff_debug_texture	pair	-	20270101T155641705598Z	0,0	equal	-	-
+diff_fda	base	.\Kernel_7c.dll .	20270101T155641705598Z	0	exit-zero	-	-
+diff_is_dev	base	. 100000	20270101T155641705598Z	0	exit-zero	-	-
+diff_is_emu	base	. 3000	20270101T155641705598Z	0	exit-zero	-	-
+diff_is_emuload	base	. 3000	20270101T155641705598Z	0	exit-zero	-	-
+diff_is_force	base	. 2000	20270101T155641705598Z	0	exit-zero	-	-
+diff_is_input	base	. 2000	20270101T155641705598Z	0	exit-zero	-	-
+diff_is_lex	base	. 100000	20270101T155641705598Z	0	exit-zero	-	-
+diff_is_mapper	base	. 2000	20270101T155641705598Z	0	exit-zero	-	-
+diff_is_obs	base	. 200000	20270101T155641705598Z	0	exit-zero	-	-
+diff_is_str	base	.	20270101T155641705598Z	0	exit-zero	-	-
+diff_is_uiext	base	. 2000	20270101T155641705598Z	0	exit-zero	-	-
+diff_iw32	base	. 2000	20270101T155641705598Z	0	exit-zero	-	-
+diff_kernel_uid_version	base	.\Kernel_7c.dll .	20270101T155641705598Z	1	nonzero	VC80:nonzero	20270101T160008827830Z
+diff_kr_system	base	. 300	20270101T155641705598Z	0	exit-zero	-	-
+diff_krs	base	. 20000	20270101T155641705598Z	0	exit-zero	normal-owner:888 of 1000 loaded, 0 mismatches	20270101T160729629716Z
+diff_ks_alloc	base	. 40000	20270101T155641705598Z	2	nonzero	VC80:exit-zero	20270101T160008827830Z
+diff_ks_bitmap_draw	base	. 3000 12345	20270101T155641705598Z	0	exit-zero	-	-
+diff_ks_bitmap_io	base	. 400 {assets} 300	20270101T155641705598Z	0	exit-zero	-	-
+diff_ks_configdata	base	. 3000	20270101T155641705598Z	0	exit-zero	-	-
+diff_ks_configparser	base	. 3000	20270101T155641705598Z	0	exit-zero	-	-
+diff_ks_dynbuf	base	. 20000	20270101T155641705598Z	0	exit-zero	-	-
+diff_ks_eh	base	.	20270101T155641705598Z	0	exit-zero	-	-
+diff_ks_file	base	. 300	20270101T155641705598Z	0	exit-zero	-	-
+diff_ks_filesub	base	{bin} 200	20270101T155641705598Z	0	exit-zero	-	-
+diff_ks_ioslave	base	. 2000	20270101T155641705598Z	0	exit-zero	-	-
+diff_ks_jirf	base	. 2000	20270101T155641705598Z	0	exit-zero	-	-
+diff_ks_log	base	{bin}	20270101T155641705598Z	2	nonzero	VC80:exit-zero	20270101T160059810678Z
+diff_ks_math	base	. quick	20270101T155641705598Z	2	nonzero	VC80:exit-zero	20270101T160059810678Z
+diff_ks_math2	base	. 200000	20270101T155641705598Z	0	exit-zero	1898 NaN payload differences	-
+diff_ks_options	base	. 3000	20270101T155641705598Z	0	exit-zero	-	-
+diff_ks_platform	base	. 2000	20270101T155641705598Z	0	exit-zero	-	-
+diff_ks_profile	base	. 20	20270101T155641705598Z	2	nonzero	VC80:exit-zero	20270101T160059810678Z
+diff_ks_pstring	base	. 30000	20270101T155641705598Z	2	nonzero	VC80:exit-zero	20270101T160059810678Z
+diff_ks_rand	base	. 2000	20270101T155641705598Z	2	nonzero	VC80:exit-zero	20270101T160059810678Z
+diff_ks_small	base	.	20270101T155641705598Z	2	nonzero	VC80:exit-zero	20270101T160059810678Z
+diff_ks_string	base	. 20000	20270101T155641705598Z	2	nonzero	VC80:exit-zero	20270101T160059810678Z
+diff_ks_stringtables	base	. 3000	20270101T155641705598Z	0	exit-zero	-	-
+diff_ks_sync	base	.	20270101T155641705598Z	2	nonzero	VC80:exit-zero	20270101T160114833390Z
+diff_ks_thread	base	.	20270101T155641705598Z	2	nonzero	VC80:exit-zero	20270101T160114833390Z
+diff_ks_window	base	. 500	20270101T155641705598Z	timeout	timeout	5 scenarios:953 checks, 0 mismatches	window-control
+diff_lzss	base	.	20270101T155641705598Z	0	exit-zero	42 corrupt-stream differences	-
+diff_r2d	base	. 2000	20270101T155641705598Z	0	exit-zero	rejection only:0 of 2000 loaded	-
+diff_r3d_final15	base	. 200	20270101T155641705598Z	0	exit-zero	-	-
+diff_r3d_livepaths	base	. 100	20270101T155641705598Z	0	exit-zero	-	-
+diff_r3d_primitiveabi	base	. 3	20270101T155641705598Z	0	exit-zero	-	-
+diff_r3d_simple_rem	base	. 200	20270101T155641705598Z	0	exit-zero	-	-
+diff_r3d_tails	base	. 1000	20270101T155641705598Z	0	exit-zero	-	-
+diff_r3d_tails2	base	.	20270101T155641705598Z	0	exit-zero	-	-
+diff_r3d_tails3	base	. 20000	20270101T155641705598Z	0	exit-zero	-	-
+diff_r3d_templates	base	. 64	20270101T155641705598Z	0	exit-zero	-	-
+diff_r3d_u1	base	. 500	20270101T155641705598Z	0	exit-zero	-	-
+diff_r3d_u10	base	. 500	20270101T155641705598Z	0	exit-zero	-	-
+diff_r3d_u10_rem	base	. 1	20270101T155641705598Z	0	exit-zero	-	-
+diff_r3d_u11	base	. 100	20270101T155641705598Z	0	exit-zero	-	-
+diff_r3d_u11	solo	. --standalone	20270101T155641705598Z	2	nonzero	VC80:exit-zero	20270101T160539106050Z
+diff_r3d_u1b	base	. 500	20270101T155641705598Z	0	exit-zero	-	-
+diff_r3d_u1c	base	. 500	20270101T155641705598Z	0	exit-zero	-	-
+diff_r3d_u1d1	base	. 200	20270101T155641705598Z	0	exit-zero	678 NaN payload differences	-
+diff_r3d_u1d2	base	. 500	20270101T155641705598Z	0	exit-zero	-	-
+diff_r3d_u2	base	. 500	20270101T155641705598Z	0	exit-zero	-	-
+diff_r3d_u3	base	. 500	20270101T155641705598Z	0	exit-zero	9084 NaN payload differences	-
+diff_r3d_u3b	base	. 500	20270101T155641705598Z	0	exit-zero	698 NaN payload differences	-
+diff_r3d_u4	base	. 200	20270101T155641705598Z	0	exit-zero	-	-
+diff_r3d_u4_rem	base	.	20270101T155641705598Z	0	exit-zero	-	-
+diff_r3d_u5a	base	. 100	20270101T155641705598Z	0	exit-zero	-	-
+diff_r3d_u5a2	base	. 200	20270101T155641705598Z	0	exit-zero	-	-
+diff_r3d_u5a_final	base	. 100	20270101T155641705598Z	0	exit-zero	-	-
+diff_r3d_u5a_rem	base	. 200	20270101T155641705598Z	0	exit-zero	-	-
+diff_r3d_u5b	base	. 1000	20270101T155641705598Z	0	exit-zero	-	-
+diff_r3d_u5b_final	base	. 1	20270101T155641705598Z	0	exit-zero	-	-
+diff_r3d_u5b_last	base	.	20270101T155641705598Z	0	exit-zero	-	-
+diff_r3d_u5b_rem	base	. 50	20270101T155641705598Z	0	exit-zero	-	-
+diff_r3d_u6	base	. 1000	20270101T155641705598Z	0	exit-zero	-	-
+diff_r3d_u7	base	. 500	20270101T155641705598Z	0	exit-zero	-	-
+diff_r3d_u8	base	. 500	20270101T155641705598Z	0	exit-zero	105 NaN payload differences	-
+diff_r3d_u9a	base	. 2000	20270101T155641705598Z	0	exit-zero	-	-
+diff_r3d_u9b	base	. 2000	20270101T155641705598Z	0	exit-zero	-	-
+diff_r3d_u9b2	base	. 500	20270101T155641705598Z	0	exit-zero	-	-
+diff_r3d_u9b_rem	base	. 200	20270101T155641705598Z	0	exit-zero	-	-
+diff_r3d_u9b_rem	solo	. --standalone	20270101T155641705598Z	2	nonzero	VC80:exit-zero	20270101T160539106050Z
+diff_r3de_decals	base	.	20270101T155641705598Z	0	exit-zero	-	-
+diff_r3de_fly	base	.	20270101T155641705598Z	0	exit-zero	-	-
+diff_r3de_haze	base	.	20270101T155641705598Z	0	exit-zero	-	-
+diff_r3de_hazecache	base	.	20270101T155641705598Z	0	exit-zero	-	-
+diff_r3df_animation	base	.	20270101T155641705598Z	0	exit-zero	-	-
+diff_r3df_animfiles	base	.	20270101T155641705598Z	0	exit-zero	-	-
+diff_r3df_bone	base	. 500	20270101T155641705598Z	0	exit-zero	-	-
+diff_r3df_configtokens	base	.	20270101T155641705598Z	0	exit-zero	-	-
+diff_r3df_geometryconfig	base	.	20270101T155641705598Z	0	exit-zero	-	-
+diff_r3df_mesh	base	. 500	20270101T155641705598Z	0	exit-zero	-	-
+diff_r3df_meshdata	base	.	20270101T155641705598Z	0	exit-zero	-	-
+diff_r3df_movie	base	.	20270101T155641705598Z	0	exit-zero	-	-
+diff_r3df_movietexture	base	.	20270101T155641705598Z	0	exit-zero	-	-
+diff_r3df_projectors	base	.	20270101T155641705598Z	0	exit-zero	-	-
+diff_r3df_shadow	base	. 200	20270101T155641705598Z	0	exit-zero	-	-
+diff_r3df_shadowpass	base	.	20270101T155641705598Z	0	exit-zero	-	-
+diff_r3df_shadowscene	base	.	20270101T155641705598Z	0	exit-zero	-	-
+diff_r3df_volume	base	.	20270101T155641705598Z	0	exit-zero	-	-
+diff_rdx9_buffers	base	.	20270101T155641705598Z	0	exit-zero	-	-
+diff_rdx9_caps	base	.	20270101T155641705598Z	0	exit-zero	-	-
+diff_rdx9_device	base	.	20270101T155641705598Z	0	exit-zero	-	-
+diff_rdx9_draw	base	.	20270101T155641705598Z	0	exit-zero	-	-
+diff_rdx9_formats	all	. all	20270101T160729629716Z	0	exit-zero	-	-
+diff_rdx9_formats	base	.	20270101T155641705598Z	0	exit-zero	-	-
+diff_rdx9_formats	reverse	. reverse	20270101T160729629716Z	0	exit-zero	-	-
+diff_rdx9_frame	base	.	20270101T155641705598Z	0	exit-zero	-	-
+diff_rdx9_modes	base	.	20270101T155641705598Z	0	exit-zero	-	-
+diff_rdx9_readback	base	.	20270101T155641705598Z	0	exit-zero	-	-
+diff_rdx9_resources	base	.	20270101T155641705598Z	0	exit-zero	-	-
+diff_rdx9_shaders	base	.	20270101T155641705598Z	0	exit-zero	-	-
+diff_rdx9_states	base	.	20270101T155641705598Z	0	exit-zero	-	-
+diff_rdx9_texture	autogen	. autogen	20270101T160729629716Z	0	exit-zero	-	-
+diff_rdx9_texture	base	.	20270101T155641705598Z	0	exit-zero	-	-
+diff_rdx9_textures	base	.	20270101T155641705598Z	0	exit-zero	-	-
+diff_rdx9_transforms	base	.	20270101T155641705598Z	0	exit-zero	-	-
+diff_rs_u1	base	. 200	20270101T155641705598Z	0	exit-zero	-	-
+diff_rs_u10	base	.	20270101T155641705598Z	0	exit-zero	-	-
+diff_rs_u11	base	.	20270101T155641705598Z	0	exit-zero	-	-
+diff_rs_u11	live	. live	20270101T155641705598Z	0	exit-zero	-	-
+diff_rs_u12	base	.	20270101T155641705598Z	0	exit-zero	-	-
+diff_rs_u13	base	.	20270101T155641705598Z	0	exit-zero	-	-
+diff_rs_u2	base	. 500	20270101T155641705598Z	0	exit-zero	-	-
+diff_rs_u2b	base	. 400	20270101T155641705598Z	0	exit-zero	-	-
+diff_rs_u3	base	. 200	20270101T155641705598Z	0	exit-zero	-	-
+diff_rs_u4	base	. 2000	20270101T155641705598Z	0	exit-zero	-	-
+diff_rs_u5	base	. 300	20270101T155641705598Z	0	exit-zero	-	-
+diff_rs_u6	base	. 300 {textures}/local	20270101T155641705598Z	0	exit-zero	-	-
+diff_rs_u6	noreg	. 300 {textures}/local	20270101T155641705598Z	0	exit-zero	-	-
+diff_rs_u6b	base	. 300 {textures}	20270101T155641705598Z	0	exit-zero	-	-
+diff_rs_u6c	base	. 500	20270101T155641705598Z	0	exit-zero	-	-
+diff_rs_u6c2	base	. 500	20270101T155641705598Z	0	exit-zero	-	-
+diff_rs_u6d	base	. 500	20270101T155641705598Z	0	exit-zero	-	-
+diff_rs_u7	base	. 500	20270101T155641705598Z	0	exit-zero	-	-
+diff_rs_u7	noreg	. 500	20270101T155641705598Z	0	exit-zero	-	-
+diff_rs_u8	base	.	20270101T155641705598Z	0	exit-zero	-	-
+diff_rs_u9	base	.	20270101T155641705598Z	0	exit-zero	-	-
+diff_ui_buttons	base	-	20270101T155641705598Z	0	exit-zero	-	-
+diff_ui_desktop	pair	-	20270101T155641705598Z	0,0	equal	-	-
+diff_ui_dialog_resource	base	-	20270101T155641705598Z	0	exit-zero	-	-
+diff_ui_edit	base	-	20270101T155641705598Z	0	exit-zero	-	-
+diff_ui_event	base	-	20270101T155641705598Z	0	exit-zero	-	-
+diff_ui_font	base	-	20270101T155641705598Z	0	exit-zero	-	-
+diff_ui_font	solo	--standalone	20270101T155641705598Z	3221225794	nonzero	VC80:exit-zero	20270101T160539106050Z
+diff_ui_groups	base	-	20270101T155641705598Z	0	exit-zero	-	-
+diff_ui_handles	base	-	20270101T155641705598Z	0	exit-zero	-	-
+diff_ui_osd	base	-	20270101T155641705598Z	0	exit-zero	-	-
+diff_ui_progress	base	-	20270101T155641705598Z	0	exit-zero	-	-
+diff_ui_region_flags	base	-	20270101T155641705598Z	0	exit-zero	-	-
+diff_ui_region_input	base	-	20270101T155641705598Z	0	exit-zero	-	-
+diff_ui_region_paint	base	-	20270101T155641705598Z	0	exit-zero	-	-
+diff_ui_region_props	base	-	20270101T155641705598Z	0	exit-zero	-	-
+diff_ui_region_size	base	-	20270101T155641705598Z	0	exit-zero	-	-
+diff_ui_region_tree	base	-	20270101T155641705598Z	0	exit-zero	-	-
+diff_ui_resources	pair	-	20270101T155641705598Z	0,0	equal	-	-
+diff_ui_scroll	pair	-	20270101T155641705598Z	0,0	equal	-	-
+diff_ui_sprite	base	-	20270101T155641705598Z	0	exit-zero	-	-
+diff_ui_state_binds	base	-	20270101T155641705598Z	0	exit-zero	-	-
+diff_ui_state_input	base	-	20270101T155641705598Z	0	exit-zero	-	-
+diff_ui_tags	base	-	20270101T155641705598Z	0	exit-zero	-	-
+diff_ui_windows	base	-	20270101T155641705598Z	0	exit-zero	-	-
+diff_ws_u1	base	. 200	20270101T155641705598Z	0	exit-zero	-	-
+diff_ws_u5	base	.	20270101T155641705598Z	0	exit-zero	-	-
+diff_ws_u5	solo	. --standalone	20270101T155641705598Z	2	nonzero	VC80:exit-zero	20270101T160539106050Z
+diff_ws_u7	base	.	20270101T155641705598Z	0	exit-zero	-	-
+diff_ws_u8a	base	.	20270101T155641705598Z	0	exit-zero	-	-
+diff_ws_u9	base	.	20270101T155641705598Z	0	exit-zero	-	-
+edititem_probe	pair	output.txt	20270101T155641705598Z	0,0	equal	-	-
+golden_kernel	base	output.txt	20270101T155641705598Z	3221225794	nonzero	VC80:exit-zero	20270101T160539106050Z
+graphics_plugins	base	-	20270101T155641705598Z	3221225794	nonzero	VC80:exit-zero	20270101T160539106050Z
+plugin_probe	pair	plugins.ini output.txt	20270101T155641705598Z	0,0	different	D002: two LZSS output lines	-
+rdx9_texture_smoke	base	-	20270101T155641705598Z	3221225794	nonzero	VC80:exit-zero	20270101T160539106050Z
+rogl_texture_smoke	base	-	20270101T155641705598Z	3221225794	nonzero	VC80:exit-zero	20270101T160539106050Z
+rogl_texture_smoke	retail-cg	--retail-cg	20270101T155641705598Z	3221225794	nonzero	VC80:exit-zero	20270101T160539106050Z
+task_probe	pair	output.txt	20270101T155641705598Z	0,0	equal	-	-

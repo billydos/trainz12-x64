@@ -1,0 +1,16 @@
+contract_id	scenario	configuration	dimension	probe	witness	expected	observed	verdict	run_id	evidence_ref	difference_id
+K.uid.write	20000 writes	minimal environment	differential	diff_kernel_uid_version	Write result, lengths and data	No mismatches	20000 mismatches starting at iteration 600000	FAIL	JFP0-A	diff_kernel_uid_version-base.out	D001
+K.uid.write	20000 writes	minimal plus JFP_PAD of 4096 Xs	differential	diff_kernel_uid_version	Same executable and DLLs in fixed control directory	No mismatches	0 mismatches in 621000 total rounds	PASS	JFP0-UID	padded.log	D001
+KS.crash.filter	fault report	no renamed original	independence	-	No delegation	Standalone reporting	Conditional original call or zero	FAIL	JFP0-static	ExceptionHandler.cpp:85-105	D003
+KS.crash.report	assertion report	no renamed original	independence	-	No delegation	Standalone reporting	Conditional original call or zero	FAIL	JFP0-static	ExceptionHandler.cpp:106-112	D003
+KS.crash.stack	symbolized frames	Win32	static	-	Resolve original frame information	Original resolution	Bounded walk	PARTIAL	JFP0-static	ExceptionHandler.cpp:410-447	D004
+KR.slots	ninth claimant	concurrent	static	-	Slot release and wait	Retail order	Reachability unknown	UNTESTED	JFP0-static	System.cpp:424-456	D005
+KR.worker	background completion	active worker	differential	diff_kr_system	Real worker load and completion	Visible state transitions	Absent or paused in this probe	UNTESTED	JFP0-A	diff_kr_system.cpp:4-6	-
+R2D.sprite.text	valid file to textured draw	real assets	differential	diff_r2d	Positive load and draw	Successful render	Failure comparison alone insufficient	UNTESTED	JFP0-static	diff_r2d.cpp:735-738	-
+R3D.pick	positive geometry pick	collision geometry	differential	diff_r3d_u8	Same selected object	Non-null hit	Empty base particle is insufficient	UNTESTED	JFP0-static	MODLOG.md:4027	-
+WS.bump.draw	light list and matrix	active Bump material	static	-	Retail argument use	Matching parameter interpretation	Unresolved	UNTESTED	JFP0-static	WaterBumpMaterial.cpp:292	D006
+WS.bump.constants	first vector	Bump upload	differential	diff_ws_u8a	Unnormalized first component	Compare defined components	First vector normalized	PARTIAL	JFP0-static	WaterBumpMaterial.cpp:410	D007
+KRS.bitmap.load	generated TGA	old owner lookup	differential	diff_krs	BitmapResource summary	1000 loads	Missing resourceSystem; zero exit after 211546 checks	BLOCKED	JFP0-A	diff_krs-base.out	-
+KRS.bitmap.load	generated TGA	normal-name dependency	differential	diff_krs	Constructor, Load, bitmap, Unload and comparisons	1000 loads with positive results	888 loaded; 219530 total checks, 0 mismatches	PASS	JFP0-KRS	diff_krs-base.out	-
+R2D.sprite.text	rejection path	stand-in database	differential	diff_r2d	Rejected files and resulting fields	Matching failure results	2000 files, 0 loaded; no mismatches	PASS	JFP0-A	diff_r2d-base.out	-
+K.lzss.block	20000 bytes levels 1 and 5	normal-name retail dependencies	differential	plugin_probe	Same compressed size and hash, compare decoded length	Stock returns zero	Reconstruction restores 20000 bytes on both levels	FAIL	JFP0-A	plugin_probe-{retail,local}.txt:2723-2724	D002

@@ -1,0 +1,203 @@
+# Jet Functional Parity — Win32 Release 61388
+
+JFP qualifies the reconstructed Jet as a reference **before** TNI or x64 work.
+Replacement, absence of an import, initialized ABI, instruction review, a witnessed
+contract and a game result are independent claims. The [replacement progress](../README.md)
+is not a parity percentage. The early Jet SDK is a vocabulary reference, never a 61388 ABI.
+
+## JFP0.1 — controls
+
+[originals.tsv](../tools/jfp/originals.tsv) pins 46 members of `Trainz Simulator 2012 Build 61388.rar`
+by relative path, byte count and SHA-256. `trainz.exe` has fixed file version 1.5.0.61388.
+The 22 `_7c.dll` hashes also match the independent `archive-audit-61388` tree. Use the archived
+TADDaemon (`7b066f74…`) and TNI (`4fb23729…`) as stock identifiers, not whatever is in a working
+`bin`. Neither is launched here. `version` is the PE fixed field, not a localized display string;
+`imports` lists distinct lower-case module names, not call counts. No DLLs, generated shader
+text, private maps, binary analysis dumps or raw test output belong in Git.
+
+The 19 mapped DLLs have 12,057 export names, 1,314 outside executable sections and 9,033
+unique executable RVAs counted per DLL. Of these addresses 9,028 match non-thunks and five
+match thunks. The maps contain 18,838 non-thunks and 1,381 thunks. Of 9,810 non-thunks
+without a direct export, 4,575 have an EH name prefix (`Unwind@`, `Catch@`, `Catch_All@`).
+The remaining **5,235** are classification candidates, not missing implementations. Keep
+EH cleanup attached to parent contracts. `vtnames` records renames, not a full slot census.
+Lexer, DSMoviePlayer and VFWMoviePlayer are external. In particular VFW is registered in
+`plugins.ini` and imports Foundation; neither fact proves playback. InputDirectX is in scope
+but has no dedicated differential target. `tni_allocator_probe.cpp` is outside the Jet build.
+
+## JFP0.2 — one binary cohort
+
+Start in the repository root in an x86 MSVC developer shell with Ninja, Python 3.11+ and
+`pefile`. Use a fresh `.scratch/jfp0/build`. Extract just the manifest paths under
+`.scratch/jfp0/originals/Trainz Simulator 2012/` using 7-Zip, preserving the CRT directory.
+Do not extract over an existing game. Follow the [build instructions](../README.md#-building-32-bit-drop-in-modules)
+for the export TSVs, import libraries and static-md vcpkg tree. The following PowerShell
+commands use the local paths of the baseline; adjust the two dependency roots as needed.
+
+```powershell
+$j = "$PWD/.scratch/jfp0"
+$b = "$j/originals/Trainz Simulator 2012/bin"
+$e = "$j/exports"
+python -I tools/extract_animated_lit.py "$b/Render3DCore_7c.dll" "$e/AnimatedLit.inc"
+python -I tools/extract_graphics_programs.py $b $e
+cmake -S src/jet -B "$j/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_SHARED_LINKER_FLAGS=/MAP `
+  "-DEXPORTS:PATH=$e" "-DIMPLIB:PATH=$PWD/.scratch/implib" `
+  "-DVCPKG_X86:PATH=$PWD/.scratch/deps/vcpkg_installed/x86-windows-static-md" `
+  "-DORIG_KS:FILEPATH=$b/KernelStandard_7c.dll" "-DORIG_IS:FILEPATH=$b/InputSystem_7c.dll" `
+  "-DORIG_RS:FILEPATH=$b/RenderSystem_7c.dll" "-DORIG_UI:FILEPATH=$b/InterfaceSystem_7c.dll"
+cmake --build "$j/build"
+python -B tools/jfp_inventory.py
+python -B tools/jfp_review.py
+```
+
+The audit checks retail hashes, Ghidra function-map hashes, TSV ordinals/RVAs/names, owned
+symbols, x86 binaries and same-link DLL/MAP timestamps. In `scans/abi.tsv` check IAT jumps and
+table candidates separately from fatal export, forwarder and normal/delay `_orig` import
+failures. A scanner exit 1 **with a reported candidate** remains an open finding, not a tool
+crash or a pass. Raw scanner output is retained beside the summary. Scans are retail-centric,
+limited to 256 slots per table, and cannot prove live ownership, conditional calls or dispatch.
+
+Initial cohort: source `595294f` (Jet unchanged), MSVC 19.52.37032.0 `/O2 /Ob2 /DNDEBUG /MD`,
+Win32 Release, 19 DLLs, 19 matching DLL maps, 168 executables. All export checks passed.
+KernelStandard's `File::Path::Add`, `Date::Str`, `Time::Str` jump through CRT imports, not Jet.
+The exported-table scan saw 10,322 retail slots. Differences: 52/517 labels, 77/517 with
+local names, 244/1,438 with names and RTTI. Modes overlap. Same counts as preflight; this
+is not independent proof of each candidate. The `diff_rs_u6b` build reports C4172 at the
+cast helper and C5056 at the array comparison; review the probe before relying on unobserved paths.
+
+## JFP0.3 — probe catalog
+
+[Core/input](../tools/jfp/core.tsv), [KernelStandard](../tools/jfp/standard.tsv),
+[RenderSystem/2D/water](../tools/jfp/render.tsv), [Render3DCore](../tools/jfp/core3d.tsv),
+[other graphics](../tools/jfp/graphics.tsv) and [UI/debug](../tools/jfp/ui.tsv) partition the
+168 executable targets, not the contents of an old fixture. Each row specifies the primary
+owner, arguments (`-` means none), fixture, witness and limitations. The runner expands
+`{bin}` to a disposable directory and `{assets}` / `{textures}` to the isolated game's root /
+`UserData` for corpus reads only. A case needs a positive witness for its stated path.
+
+```powershell
+python -B tools/jfp_run.py diff_krs task_probe diff_rs_u11
+# All catalog entries and secondary modes:
+python -B tools/jfp_run.py
+```
+
+Use a trusted local build, an interactive desktop for HAL/WGL, x86 `d3dx9_42.dll` and the
+isolated `.scratch/game61388/game` corpus. No game process is started. Each child has its own
+bin, cwd and TMP/TEMP. Only System32 is on PATH. The ordinary Win32 probes use the normal-name
+replacement and renamed retail peer on retail dependencies; special probes can also have
+compiled-in code or extra preloads. UI and Debug are indivisible pairs. `paired` compares
+nonempty file output or stdout byte for byte in two processes with normal names. `solo` and
+standalone fixtures stage all 19 replacements without renamed originals. `--retail-cg` is a
+separate explicit control. No claim that every staged DLL loaded. `plugins.ini` is present
+except for `diff_ui_region_props` and explicit `noreg` runs. `cfgp_probe` is diagnostic;
+`golden_kernel` produces a reference, not a comparison. The hanging retail prefix case is
+excluded. `diff_ks_window` uses a private desktop; `diff_ks_thread` creates a local ping child.
+Do not run two full series concurrently. The 180-second process bound is not a timing oracle.
+
+`runs/<UTC>/` retains exact EXE hashes, arguments, exits, wall times, stdout, stderr, pair files
+and the DLL/MAP hash set. Nonzero, timeout or unequal pair returns failure; **exit-zero does
+not award PASS**. Review optional branches, logs, hidden skips and diagnostic counters. Never
+replace an earlier observation with a later run under a different loader configuration.
+
+### VC80 control
+
+KernelStandard uses an already loaded VC80 runtime. Copying the assembly alone is insufficient
+for some local-first and all-local probes. The separate control links the **same test OBJ files**
+with the archived x86 `Microsoft.VC80.CRT` 8.0.50727.6195 dependency and forces `_getpid` from
+`msvcr80.dll`, following [the UI fixture](Interface.md#win32-fixture). Never substitute the loose
+8.0.50727.42 file. To re-link selected EXEs after saving the first run, leave DLL flags unchanged:
+
+```powershell
+@('LIBRARY msvcr80.dll','EXPORTS','_getpid') | Set-Content -Encoding ascii "$j/crt.def"
+lib /nologo /machine:x86 "/def:$j/crt.def" "/out:$j/crt.lib"
+$dep = "type='win32' name='Microsoft.VC80.CRT' version='8.0.50727.6195' processorArchitecture='x86' publicKeyToken='1fc8b3b9a1e18e3b'"
+"`"/manifestdependency:$dep`" /include:__imp___getpid `"$j/crt.lib`"" | Set-Content -Encoding ascii "$j/crt.rsp"
+cmake -S src/jet -B "$j/build" "-DCMAKE_EXE_LINKER_FLAGS=@`"$j/crt.rsp`""
+cmake --build "$j/build" --target diff_ks_alloc diff_r3d_u11
+python -B tools/jfp_run.py diff_ks_alloc diff_r3d_u11
+```
+
+Use an empty `-DCMAKE_EXE_LINKER_FLAGS:STRING=` and rebuild the affected EXEs to restore the
+base cohort. Re-scan if any DLL or map changed. Do not mix stale test programs into a full run.
+
+## JFP0.4 — accounting
+
+- [Correspondence](../tools/jfp/correspondence.tsv): seed only. Key by stable contract ID,
+  module and original RVA relative to the archived image. Allow split, folded and inline
+  relations. Source files are relative to `src/jet/<group>/<module>_7c`. A static pointer
+  into an unmapped function is unresolved, not evidence that the map is exhaustive.
+- [Observations](../tools/jfp/observations.tsv): one scenario, configuration, dimension,
+  probe and run per row. Distinguish implementation, independence, ABI, instruction review,
+  differential and game evidence. Count PASS, FAIL, PARTIAL, BLOCKED and UNTESTED separately;
+  exclude only justified N/A. No record means no claim. A matching rejection cannot cover a
+  successful path. Keep historical failures and record the changed dependency or fixture.
+- [Differences](../tools/jfp/differences.tsv): distinguish reconstruction bugs, retail quirks,
+  intentional departures and suspicions. Include decision and reopening criteria. Never count
+  ASLR aliases, shared bodies, repeated assertions or multiple comparison modes as new logic.
+- [Process baseline](../tools/jfp/baseline.tsv): one initial outcome per catalog case, not a
+  whitelist. A later control is additional evidence. Invalidate affected verdicts on changes to
+  the binary, dependencies, caller, assets, hardware settings or witness. Preserve raw runs locally.
+
+## Remaining gates
+
+1. **JFP1:** classify every address and missing entry, including initialization, callbacks,
+   EH and private factories. Reuse maps; inspect original instructions for disputed behavior.
+2. **JFP2:** reconcile static candidates with live primary and secondary dispatch, hidden
+   arguments, layouts, x87 returns, ownership, adjustment thunks and teardown through callers.
+3. **JFP3:** memory, strings, files, plugin/task lifetime, real loader queues, cancellation,
+   saturated slots, eviction and independent failure paths. Separate scheduling from logic.
+4. **JFP4:** require positive assets and geometry picks, LOD and bone state, both renderers,
+   water, input, UI and debug. Prove test sensitivity before accepting critical paths.
+5. **JFP5:** follow the [isolated game runbook](agents/cutover.md#repeatable-game-checks).
+   Keep TNI/daemon fixed per pair; start with retail variance, then matched and safe mixed
+   boundaries. Capture actual loaded paths, frames, memory, load and exit. Trainz only in
+   the isolated game; no saves, Moscow stationary, driving only on Elevated Railroad.
+   Long-consist pop-in was also observed in stock and is not an established regression.
+6. **JFP6:** independently resample positive matches, inspect critical unknowns and issue
+   a scoped Win32 qualification, not an absolute equivalence claim.
+
+## JFP0.5 — measured baseline (2027-01-01)
+
+The initial 176 cases (`JFP0-A`, `20270101T155641705598Z`) plus three additional DX9
+format-order/autogen cases (`20270101T160729629716Z`) cover 168 programs, **179 modes and
+188 child invocations** including nine pairs. The process ledger preserves 149 zero exits,
+eight identical pairs, 20 nonzero exits, one different pair and one timeout. This is not a
+functional score. In particular:
+
+- **19 of the 20 nonzero cases exited zero under the VC80 control**, with identical DLL hashes:
+  ten KernelStandard cases, four standalone variants, golden_kernel, graphics_plugins, DX9
+  smoke and both WGL modes. Control IDs are in the ledger. Do not equate loader failure with
+  a behavioral mismatch or merge the two configurations. On the observed Radeon RX 7800 XT
+  (driver 32.0.32031.5009), HAL checked 2D and cube textures with zero remaining device refs.
+  WGL reported 320/1,920/24 pixels with zero errors and local/retail CgFX success. This is not
+  a game screenshot comparison. `diff_rs_u11 . live` checked 24 tables and 298 slots.
+- **D001 remains open.** `diff_kernel_uid_version` reported 20,000 UId::Write mismatches from
+  round 600,000 even with VC80. In fixed `uid-controls/` (`JFP0-UID`), relative and absolute
+  bin arguments both failed with a minimal environment, both passed with the inherited one.
+  The same relative invocation with `JFP_PAD` set to 4,096 `X` characters also passed. Console
+  suppression alone did not change it. The fixture compares return, length and bytes as a
+  single predicate. No attribution to an engine defect yet.
+- **D002 reproduced.** The 2,732-line plugin pair differs only at lines 2,723–2,724: same
+  compressed lengths and hashes, retail returns zero and local restores 20,000 bytes. Keep
+  the unequal result. Separately, `diff_lzss` reports 42 corrupt-stream differences outside
+  its main mismatch count. The task and edit-item pairs matched 92 and 307 lines; the latter
+  actually created its manager. All six UI and Debug pairs matched.
+- `diff_ks_window . 500` timed out at 180 seconds. A separate five-scenario private desktop
+  control produced 953 checks and zero mismatches; it does not close the 500-scenario case.
+  Previous activation races are documented in MODLOG. No foreground interaction is required.
+- `diff_krs` originally exited zero at 211,546 checks with `no Resource::resourceSystem`.
+  Both KernelResources DLLs import the Resource constructor from **normal-name** KernelResource.
+  The repaired probe resolves that owner and fails on a missing symbol. `JFP0-KRS`
+  (`20270101T160331947923Z`, repeated in the DX9 supplement) recorded 1,000 generated TGA
+  attempts, 888 loaded and 219,530 checks with no mismatches. Scaling still returns null.
+- `diff_r2d` rejected all 2,000 sprite files. `diff_kr_system` compared 79,773 results without
+  active worker coverage. `diff_ks_filesub` read 2,964 archive entries and 107,469,230 bytes
+  per side. `diff_rs_u6` used 400 files both with a working LZSS round trip and without the
+  registry; `u6b` found 360 real and 240 generated descriptions. These are corpus-dependent.
+- NaN payload differences are reported separately for KernelStandard math2 and four Render3DCore
+  cases in the ledger. Keep their precision exclusions explicit. The 305-line golden output
+  is a local reference, not an x64 result. No controlled game runs were performed.
+
+JFP0 establishes the denominator and reproducible controls, not Win32 qualification.
+Start JFP1 with the environment-sensitive write, private report writers, loader ownership
+and positive-path gaps. The open findings are not a reason to weaken the comparison.

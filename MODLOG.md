@@ -4704,3 +4704,13 @@ These runs do not isolate a particular DLL or implicate the new server library.
   unpatched 61388 in [English](notes/taddaemon/kit/Architecture.en.md) and
   [Russian](notes/taddaemon/kit/Architecture.ru.md). Distinguish the earlier
   Driver runs from the FP6.1 component measurements.
+
+## Jet Functional Parity — JFP0 (2027-01-01)
+
+- [Reference set, isolated Win32 build and evidence rules](notes/JFP.md).
+  Pinned 46 archive members and the 19 function maps, reconciled 168 probe programs
+  and recorded 179 initial cases. Keep the VC80 control separate from the initial
+  failures, the UId environment dependency, the LZSS difference and the window timeout.
+- `diff_krs` now checks the normal-name Resource owner used by both modules.
+  It no longer silently skips BitmapResource: 888 of 1,000 generated TGAs loaded,
+  219,530 total checks, zero mismatches. No Jet implementation changes.
