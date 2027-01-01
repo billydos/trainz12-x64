@@ -142,3 +142,35 @@ an exhausted hotkey chain without a marker, and retain the Cluster title pointer
 The isolated retail `diff_ui_font --orig-prefix` call to `GetH(2,"AB",1,1000)` exceeded seven
 seconds; keep it out of unattended comparisons. Shallow font copies, shared profile history
 and the stale exported sprite pointer after final release (`0x24153`) remain lifetime hazards.
+
+## JFP4.8
+
+`jfp47`, `20270101T202231578737Z`: all 26 UI and Debug programs plus
+standalone font. D050: the ordinary-name comparison only substituted the
+pair on retail dependencies. Trying the reverse exposed nine `c0000142`
+starts in twelve attempts. All six inherited EXEs lacked the documented
+VC80 import and manifest. Relinked just these probes with `@crt.rsp`;
+retained the same 19 audited DLL/map hashes. `jfp_run.py` now runs the
+original and `local-deps` cases: retail pair on rebuilt dependencies vs
+the entirely rebuilt tree. `20270101T202603748440Z`: 12 nonempty equal
+comparisons, 24 processes, no renamed originals. Not a game or GPU check.
+
+- Context callbacks 2 → 3 and one observer on restore; removed with task.
+  Fixed paging 3, 6, 9, 12 then stationary. Region paint matched 628 calls
+  and values plus 38,400 pixels. Real scrollers, trees and drop-downs.
+  Keep the [failed mixed control and wall-time difference](#game-checks-and-limitations)
+  separate (D059/60). No new briefing or HUD screenshot.
+- `6350` extracted nested red and half-alpha green into the real color list.
+  `2f80/3750` rendered changed, clipped pixels for text and repeated glyphs
+  on grid, strip, Arial and Courier New. CP1251, cache rebuild, 14 tag cases,
+  OSD 512×512 and 35 measurements passed. Not an installed localized game.
+- D051–54 and D057 retain the guards above. Local only: count 1 for AB,
+  width 14 at `80 db` hex (`33e58` sign-extends) and two restores without
+  marker (`48ca4`). No repeat of the retail timeout. `7c07` unlinks and
+  `7c09` reloads the title cleared by unlink; the saved pointer is static
+  evidence, not an unsafe stock call. Same limit for malformed sheets,
+  formatting overflow and independently freeing shallow copies (D058).
+- [Debug](Debug.md#win32-fixture) repeated 333 interface checks, six console
+  checksums, recorder observer changes, release and reload. Thirteen texture
+  quads CRC `c5305df3`. `16ba` uses the pre-release count. Neither the stale
+  DebugControl nor sprite address was dereferenced after release (D055/56).

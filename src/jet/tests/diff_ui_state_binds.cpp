@@ -64,7 +64,7 @@ Action* Register(StateStorage& state, int& destroyed)
     return action;
 }
 
-void Exercise(HMODULE module)
+void Exercise(HMODULE module, bool localOnly = false)
 {
     auto construct = Proc<void(__thiscall*)(void*, const PString&)>(module, "??0State@UI@Jet@@QAE@ABVPString@2@@Z");
     auto destroy = Proc<void(__thiscall*)(void*)>(module, "??1State@UI@Jet@@MAE@XZ");
@@ -157,6 +157,13 @@ void Exercise(HMODULE module)
     Require(events.count == 1 && events.root.next == base && events.root.prev == base, "restored event list");
     unbindEvent(&state, event, modifiers);
     Require(!events.count && draw->refs == 3, "event releases ownership");
+    if (localOnly) {
+        // Retail follows a null link without a save marker.
+        restore(&state, key, modifiers);
+        Require(keys.count == 1 && !press(), "missing marker removes only matching key");
+        restore(&state, key, modifiers);
+        Require(keys.count == 1, "exhausted restore leaves unrelated key");
+    }
 
     use(&state, nullptr);
     destroy(&overlay);
@@ -174,7 +181,7 @@ int main()
     auto local = LoadLibraryA("InterfaceSystem_7c.dll");
     Require(retail && local && retail != local, "load both UI modules");
     Exercise(retail);
-    Exercise(local);
+    Exercise(local, true);
     FreeLibrary(local);
     FreeLibrary(retail);
     std::puts("UI State bindings passed");

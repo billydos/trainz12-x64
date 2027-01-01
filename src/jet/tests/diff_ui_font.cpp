@@ -301,6 +301,27 @@ void Print(Trace& t, Font* f)
     constexpr char text[] = "AB CDE FG HIJKL\\nMW XY Z";
     print(f, &dest, &box, &clip, nullptr, 1, 3, text, sizeof text - 2);
     verify("wrapped escaped Print");
+
+    // Feed the real extracted list to both glyph paths, including a clipped prefix.
+    unsigned info = 0;
+    Get<Method<void*>>(t.dll, "??0FontInformation@Jet@@QAE@XZ")(&info);
+    auto extract = Get<Cdecl<void, Jet::String*>>(t.dll, "?ExtractTags@FontInformation@Jet@@QAAXAAVString@2@@Z");
+    Jet::String tagged("<color:00ff0000>AA<color:8000ff00>BB</color>CC</color>DD");
+    extract(&info, &tagged);
+    CHECK(info && !std::strcmp(tagged, "AABBCCDD"));
+    for (bool same : {false, true}) {
+        auto draw = [&](const void* colors) {
+            dest.Clear(background);
+            if (same) repeat(f, &dest, &box, &clip, colors, 5, 'A', 8);
+            else print(f, &dest, &box, &clip, colors, 5, 0, tagged, 8);
+        };
+        draw(nullptr);
+        std::vector<unsigned> plain(pixels.value, pixels.value + width * height);
+        draw(&info);
+        CHECK(!std::equal(plain.begin(), plain.end(), pixels.value));
+        verify(same ? "colored repeats" : "nested glyph colors");
+    }
+    Get<Method<void>>(t.dll, "??1FontInformation@Jet@@QAE@XZ")(&info);
 }
 
 enum Source { Arial, Mono, Grid, Strip };

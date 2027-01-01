@@ -97,6 +97,13 @@ void Font(HMODULE dll, Result& result)
         for (unsigned count : {0u, 1u, 3u, 5u, ~0u})
             result.measurements.push_back(width(&font, text, count));
     result.measurements.push_back(width(&font, nullptr, 3));
+    if (dll == GetModuleHandleA("InterfaceSystem_7c.dll")) {
+        // Stock sign-extends the index and reads before the object for these bytes.
+        auto copy = font;
+        copy.widths[0x80] = 5;
+        copy.widths[0xdb] = 9;
+        CHECK(width(&copy, "\x80\xdb", 2) == 14);
+    }
 }
 
 void RecordColor(Result& out, const Color& c)

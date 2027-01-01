@@ -171,3 +171,18 @@ IDX.keys	InputDirectX	0x5000	virtual	direct	InputDirectX.cpp:DirectXKeyboard::Up
 IDX.mouse	InputDirectX	0x5c50	virtual	direct	InputDirectX.cpp:DirectXMouse::Update	InputDevice slot 14	high	local	5f6c range, 5f8a time, 5fa6 stride
 IDX.stick	InputDirectX	0x3ad0	virtual	direct	InputDirectX.cpp:DirectXJoystick::Update	InputDevice slot 14	high	local	3d5a recovery, 3ed2 buffered history, 3f09 idle POV
 IDX.stick	InputDirectX	0x3a50	private	direct	InputDirectX.cpp:AcquireDevice	Joystick polling	high	local	Retry and flags
+UI.pair	DebugInterface	0x1170	export	direct	DebugInterface.cpp:DebugAccess	DLL reload	high	local	1180 teardown
+UI.pair	DebugSupport	0x2960	export	direct	DebugTextureView.cpp:DebugTextureView	Layer and texture release	high	local	2a10 teardown
+UI.debug	DebugSupport	0x16b0	export	direct	DebugControl.cpp:DestroyDebugControl	Final modifier release	high	local	16ba count checked before release
+UI.desktop	InterfaceSystem	0xfba0	virtual	direct	NormalState.cpp:UpdateAutomatic	Desktop update	high	local	Held track
+UI.desktop	InterfaceSystem	0x451c0	virtual	direct	Slider.cpp:LDown	Fixed updates	high	local	Page step
+UI.desktop	InterfaceSystem	0x3d1b0	virtual	direct	RegionPaint.cpp:Paint	Clipped children	high	local	CPU bitmap
+UI.font	InterfaceResources	0x6350	export	direct	FontTags.cpp:ExtractTags	FontInformation	high	local	Colors passed to slots 4 and 10
+UI.font	InterfaceResources	0x2f80	virtual	direct	FontPrint.cpp:Print	Counted text	high	local	3750 repeats
+UI.font	InterfaceResources	0x4690	export	direct	FontLayout.cpp:CalcWidths	GetH 4270	high	local	Truncated count
+UI.font	InterfaceResources	0x4fc0	virtual	direct	FontFx.cpp:FontFxBitmap::Init	Atlas bounds	high	local	Valid strips only
+UI.font	InterfaceResources	0x26b0	export	direct	Font.cpp:Font	Copy ownership	high	local	29f0 destruction
+UI.osd	InterfaceSystem	0x33e10	export	direct	OSDFont.cpp:GetWidth	Overlay measurements	high	local	33e58 signed index
+UI.keys	InterfaceSystem	0x48c50	export	direct	StateBinds.cpp:RestoreKey	Callback registry	high	local	48ca4 marker
+UI.title	InterfaceSystem	0x7be0	virtual	direct	Row.cpp:SetTitle	Cluster caption	high	local	7c09 reload after unlink
+UI.sprite	InterfaceSystem	0x24110	export	direct	Sprite.cpp:SharedInstance	Final release	high	local	24153 dangling data

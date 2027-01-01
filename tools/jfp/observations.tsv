@@ -180,3 +180,20 @@ IS.bind	unknown axis with speed	Both implementations	static	-	Invalid id ff	Unsa
 IS.notify	remove during repeat	Ordinary two graphs	differential	-	Five frames, STOP and nested changes	Trace including destruction	3 3 3 2 1 remaining raw observers	PASS	JFP4.7	notes/InputDirectX.md#jfp47 jfp_observe	-
 IW.events	window messages	Hooked Windows APIs	differential	diff_iw32	Capture and focus transitions	Matched calls	292176 checks matched	PASS	JFP4.7	notes/InputDirectX.md#jfp47	-
 IDX.stick	hardware acquisition	No physical input	game	-	Real device	Driver updates	No device accessed	UNTESTED	JFP4.7	notes/InputDirectX.md#jfp47	-
+UI.pair	ordinary matrix	EXEs without forced VC80 import	independence	-	12 processes	Start with rebuilt dependencies	Nine c0000142 including all six local sides	FAIL	JFP4.8-BEFORE	notes/Interface.md#jfp48	D050
+UI.pair	ordinary matrix	Relinked VC80	independence	-	Six pairs on each graph	Nonempty paired logs	All twelve comparisons equal	PASS	JFP4.8	notes/Interface.md#jfp48	D050
+UI.pair	ownership	Debug both graphs	differential	diff_debug_texture	Copies, expiry, removal, layout	Quad vertices	13 draws CRC c5305df3	PASS	JFP4.8	notes/Interface.md#jfp48	-
+UI.pair	reload	Debug both graphs	differential	diff_debug_interface	Reference and aliases	Detach and reattach	333 checks each side	PASS	JFP4.8	notes/Interface.md#jfp48	-
+UI.desktop	second context	Two graphs	differential	diff_ui_desktop	Detach and restore old extension	Calls 2 then 3, one observer	Matched then task removed	PASS	JFP4.8	notes/Interface.md#jfp48	-
+UI.desktop	clipping	CPU bitmap	differential	diff_ui_region_paint	Dispatch and output	Matching bytes	628 trace values and 38400 pixels	PASS	JFP4.8	notes/Interface.md#jfp48	-
+UI.font	tags to pixels	Grid strip and two GDI fonts	differential	diff_ui_font	Nonempty changed pixels within clip	Colored not plain	Matched nested and repeated draws	PASS	JFP4.8	notes/Interface.md#jfp48	-
+UI.font	truncated prefix	Standalone local	differential	diff_ui_font	AB count one	Single height	Local passed, historical stock timeout isolated	PARTIAL	JFP4.8	notes/Interface.md#jfp48	D051
+UI.osd	high byte bounds	Local measurement	differential	diff_ui_osd	80 and db hex	5 plus 9	14; no unsafe stock read	PARTIAL	JFP4.8	notes/Interface.md#jfp48	D052
+UI.keys	missing marker	Local state	differential	diff_ui_state_binds	Repeat restore	One unrelated key	Retained	PARTIAL	JFP4.8	notes/Interface.md#jfp48	D053
+UI.title	Cluster unlink	Win32	static	diff_ui_groups	Unlink clears title	Caption retained	Local uses saved pointer, stock reloads cleared field	PARTIAL	JFP4.8	notes/Interface.md#jfp48	D054
+UI.debug	final release	Two graphs	differential	diff_debug_support	Host detach	Retained address only	Both keep stale pointer	PASS	JFP4.8	notes/Interface.md#jfp48	D055
+UI.sprite	final share	Paired	differential	diff_ui_sprite	No layers or refs	Export retains address	Matched without reuse	PASS	JFP4.8	notes/Interface.md#jfp48	D056
+UI.font	bounded sheet and formatting	Win32	static	-	Unsafe limits	Keep bounds	No stock overrun test	PARTIAL	JFP4.8	notes/Interface.md#jfp48	D057
+UI.font	copy lifetime	Win32	static	-	Aliased fields	No independent teardown	Single-owner controls only	PARTIAL	JFP4.8	notes/Interface.md#jfp48	D058
+UI.desktop	QuickDrive	ui-reference01	game	-	Old mixed stack	Successful load	Failed mixed control, causality unknown	FAIL	JFP4.8-HISTORY	notes/Interface.md#game-checks-and-limitations	D059
+UI.desktop	briefing paging	Two NullRender graphs	differential	diff_ui_desktop	Three held updates and release	3 6 9 12 then hold	Matched; game callback count unknown	PARTIAL	JFP4.8	notes/Interface.md#jfp48	D060

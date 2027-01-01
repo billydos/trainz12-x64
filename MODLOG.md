@@ -4819,3 +4819,10 @@ These runs do not isolate a particular DLL or implicate the new server library.
   packet times, separate mouse and absolute joystick history); bounded long
   record walks. Verified software acquisition, effects, real mapping files,
   observer removal, hooked focus and desktop shutdown. No physical input.
+
+## Jet Functional Parity — JFP4.8 interface and debug (2027-01-02)
+
+- [UI and Debug](notes/Interface.md#jfp48): added the reciprocal dependency
+  matrix (D050), checked nested colors through actual rendered glyphs, OSD
+  indexing and key exhaustion. Twelve ordinary-name comparisons matched.
+  Historical mixed game failure and briefing timing remain separate.
