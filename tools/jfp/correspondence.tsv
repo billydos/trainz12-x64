@@ -151,3 +151,9 @@ RE.fly	Render3DExtension	0x3980	export	direct	FlyThrough.cpp:SetSpeed	Current pa
 RE.fly	Render3DExtension	0x36d0	export	direct	FlyThrough.cpp:FlyThrough	Path copy	high	local	3db0 destroys shared paths
 RE.haze	Render3DExtension	0x6b70	private	inline	HazeCache.cpp:170 SetScaleTime	SetOffsetScaling and SetScaleTime	high	local	6bcc to 6cf5 skips output
 RE.decal	Render3DExtension	0x1380	export	direct	Decal.cpp:Decal	Geometry lifecycle	medium	local	14f0 destructor
+DX.reset	RenderDirectX9	0x5870	virtual	direct	DisplayFrame.cpp:Reset	Display +260	high	local	5955 device reset then 5963 rebuild
+DX.mode	RenderDirectX9	0xac00	virtual	direct	DisplayModes.cpp:formats	Display slot 149	high	local	14dfc display table
+GL.mode	RenderOpenGL	0xb510	virtual	direct	DisplayModes.cpp:SetVideoFormat	Display +25c	high	local	b549 stencil, b590 and b5aa effective bits
+GL.mode	RenderOpenGL	0xb5c0	virtual	direct	DisplayModes.cpp:SampleCount	Display +8c	high	local	b5c5 GL_SAMPLES
+GL.mode	RenderSystem	0x1f1c0	virtual	direct	DisplaySelection.cpp:RsSelectVideoFormat	WGL selector	high	local	1f2ea sample limit
+GL.target	RenderOpenGL	0xc550	export	direct	DisplayTextureOpenGL.cpp:CreateRenderContext	Offscreen target	high	local	cc10 context getter

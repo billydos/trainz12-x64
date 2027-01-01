@@ -13,6 +13,8 @@ static bool CheckVertexPrograms(Jet::Display* display)
     enabled = true;
     const bool hasNV = GL::IsSupported("GL_NV_vertex_program");
     const bool hasARB = GL::IsSupported("GL_ARB_vertex_program");
+    std::printf("Native vertex activation: NV=%s ARB=%s\n", hasNV ? "available" : "skipped",
+                hasARB ? "available" : "skipped");
     Options options;
     ok &= VCall<bool>(display, 0x27c, &options) == (hasNV || hasARB);
     if (hasNV || hasARB) ok &= selected == PString(hasNV ? "NVidia" : "ARB");

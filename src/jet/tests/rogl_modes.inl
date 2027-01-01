@@ -3,7 +3,7 @@
 
 #include <jet/Window.h>
 
-static bool CheckModes(Jet::Display* display)
+static bool CheckModes(Jet::Display* display, unsigned requestedSamples)
 {
     const HDC dc = wglGetCurrentDC();
     const HGLRC rc = wglGetCurrentContext();
@@ -33,7 +33,10 @@ static bool CheckModes(Jet::Display* display)
     auto& selector = GL::Field<ReferenceCount*>(display, 0x288);
     const bool ok = [&] {
         Options options;
-        options.ProcessRaw("-HideWindow -multiSample=0 -AllowSoftwareRender=1");
+        char settingsLine[96];
+        std::snprintf(settingsLine, sizeof settingsLine, "-HideWindow -multiSample=%u -AllowSoftwareRender=1",
+                      requestedSamples);
+        options.ProcessRaw(settingsLine);
         if (!VCall<bool>(iface.get(), 0x30, &options) || !VCall<bool>(display, 0x244, &options) ||
             !selector || window.GetVisible() || modes.IsEmpty()) return false;
         const auto desktop = GL::Field<GL::VideoMode>(display, 0x24c);
@@ -65,7 +68,8 @@ static bool CheckModes(Jet::Display* display)
         if (VCall<bool>(iface.get(), 0x40, &formats, false, false) || !formats.IsEmpty()) return false;
         GL::Field<bool>(display, 0xf04) = GL::Field<bool>(display, 0xf05) = true;
         GL::VideoFormat format{};
-        if (!VCall<bool>(display, 0x248, &options, &format) || formats.IsEmpty() || !format.id || format.samples ||
+        if (!VCall<bool>(display, 0x248, &options, &format) || formats.IsEmpty() || !format.id ||
+            format.samples > requestedSamples ||
             format.colorBits < 16 || wglGetCurrentContext() != rc || wglGetCurrentDC() != dc) return false;
         bool listed = false;
         for (unsigned i = 0; i < formats.Count(); ++i)
@@ -85,6 +89,10 @@ static bool CheckModes(Jet::Display* display)
             GLint stencil, samples;
             glGetIntegerv(GL_STENCIL_BITS, &stencil);
             glGetIntegerv(0x80a9, &samples);
+            std::printf("WGL request=%u format=%u samples=%u/%d stencil=%u/%d pass=%d\n",
+                        requestedSamples, format.id, format.samples, samples, format.stencilBits, stencil, pass);
+            if (static_cast<unsigned>(samples) != format.samples || static_cast<unsigned>(stencil) != format.stencilBits)
+                return false;
             if (GL::Field<int>(display, 0x4c) != stencil || VCall<int>(display, 0x8c) != samples ||
                 VCall<bool>(display, 0x10, 5u)) return false;
             const auto current = wglGetCurrentContext();

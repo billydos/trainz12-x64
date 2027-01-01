@@ -4800,3 +4800,9 @@ These runs do not isolate a particular DLL or implicate the new server library.
   added ordinary-name playback, skin and haze pairs and strengthened four paired
   probes. D033–42 distinguish local bounds and lifetime guards from stock quirks.
   No DLL change, codec playback, GPU shadow comparison or game run.
+
+## Jet Functional Parity — JFP4.5 display drivers (2027-01-02)
+
+- [Hidden graphics controls](notes/JFP.md#jfp45): repeat HAL transfers after
+  windowed reset, verify selected vs effective WGL samples and stencil across
+  recreation, report unsupported native paths separately. No fullscreen switch.

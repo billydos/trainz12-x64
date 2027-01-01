@@ -131,9 +131,12 @@ int main()
         D3DCREATE_SOFTWARE_VERTEXPROCESSING, &params, &device) : E_FAIL;
     const bool texture = SUCCEEDED(status) && Exercise(api, device, false);
     const bool cube = SUCCEEDED(status) && Exercise(api, device, true);
+    const HRESULT reset = cube ? device->Reset(&params) : E_FAIL;
+    const bool restored = SUCCEEDED(reset) && Exercise(api, device, false) && Exercise(api, device, true);
     const auto refs = device ? device->Release() : 0;
     if (api) api->Release();
     DestroyWindow(window);
     std::printf("D3D9 device=%08lx 2D=%d cube=%d outstanding device refs=%lu\n", status, texture, cube, refs);
-    return texture && cube && !refs && !GetModuleHandleA("RenderDirectX9_7c_orig.dll") ? 0 : 1;
+    std::printf("D3D9 windowed reset=%08lx restored=%d\n", reset, restored);
+    return restored && !refs && !GetModuleHandleA("RenderDirectX9_7c_orig.dll") ? 0 : 1;
 }

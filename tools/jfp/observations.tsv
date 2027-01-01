@@ -150,3 +150,11 @@ RE.haze	empty track	Guarded retail helper and local public	differential	-	Initia
 RE.haze	keys and detach	Ordinary names	independence	-	Duplicates, wrap and texture release	Detached scroll stops, no owner leak	2.5 and zero final delta	PASS	JFP4.4	notes/jfp/Foundation.md jfp_haze	-
 RE.decal	geometry	Paired two dependency orders	differential	diff_r3de_decals	Geometry bytes	Exact	876 bytes matched	PASS	JFP4.4	notes/jfp/Foundation.md	-
 RE.haze	Elevated	Not launched	game	-	Module loaded	Actual calls	No game evidence	UNTESTED	JFP4.4	notes/jfp/Foundation.md	-
+DX.mode	screen parameters	Paired simulated adapter	differential	diff_rdx9_modes	Windowed, exclusive, rejection and reset	Trace parity	98 scenarios matched	PASS	JFP4.5	notes/JFP.md#jfp45	-
+DX.reset	device loss and recovery	Paired simulated COM	differential	diff_rdx9_frame	Frame transitions and calls	Trace parity	251 cases, 1119 calls	PASS	JFP4.5	notes/JFP.md#jfp45	-
+DX.reset	windowed reset	Real HAL	independence	rdx9_texture_smoke	2D and cube readback before and after	No remaining refs	Reset 0, restored 1, refs 0	PASS	JFP4.5	notes/JFP.md#jfp45	-
+GL.mode	settings pair	Real WGL, both selectors	differential	rogl_texture_smoke	Requested vs selected vs current	Bounded samples and matching stencil	0 and 4, stencil 8, two recreations each	PASS	JFP4.5	notes/JFP.md#jfp45	-
+GL.target	offscreen	Real WGL	independence	rogl_texture_smoke	Direct, pooled, depth, conversion	Main restored	All five true; shared worker passed	PASS	JFP4.5	notes/JFP.md#jfp45	-
+GL.target	native NV activation	WGL	independence	rogl_texture_smoke	Extension required	Conditional	Unavailable; ARB ran	BLOCKED	JFP4.5	notes/JFP.md#jfp45	-
+GL.mode	Driver distant lighting and image settings	Game not launched	game	-	Matched camera and cache	Frame sequence	Not sampled	UNTESTED	JFP4.5	notes/JFP.md#jfp45	-
+DX.mode	exclusive and physical loss	Hidden windows	independence	-	Desktop safety	No live mode switch	Not induced	UNTESTED	JFP4.5	notes/JFP.md#jfp45	-

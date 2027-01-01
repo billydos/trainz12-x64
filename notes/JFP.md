@@ -367,3 +367,25 @@ Stop on errors. `annotate` uses verified CRT roots, reviewed entries and teardow
 candidates, not unassigned jumps. `export` reopens the saved project read-only with
 analysis disabled. Repeat only the last command to refresh source links from regenerated
 JFP1 tables without invoking Ghidra. Do not mix artifacts from different runs.
+
+## JFP4.5
+
+`jfp43b`, run `20270101T200428424564Z`. The hash gate refused an incidental
+DX9 relink before launch. The replacement was isolated; the original audited
+DLL and same-link map were restored by SHA-256 from `jfpfix`. No engine edits.
+All 17 `diff_rdx9_*` modes matched, including reverse/all formats and autogen.
+These include simulated loss, 98 mode cases, 8 device setups and 251 frame
+cases, not physical monitor changes. Registration checked 155/161/161 slots.
+
+- Hidden HAL reset succeeded between two full 2D and cube passes; zero final
+  device references. This is a real device reset, not induced loss.
+- WGL: 764 modes, 100 formats, IDs 2/44 for requests 0/4. Both recreations
+  per request matched actual GL samples and eight stencil bits. Shared worker,
+  direct and pooled PBuffer, depth, conversion, restoration and readback passed.
+  320/1,920/24 pixels, zero errors. ARB activated; NV unavailable. Both CgFX
+  paths passed. GL is compiled into the probe, not the retail display DLL.
+- Both smoke logs matched byte for byte with retail RenderSystem substituted
+  (`jfp4/driver`), including its selector. Exclusive fullscreen and physical
+  loss were not forced. Driver camera, distant lighting, fog and image quality
+  require the isolated JFP5 game pair; [earlier observations](RenderOpenGL.md)
+  are not fresh captures.

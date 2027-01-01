@@ -570,7 +570,7 @@ static bool CheckStaticDraw()
     type->ReleaseReference();
     const bool device = CheckDevice(display);
     const bool managers = CheckBufferManagers(display);
-    const bool modes = CheckModes(display);
+    const bool modes = CheckModes(display, 0) && CheckModes(display, 4);
     const bool worker = CheckWorker(display);
     const bool transforms = CheckTransforms(display);
     std::printf("device=%d immediate=%d buffers=%d modes=%d worker=%d transforms=%d\n",
