@@ -8,16 +8,14 @@
 #include <jet/Geometry.h>
 #include <jet/GfxLanguage.h>
 #include <jet/KernelStandard.h>
+#include <jet/Render3DCoreCamera.h>
 #include <jet/RenderSystem.h>
 #include <jet/Texture.h>
 #include <jet/VCall.h>
 #include <jet/WaterManagerConfig.h>
 #include <jet/WaterTextureAnimation.h>
 
-#include <windows.h>
-
 #include <cmath>
-#include <cstring>
 
 namespace Jet {
 
@@ -33,13 +31,6 @@ GeometryChunk* WsCreateOceanGeometryChunk(const WaterOceanMaterial& material, un
 
 namespace {
 
-template <class R, class... A>
-R MC(const void* obj, unsigned offset, A... args)
-{
-    using F = R(__cdecl*)(const void*, A...);
-    return (*reinterpret_cast<F* const*>(obj))[offset / sizeof(void*)](obj, args...);
-}
-
 void AddTexture(Texture* texture)
 {
     if (texture) texture->AddReference();
@@ -52,15 +43,6 @@ Material::Result Code(int code) { return Material::Result(code); }
 
 // 0x1002f854: the display frame RenderChunk last ran the interpolation for (Ocean only)
 unsigned int lastLerpFrame = 0xffffffffu;
-
-const Matrix4* CameraViewTransform(const void* camera)
-{
-    using F = const Matrix4*(__cdecl*)(const void*);
-    HMODULE module = GetModuleHandleA("Render3DCore_7c.dll");
-    if (!module) return nullptr;
-    F fn = reinterpret_cast<F>(GetProcAddress(module, "?GetViewTransform@Camera@Jet@@QBAABVMatrix4@2@XZ"));
-    return fn ? fn(camera) : nullptr;
-}
 
 }  // namespace
 
@@ -141,15 +123,15 @@ void WaterOceanMaterial::Activate(int detail)
 }
 
 // 0x10014120
-void WaterOceanMaterial::Bind(Display* display, ViewPort* view, unsigned int pass)
+void WaterOceanMaterial::Bind(Display* display, ViewPort*, unsigned int pass)
 {
-    if (pass == 0) VCall<void>(display, 0xc8, view);
+    if (pass == 0) SetDisplayState(display);
 }
 
 // 0x10005850
-void WaterOceanMaterial::Unbind(Display* display, ViewPort* view, unsigned int pass)
+void WaterOceanMaterial::Unbind(Display* display, ViewPort*, unsigned int pass)
 {
-    if (pass == 0) VCall<void>(display, 0xcc, view);
+    if (pass == 0) ClearDisplayState(display);
 }
 
 void WaterOceanMaterial::CacheChunk(Display*, ViewPort*, GeometryChunk*, const DisplayLightPtrList*,
@@ -299,13 +281,11 @@ void WaterOceanMaterial::InitInstance(WaterOceanMaterial& instance) const
 
 // 0x10014830
 void WaterOceanMaterial::RenderChunk(Display* display, ViewPort* view, GeometryChunk* chunk,
-                                             const DisplayLightPtrList* lights, const Matrix4* modelView,
-                                             int pass) const
+                                     const DisplayLightPtrList*, const Matrix4* modelView, int) const
 {
-    const auto* const self = const_cast<WaterOceanMaterial*>(this);
     const unsigned frame = *reinterpret_cast<const unsigned*>(reinterpret_cast<const unsigned char*>(display) + 0x3c);
     if (frame != lastLerpFrame) {
-        if (self->textureAnimation && self->enableTextureInterpolation) self->CalculateLerpTexture(display);
+        if (textureAnimation && enableTextureInterpolation) CalculateLerpTexture(display);
         lastLerpFrame = frame;
     }
     display->SetCullMode((flags & 1) ? static_cast<DCull>(0) : static_cast<DCull>(1));
@@ -319,16 +299,15 @@ void WaterOceanMaterial::RenderChunk(Display* display, ViewPort* view, GeometryC
             VCall<void>(renderTarget, 0x20, 0);
         }
     }
-    const VertexProgram* const program = VCall<const VertexProgram*>(chunk, 0xf0, 0);
+    const VertexProgram* const program = chunk->GetVertexProgram(0);
     VCall<void>(display, 0x54, modelView);
-    Camera* const camera = *reinterpret_cast<Camera* const*>(reinterpret_cast<unsigned char*>(view) + 0x20);
-    SetupVertexProgramConstants(display, camera, modelView);
+    SetupVertexProgramConstants(display, view->GetCamera(), modelView);
     if (combiner) VCall<void>(combiner, 0x14);
     if (vertexProgram) {
         VCall<void>(vertexProgram, 0x4c);
         VCall<void>(vertexProgram, 0x3c, 1);
     }
-    VCall<void>(chunk, 0x38, display, view, program, 1, 0);
+    chunk->RenderGeometry(display, view, program, true, 0);
     for (int i = 3; i >= 0; --i) VCall<void>(display, 0x12c, i);
     if (combiner) VCall<void>(combiner, 0x18);
     if (vertexProgram) VCall<void>(vertexProgram, 0x18);
@@ -381,50 +360,8 @@ void WaterOceanMaterial::RenderSquare(Display* display) const
 // 0x100149e0
 void WaterOceanMaterial::SetupVertexProgramConstants(Display*, Camera* camera, const Matrix4* modelView) const
 {
-    const float* const basisSource = reinterpret_cast<const float*>(reinterpret_cast<const unsigned char*>(camera) + 0x238);
-    Matrix4 basis = Matrix4{};
-    basis.m[0] = basisSource[0];
-    basis.m[1] = basisSource[1];
-    basis.m[2] = basisSource[2];
-    basis.m[4] = basisSource[3];
-    basis.m[5] = basisSource[4];
-    basis.m[6] = basisSource[5];
-    basis.m[8] = basisSource[6];
-    basis.m[9] = basisSource[7];
-    basis.m[10] = basisSource[8];
-    basis.m[15] = 1.0f;
-
-    // the original's basis flip: x -> -x, z -> -y (the m6/m9 pair is not a diagonal, as in the binary)
-    Matrix4 flip = Matrix4{};
-    flip.m[0] = -1.0f;
-    flip.m[6] = -1.0f;
-    flip.m[9] = 1.0f;
-    flip.m[15] = 1.0f;
-
-    Matrix4 product = flip;
-    WsMultiplyMatrix(product, basis, flip);
-
-    Matrix4 view = *modelView;
-    view.m[12] = view.m[13] = view.m[14] = 0.0f;
-    view.m[15] = 1.0f;
-    Matrix4 reverse = product;
-    WsMultiplyMatrix(reverse, view, product);
-    reverse.Invert();
-    reverse.m[3] = reverse.m[7] = reverse.m[11] = 0.0f;
-
-    Matrix4 identity = Matrix4{};
-    identity.m[0] = identity.m[5] = identity.m[10] = identity.m[15] = 1.0f;
-    // the original copies from [esp+0x12c] to [esp+0x16c]: its first float stays uninitialised stack.
-    // We leave it zero; it reaches only the first vector of the 0x2b upload (the test normalises that vector).
-    Matrix4 shifted = Matrix4{};
-    for (int i = 1; i < 16; ++i) shifted.m[i] = product.m[i];
-    Matrix4 shiftedProduct = identity;
-    WsMultiplyMatrix(shiftedProduct, identity, shifted);
-    Matrix4 second = shiftedProduct;
-    WsMultiplyMatrix(second, *modelView, shiftedProduct);
-    Matrix4 transposed = Matrix4{};
-    for (int row = 0; row < 4; ++row)
-        for (int col = 0; col < 4; ++col) transposed.m[row * 4 + col] = second.m[col * 4 + row];
+    Matrix4 reverse, transposed;
+    WsWaterMatrices(camera->GetCachedOrientation(), *modelView, reverse, transposed);
 
     if (vertexProgram) {
         VCall<void>(vertexProgram, 0x64, 0x14, reverse.m, 3);

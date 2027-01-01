@@ -5,20 +5,9 @@
 
 static_assert(sizeof(void*) == 4);
 
-// The material receives this in ECX, unlike the cdecl display boundary.
-static void __fastcall State(void* self, void*, void* display)
-{
-    Log("state %s %s", Role(self).c_str(), Role(display).c_str());
-}
-
 static void __fastcall Setup(void* self, void*, void* display, void* camera, void* matrix)
 {
     Log("setup %s %s %s %s", Role(self).c_str(), Role(display).c_str(), Role(camera).c_str(), Role(matrix).c_str());
-}
-
-static void __fastcall Clear(void* self, void*, void* display)
-{
-    Log("clear %s %s", Role(self).c_str(), Role(display).c_str());
 }
 
 static void Lighting(void* self, void* display, void* view, void* chunk, void* program,

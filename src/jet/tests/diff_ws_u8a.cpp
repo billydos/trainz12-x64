@@ -1121,27 +1121,6 @@ static void InitCamera(unsigned char camera[0x260])
     std::memcpy(camera + 0x238, basis, sizeof basis);
 }
 
-static std::string NormalizeLog(const std::string& line)
-{
-    // The 0x2b upload starts at the original's shifted local copy (0x100064b4: [esp+0x12c] -> [esp+0x16c]),
-    // whose first float is uninitialised stack; its whole column 0 depends on it. Our copy leaves it zero,
-    // so ignore the first vector (four floats) of that upload.
-    static const char prefix[] = "setlocals vp 43 3 ";
-    if (line.compare(0, sizeof prefix - 1, prefix) != 0) return line;
-    std::string out = line;
-    const size_t start = sizeof prefix - 1;
-    size_t end = start;
-    for (int i = 0; i < 4 && end < out.size(); ++i) {
-        end = out.find(' ', end + 1);
-        if (end == std::string::npos) {
-            end = out.size();
-            break;
-        }
-    }
-    out.replace(start, end - start, "stale");
-    return out;
-}
-
 static void CompareLog(const char* what, int sideA, int sideB)
 {
     const size_t n = (std::min)(g_log[sideA].size(), g_log[sideB].size());
@@ -1149,8 +1128,8 @@ static void CompareLog(const char* what, int sideA, int sideB)
     Check(sameSize, what);
     int shown = 0;
     for (size_t i = 0; i < n; ++i) {
-        const std::string a = NormalizeLog(g_log[sideA][i]);
-        const std::string b = NormalizeLog(g_log[sideB][i]);
+        const auto& a = g_log[sideA][i];
+        const auto& b = g_log[sideB][i];
         if (a != b && shown++ < 8) {
             std::printf("  %s #%u\n    ours: %s\n    orig: %s\n", what, static_cast<unsigned>(i), a.c_str(),
                         b.c_str());
@@ -1370,6 +1349,56 @@ static void CheckWaterDraws(void* objects[2], bool wave)
     CompareLog(wave ? "FresWave passes" : "OneTex state, light and matrix order", 0, 1);
 }
 
+// The material receives this in ECX, unlike the cdecl display boundary.
+static void __fastcall State(void* self, void*, void* display)
+{
+    Log("state %s %s", Role(self).c_str(), Role(display).c_str());
+}
+
+static void __fastcall Clear(void* self, void*, void* display)
+{
+    Log("clear %s %s", Role(self).c_str(), Role(display).c_str());
+}
+
+static void CheckMaterialPasses(void* object, FakeSet& f, bool bump)
+{
+    using Bind = void(__cdecl*)(void*, void*, void*, unsigned);
+    using Draw = void(__cdecl*)(const void*, void*, void*, void*, const void*, const void*, int);
+    auto** table = At<void**>(object, 0);
+    void* slots[0xd0 / 4];
+    std::memcpy(slots, table, sizeof slots);
+    slots[0xc8 / 4] = reinterpret_cast<void*>(&State);
+    slots[0xcc / 4] = reinterpret_cast<void*>(&Clear);
+    At<void**>(object, 0) = slots;
+    g_role[object] = "material";
+    const auto& log = g_log[g_logSide];
+    const size_t start = log.size();
+    for (unsigned pass : {0u, 1u}) {
+        reinterpret_cast<Bind>(slots[12])(object, f.display, f.view, pass);
+        reinterpret_cast<Bind>(slots[13])(object, f.display, f.view, pass);
+        Check(log.size() == start + 2 && log[start] == "state material disp" && log[start + 1] == "clear material disp",
+              "only pass zero binds and unbinds material state");
+    }
+    At<void**>(object, 0) = table;
+
+    // Three nonzero terms in column zero distinguish the translation's single-precision sum order.
+    alignas(16) unsigned char camera[0x264]{};
+    const float basis[]{0.8f, 0.6f, 0, -0.48f, 0.64f, 0.6f, 0.36f, -0.48f, 0.8f};
+    std::memcpy(camera + 0x238, basis, sizeof basis);
+    const float model[]{0.8f, 0.6f, 0, 0, 0.36f, -0.48f, 0.8f, 0, 0.48f, -0.64f, -0.6f, 0, 2, 3, 4, 1};
+    At<void*>(f.view, 0x20) = camera;
+    g_role[camera + 0x1b8] = "camera.matrix";
+    g_role[model] = "model";
+    At<float>(object, 0x80) = 0.75f;
+    At<float>(f.display, 0x80) = 0.25f;
+    At<float>(f.chunk, 0x3c) = 0.5f;
+    const auto uploads = LogCount(g_logSide, "setlocals vp 43 3 ");
+    reinterpret_cast<Draw>(table[15])(object, f.display, f.view, f.chunk, nullptr, model, 0);
+    Check(LogCount(g_logSide, "setlocals vp 43 3 ") == uploads + 1, "three-axis draw transposed upload");
+    if (bump) Check(LogHas(g_logSide, "lighting camera.matrix chunk null null model 0.375 0"),
+                    "Bump draw without lights retains the camera and model matrices");
+}
+
 static void BumpRenderScenario(FakeEnvironment& env)
 {
     using SetupFn = void(__thiscall*)(const void*, void*, void*, const void*);
@@ -1435,6 +1464,7 @@ static void BumpRenderScenario(FakeEnvironment& env)
         g_definesResult = 1;
         *reinterpret_cast<unsigned*>(f.display + 0x3c) = 10;
         reinterpret_cast<StateFn>(table[0xc8 / 4])(o, f.display);  // DirectX defined again
+        CheckMaterialPasses(o, f, true);
     }
     g_logSide = -1;
     Check(LogHas(0, "setlocals vp 20 3"), "Bump setup inverse upload");
@@ -1530,6 +1560,7 @@ static void OceanRenderScenario(FakeEnvironment& env)
         g_definesResult = 1;
         *reinterpret_cast<unsigned*>(f.display + 0x3c) = 10;
         reinterpret_cast<RenderFn>(table[0x3c / 4])(o, f.display, f.view, f.chunk, nullptr, modelView, 1);
+        CheckMaterialPasses(o, f, false);
     }
     g_logSide = -1;
     Check(LogHas(0, "setlocals vp 20 3"), "Ocean setup inverse upload");
