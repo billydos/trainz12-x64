@@ -85,7 +85,12 @@ void Validation(Lab& lab, RpcServer& server)
     server.Tick(1);
     server.Tick(32); // A long-running request is not idle.
     assert(other.SendRequest({141, 7, failed}) && other.ReadReply(reply));
+    assert(caller.ReadReply(reply) && reply.command == NoticeType && reply.id == 3);
+    assert(reply.payload == Bytes({6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}));
     assert(caller.ReadReply(reply) && reply.id == 6 && reply.payload == Bytes{0});
+    assert(caller.SendRequest({38, 9, request}) && other.ReadReply(reply) && reply.id == 1);
+    assert(other.SendRequest({141, 10, {1}}) && other.ReadReply(reply) && reply.id == 10);
+    assert(caller.ReadReply(reply) && reply.id == 9 && reply.payload == Bytes{0});
     server.Tick(33);
     server.Tick(62);
     assert(other.SendRequest({141, 8, failed}) && other.ReadReply(reply) && reply.id == 8);
@@ -181,6 +186,7 @@ void Archives(Lab& lab, RpcServer& server)
     };
     const Bytes handle{23, 0, 0, 0};
     check(190, {}, {1, 0, 0, 0, 23, 0, 0, 0});
+    check(190, {0xff}, {1, 0, 0, 0, 23, 0, 0, 0});
     check(191, Text("dir/archive"), handle);
     check(198, handle, Text("label"));
     check(200, handle, Encode([](TBuffer& out) { out.Write32(18); out.WriteString("dir\\archive"); }));
@@ -190,7 +196,8 @@ void Archives(Lab& lab, RpcServer& server)
 
 void Failures(Lab& lab, RpcServer& server)
 {
-    for (const auto& bad : {Frame{22, 7, Bytes(7)}, Frame{22, 7, Bytes(9)}, Frame{102, 7, Text("only one")}}) {
+    for (const auto& bad : {Frame{22, 7, Bytes(7)}, Frame{22, 7, Bytes(9)}, Frame{102, 7, Text("only one")},
+                            Frame{270, 7, {}}, Frame{270, 7, {1, 0}}}) {
         auto [client, peer] = lab.Pair(0);
         std::jthread serving([&] { server.Serve(std::move(peer)); });
         Frame reply;
@@ -198,6 +205,44 @@ void Failures(Lab& lab, RpcServer& server)
         assert(client.SendRequest({0, 5, {}}) && client.ReadReply(reply) && reply.id == 5);
         assert(client.SendRequest(bad) && !client.ReadReply(reply));
     }
+    assert(!server.Stopping());
+}
+
+void ShutdownRequest(Lab& lab)
+{
+    AssetIndex index;
+    RpcServer server(index);
+    std::jthread worker([&](std::stop_token stop) { server.RunWorker(stop); });
+    auto [caller, a] = lab.Pair();
+    auto [other, b] = lab.Pair();
+    auto [helper, c] = lab.Pair(0);
+    auto first = std::async(std::launch::async, &RpcServer::Serve, &server, std::move(a));
+    auto second = std::async(std::launch::async, &RpcServer::Serve, &server, std::move(b));
+    auto third = std::async(std::launch::async, &RpcServer::Serve, &server, std::move(c));
+    Frame frame;
+    auto ack = [&](Connection& client, unsigned id) {
+        assert(client.ReadReply(frame) && frame.command == ReplyType && frame.id == id && frame.payload.empty());
+    };
+    for (auto* peer : {&other, &helper}) {
+        assert(peer->SendRequest({0, 1, {}}));
+        ack(*peer, 1);
+    }
+    assert(caller.SendRequest({270, 2, {0xff}}));
+    for (auto* peer : {&caller, &other, &helper}) {
+        assert(peer->ReadReply(frame) && frame.command == NoticeType && !frame.id);
+        assert(frame.payload == Bytes({0, 2, 0, 0}));
+    }
+    ack(caller, 2);
+    // Fence the queued handler on the same worker before checking its stop condition.
+    assert(caller.SendRequest({0, 3, {}}));
+    ack(caller, 3);
+    assert(!server.Stopping());
+    other.Shutdown();
+    assert(!second.get() && server.Stopping());
+    assert(caller.Disconnect() && !first.get() && !server.Stopping());
+    assert(helper.SendRequest({270, 4, {0}}));
+    ack(helper, 4);
+    assert(helper.Disconnect() && !third.get() && server.Stopping());
 }
 
 void StalledReply(Lab& lab)
@@ -299,6 +344,7 @@ int main(int argc, char** argv)
     Archives(lab, server);
     Validation(lab, server);
     Failures(lab, server);
+    ShutdownRequest(lab);
     ReplyGate(lab);
     StalledReply(lab);
     std::puts("RPC replay, interleaved clients, cancellation and pending replies passed");

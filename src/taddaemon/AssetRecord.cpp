@@ -51,8 +51,7 @@ void AssetRecord::BuildSearchText()
     };
     std::string word;
     for (char c : text54.empty() ? text50 : text54) {
-        if (c == '|') break;
-        if (std::string_view(" \t\r\n'\",();").find(c) != std::string_view::npos) {
+        if (std::string_view(" \t\r\n'\",();|").find(c) != std::string_view::npos) {
             append(word);
             word.clear();
         } else word += c >= 'A' && c <= 'Z' ? char(c + 32) : c;

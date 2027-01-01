@@ -13,20 +13,9 @@ namespace {
 using namespace Trainz;
 namespace fs = std::filesystem;
 
-void Replay(AssetIndex& index, const fs::path& source, const fs::path& capture)
+void ReplaySession(Lab& lab, RpcServer& server, const fs::path& capture, unsigned flag)
 {
-    Lab lab;
-    const auto copy = fs::path(lab.directory) / "assets.sql";
-    for (auto suffix : {"", "-wal", "-shm", "-journal"}) {
-        const auto path = fs::path(source) += suffix;
-        if (!*suffix || fs::exists(path)) assert(fs::copy_file(path, fs::path(copy) += suffix));
-    }
-    DependencyDatabase db;
-    const auto utf8 = copy.u8string();
-    assert(db.Open(reinterpret_cast<const char*>(utf8.c_str())));
-    index.dependencies = &db;
-    RpcServer server(index);
-    auto [client, peer] = lab.Pair(0);
+    auto [client, peer] = lab.Pair(flag);
     assert(client.SetTimeout(30000) && peer.SetTimeout(30000));
     auto worker = std::async(std::launch::async, [&] { return server.Serve(std::move(peer)); });
     std::ifstream file(capture, std::ios::binary);
@@ -50,11 +39,31 @@ void Replay(AssetIndex& index, const fs::path& source, const fs::path& capture)
                      id, request.command, expected.size(), actual.size(), diff.first - expected.begin());
     }
     assert(file.eof() && id && client.Disconnect() && !worker.get());
+    std::printf("Stock replay (session %u): %u/%u matched\n", flag, id - failed, id);
+    assert(!failed);
+}
+
+void Replay(AssetIndex& index, const fs::path& source, const fs::path& capture)
+{
+    Lab lab;
+    const auto copy = fs::path(lab.directory) / "assets.sql";
+    for (auto suffix : {"", "-wal", "-shm", "-journal"}) {
+        const auto path = fs::path(source) += suffix;
+        if (!*suffix || fs::exists(path)) assert(fs::copy_file(path, fs::path(copy) += suffix));
+    }
+    DependencyDatabase db;
+    const auto utf8 = copy.u8string();
+    assert(db.Open(reinterpret_cast<const char*>(utf8.c_str())));
+    index.dependencies = &db;
+    RpcServer server(index);
+    ReplaySession(lab, server, capture, 0);
+    {
+        std::jthread queue([&](std::stop_token stop) { server.RunWorker(stop); });
+        ReplaySession(lab, server, capture, 1);
+    }
     index.dependencies = nullptr;
     db.Close();
     for (auto suffix : {"", "-wal", "-shm", "-journal"}) fs::remove(fs::path(copy) += suffix);
-    std::printf("Stock replay: %u/%u matched\n", id - failed, id);
-    assert(!failed);
 }
 
 void Records()

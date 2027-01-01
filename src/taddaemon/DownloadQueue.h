@@ -17,7 +17,11 @@ class DownloadQueue {
 public:
     explicit DownloadQueue(InfoQueries& files) : info(files) {}
     bool Dispatch(unsigned cmd, unsigned connection, AssetStore& store, TStream& input, TStream& output);
-    void Tick(AssetStore& store);
+    struct Notice {
+        unsigned owner;
+        std::vector<uint8_t> body;
+    };
+    std::vector<Notice> Tick(AssetStore& store);
     void Disconnect(unsigned connection);
 
 private:

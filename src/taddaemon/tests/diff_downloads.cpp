@@ -12,6 +12,7 @@
 #include <zlib.h>
 #include <bit>
 #include <cassert>
+#include <initializer_list>
 #include <cstdio>
 #include <fstream>
 
@@ -174,15 +175,19 @@ void Resources(DownloadQueue& queue, AssetStore& store)
 void Uploads(DownloadQueue& queue, AssetStore& store)
 {
     unsigned id;
-    auto start = [&](KUID target) {
-        Call(queue, store, 57, [&](TStream& s) { s.Write("\1", 1); s.Write32(1); s.WriteKUID(target); s.Write("", 1); },
-             [&](TStream& s) { id = s.Read32(); assert(id); });
+    auto start = [&](std::initializer_list<KUID> targets) {
+        Call(queue, store, 57, [&](TStream& s) {
+            s.Write("\1", 1);
+            s.Write32(static_cast<unsigned>(targets.size()));
+            for (auto target : targets) s.WriteKUID(target);
+            s.Write("", 1);
+        }, [&](TStream& s) { id = s.Read32(); assert(id); });
     };
     auto status = [&](TStream& s) { s.Write("\3", 1); s.Write32(id); };
     auto log = [&](TStream& s) { s.Write("\4", 1); s.Write32(id); };
     auto cancel = [&](TStream& s) { s.Write("\2", 1); s.Write32(id); };
     Call(queue, store, 57, [](TStream& s) { s.Write("\1", 1); s.Write32(UINT32_MAX); }, empty, false);
-    start({8, 91, 1});
+    start({{8, 91, 1}});
     Call(queue, store, 57, status, [](TStream& s) { assert(!s.Read32() && !s.Read32()); });
     queue.Tick(store);
     Call(queue, store, 57, status, [](TStream& s) { assert(s.Read32() == std::bit_cast<unsigned>(1.0f) && !s.Read32()); });
@@ -192,14 +197,25 @@ void Uploads(DownloadQueue& queue, AssetStore& store)
     });
     Call(queue, store, 57, cancel, empty);
     Call(queue, store, 57, log, empty, false);
+    assert(store.SetKUID("kuid-generator", "base-kuid", {8, 1, 0}));
+    start({{8, 91, 1}, asset});
+    queue.Tick(store);
+    Call(queue, store, 57, log, [](TStream& s) {
+        assert(!s.Read32() && s.Read32() == 2);
+        assert(s.Read32() == 3 && s.ReadString() == "$tad_upload_asset_not_local");
+        assert(s.Read32() == 8 && s.ReadString().empty() && s.ReadString() == "<kuid2:4:17:3>");
+        assert(s.Read32() == 3 && s.ReadString() == "$tad_asset_not_local");
+        assert(s.Read32() == 8 && s.ReadString().empty() && s.ReadString() == "<kuid2:8:91:1>");
+    });
+    Call(queue, store, 57, cancel, empty);
     assert(store.SetKUID("kuid-generator", "base-kuid", asset));
-    start(asset);
+    start({asset});
     queue.Tick(store);
     Call(queue, store, 57, log, [](TStream& s) {
         assert(!s.Read32() && s.Read32() == 1 && s.Read32() == 3 && s.ReadString() == "$tad_upload_failed_network");
         assert(!s.Read32());
     });
-    start(asset);
+    start({asset});
     Call(queue, store, 57, cancel, empty);
     queue.Tick(store);
     Call(queue, store, 57, status, empty, false);
@@ -214,6 +230,9 @@ void Services(DownloadQueue& queue, AssetStore& store)
     Call(queue, store, 150, [](TStream& s) { s.Write32(55); }, empty, false);
     Call(queue, store, 160, empty, [](TStream& s) { assert(s.Read32() == 7); });
     Call(queue, store, 161, empty, [](TStream& s) { assert(s.Read32() == std::bit_cast<unsigned>(2.5f)); });
+    Call(queue, store, 160, [](TStream& s) { s.Write32(9); }, [](TStream& s) { assert(s.Read32() == 7); });
+    Call(queue, store, 161, [](TStream& s) { s.Write32(9); },
+         [](TStream& s) { assert(s.Read32() == std::bit_cast<unsigned>(2.5f)); });
     Call(queue, store, 245, [](TStream& s) { s.Write32(8); s.Write("bad", 3); }, empty, false);
     Call(queue, store, 245, [](TStream& s) { s.WriteString(""); }, empty);
     Call(queue, store, 240, empty, [](TStream& s) {

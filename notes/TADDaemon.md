@@ -205,12 +205,11 @@ do not promote a helper solely because a caller or an imported library is mapped
 - **Shutdown (FP2/FP5).** For a true RPC 270 with a reply ID, `4622C2` calls
   `45E610`, which broadcasts `200h` via `471E00` at `45E6A3` inside the handler.
   Only after `473199` returns can the reply be sent at `4731E0`.
-  [Process](../src/taddaemon/RpcServer.cpp) replies before broadcasting.
-  `465D66–465D6E` test exactly one counted client while draining, not zero
-  or one. Compare normal disconnect, abrupt last disconnect and idle timeout.
+  The FP1 baseline replies first and accepts zero or one counted client while
+  draining. `465D66–465D6E` test exactly one. See [FP2](#fp2--rpc).
 - **Queue (FP2).** `48129E/4812B8` prepend each 12-byte ID in command 57.
   `47F762/47FA56` visit the resulting list forward. [UploadCommand](../src/taddaemon/DownloadQueue.cpp)
-  appends in input order. Compare diagnostics for two distinct local failures.
+  appends in input order in the FP1 baseline. See [FP2](#fp2--rpc).
   `4695EF/4695F2` send request-change notice 4; polling is not evidence that
   the client received it. No external service is needed for the offline cases.
 - **Metadata (FP3/FP4).** `4461B9/4461C9` require a two-character region
@@ -330,6 +329,97 @@ cache. No registration order or consumer behavior is inferred. Six more
 callbacks with the same destroy shape lack this simple initializer and are
 not assigned by this rule. The index (`5BBDA0 → 44C640`, `5C75E0 → 44B9B0`)
 and SQL store (`5BC4E0 → 590540`, `5C7C20 → 5904C0`) are separate object lifetimes.
+
+### FP2 — RPC
+
+**Comparison complete, not behavioral parity.** The [contract ledger](../tools/tad_rpc.tsv)
+has one row per 61388 registration, sorted by decimal ID. `entries` starts with
+the handler VA followed by selected callees, **not** a consecutive call stack.
+Each of the 610 helper references has a directed path of literal `CALL`/`JMP`
+instructions from that row's handler in FP0. This is a check on the evidence
+locations, not proof that every branch ran. `tests` lists `diff_*.cpp` stems.
+Use the FP1 register for source links and diagnostics at `3fefa7e136`, not
+for current fix status.
+
+| Scope | Commands | Interpretation |
+|---|---:|---|
+| `local` | 37 | Offline semantics compared; no material difference identified for the described case. Not a blanket match. |
+| `partial` | 76 | A specific difference, stricter input or ownership rule, or unresolved behavior remains. |
+| `offline` | 30 | Only the offline branch or substitute is tested; no external service, provider or account parity. |
+| `rejected` | 5 | 131–133 deliberately unavailable. 282/283 fail at the interface as in stock. No protected operations or provider internals exercised. |
+
+[RequestBoundaries](../src/taddaemon/tests/diff_store.cpp) sends `FF FF FF`
+over independent loopback connections for all 148 commands with each session
+flag. It checks reply ID, type and body against the empty request for 0, 141,
+160, 161 and 190. The other 143 must close without replying. This is a
+replacement-side framing regression, **not** a claim that stock rejects every
+such input. For example, 182/183 and several archive readers are more permissive
+in stock. See individual rows for valid payloads, errors and mutation boundaries.
+
+[Snapshot replay](#snapshot-checks) compares the full 52 recorded replies for
+24 read commands. The capture used session flag zero. Reusing the same bytes
+through the queued worker checks the replacement's second dispatch path, not
+a second stock capture. Neither replay exercises writes or asynchronous notices.
+
+- **270, shutdown.** `46228E–4622B4` require exactly one byte; `453E70` treats
+  any nonzero value as true. `471E00` walks the client registry, not just
+  counted clients. [RpcServer](../src/taddaemon/RpcServer.cpp) now sends notice
+  ID zero with `00 02 00 00` to all peers before the optional empty reply.
+  False requests skip the broadcast. The stop flag is published after the send
+  to avoid closing the socket mid-reply. During drain only one counted client
+  triggers shutdown; zero follows the ordinary ten-second idle path.
+  [Socket checks](../src/taddaemon/tests/diff_rpc.cpp) cover mixed flags,
+  malformed requests, a stalled one-way sender and both kinds of disconnect.
+  [Store checks](../src/taddaemon/tests/diff_store.cpp) include a flag-zero caller.
+- **57, offline upload diagnostics.** `481210` prepends IDs and `481110`
+  copies segments in order. The worker visits them forward. `59CC3F → 403370`
+  appends errors at the tail and `59CA04` advances through them in that order.
+  [UploadCommand](../src/taddaemon/DownloadQueue.cpp) now fills the array
+  backwards. [Two different failures](../src/taddaemon/tests/diff_downloads.cpp)
+  check message order and the KUID attached to each error.
+
+#### Recipients, ordering and outstanding differences
+
+- **Host replies and notice 3.** `45C660 → 45AA40 → 45A990` passes opaque
+  bytes to one waiting host slot. A late or unrelated reply is acknowledged,
+  not cached for the next operation. `47698B` reads a log for 37/38; an empty
+  one still notifies (`59CF23/59CF65 → 402970`, listener at `4445C0`).
+  `464D68/4653A6` instead read the empty **RPC output** for 195/211.
+  Their successful host calls send `(transaction,0,0)` to the requester,
+  including transaction zero. The raw host count or success byte starts at
+  offset zero. A host failure is not an empty successful result. The socket
+  tests cover dropped hosts, a different host's unsolicited response, empty,
+  malformed and populated results, and one-way delivery.
+- **Request lifetime.** `4695CD–4695F2` writes the two-word handle, appends the
+  same status as 232 and sends notice 4 only to the high-word owner. A transition
+  to terminal failure (`4D5415/4D541C`) is observable without polling.
+  [The offline queue](../src/taddaemon/DownloadQueue.cpp) snapshots the change
+  under the store lock, then sends outside it. A cache hit has no later transition.
+  Either 231 flag removes an owned handle; a foreign release does not.
+  Cancellation before the tick and disconnect remove pending work; an already
+  captured notice can race release. No timed network progress is simulated.
+  [Queue tests](../src/taddaemon/tests/diff_rpc.cpp) distinguish unclaimed
+  transactions cancelled on disconnect from running handlers. Package handles
+  and archive edits are connection-owned locally; upload jobs and repair are not.
+- **Logs.** Of 19 handlers constructing a remote log, 14 have direct helpers
+  with 64 static append sites. For 6/7, `4BBADF/4BBD0F` and `4B777D/4B78FB`
+  send the failure or success message before the reply. The replacement reports
+  actual private-file publication and restore outcomes. The other 60 sites
+  are in helpers for 30, 33, 34, 36, 39, 40, 48, 49, 61 and 63–65.
+  Their per-branch messages are not emitted locally. Do not equate transaction
+  success with a delivered log. The ledger records triggers separately from
+  3's asynchronous repair log and the host cases above.
+- **Prompts.** Stock conflict handling for 39/40 can send notice 2 at
+  `471411/471414` and consume an owner reply via 150 (`4710F0`). Disconnect
+  supplies 4 rather than approval. Local conflicts never wait for an interactive
+  prompt; unsolicited answers are discarded. Keep this distinction and the
+  missing package logs with FP3/FP4. Recheck live scheduling and host recovery
+  under FP5. Do not replay write commands against non-disposable profiles.
+- **State.** 53/54 now tokenize both sides of a vertical bar (`4B5CB8`).
+  74 sets the unknown size on the resolved target. Compare the row-specific
+  effects in the ledger before inferring persistence from a reply. The 270
+  and 57 checks above and these edge cases use instruction-derived expectations,
+  not new captures of a running stock service.
 
 ### Class and dispatch map
 
@@ -658,8 +748,9 @@ For private replay, start with the closed snapshot used to make the disposable p
 in the [stock run](#stock-reference-cases). Capture read requests at the offline menu
 on the verified connection with session flag zero. Save each exchange as three little-endian
 u32s (command, request size, reply size), then the two payloads, with no framing or file
-header. Keep captures out of Git. The local listener replays each request and compares the
-entire reply. The 61388 fixture has 52 exchanges across 24 commands, including the full
+header. Keep captures out of Git. The local listener replays each request with
+session flags zero and one and compares the entire reply. The 61388 fixture
+has 52 exchanges across 24 commands, including the full
 display order, ties, combined filters, positive links, typed settings and archive misses.
 
 ### Private profile checks

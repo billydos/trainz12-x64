@@ -31,10 +31,12 @@ struct Client {
     {
         request.Rewind();
         out.Clean();
-        const auto actual = tasks.Dispatch(command, number, store, in, out);
+        TBuffer input(request); // A stream error is sticky, but belongs to just this transaction.
+        const auto actual = tasks.Dispatch(command, number, store, input, out);
         if (actual != accepted) std::fprintf(stderr, "Unexpected dispatch result for %u\n", command);
         assert(actual == accepted);
-        assert(!out.Failed());
+        assert(!out.Failed() && (accepted || !out.Size()));
+        if (command == 31 || command == 41 || command == 62) assert(!out.Size());
         reply.Rewind();
         in.Clean();
     }
@@ -50,22 +52,24 @@ struct Client {
         in.Write32(level); Byte(1); Send(3);
         assert(out.AtEnd());
     }
-    float Repair(bool active)
+    float Repair(std::string_view phase = {})
     {
         Send(4);
         float value;
-        assert(Result() == uint8_t(active));
+        assert(Result() == uint8_t(!phase.empty()));
         assert(out.Read(&value, 4) == 4);
-        assert(out.ReadString().empty() == !active && out.AtEnd());
+        if (phase.empty()) assert(out.Read32() == 0);
+        else assert(out.ReadString() == phase);
+        assert(!out.Failed() && out.AtEnd());
         return value;
     }
-    uint64_t Open(KUID id, bool editing, fs::path& path)
+    uint64_t Open(KUID id, bool editing, fs::path& path, std::string_view mount = {})
     {
         in.WriteKUID(id); Byte(editing); Send(30);
         uint64_t handle;
-        assert(out.Read(&handle, 8) == 8 && out.ReadString().empty());
+        assert(out.Read(&handle, 8) == 8 && out.ReadString() == mount);
         path = out.ReadString();
-        assert(out.AtEnd());
+        assert(!out.Failed() && out.AtEnd());
         return handle;
     }
     void Handle(unsigned cmd, uint64_t value, unsigned flags = 0)
@@ -73,18 +77,21 @@ struct Client {
         in.Write(&value, 8);
         if (cmd >= 33) in.Write32(flags);
         Send(cmd);
+        if (cmd == 33) assert(out.Size() == 1);
+        if (cmd == 34) assert(out.Size() == 2);
     }
-    fs::path Path(uint64_t value)
+    fs::path Path(uint64_t value, std::string_view mount = {})
     {
         Handle(32, value);
-        assert(out.ReadString().empty());
+        assert(out.ReadString() == mount);
         fs::path path = out.ReadString();
-        assert(out.AtEnd());
+        assert(!out.Failed() && out.AtEnd());
         return path;
     }
     void Import(unsigned command, std::string_view path, unsigned flags)
     {
         in.WriteString(path); in.Write32(flags); Byte(0); Send(command);
+        assert(out.Size() == (command == 39 ? 9 : 5));
     }
 };
 
@@ -188,6 +195,7 @@ void PackageBatch(const fs::path& root)
         ContentPackage(root / "batch.cdp", first, second);
         client.in.WriteString("batch.cdp");
         client.Send(65);
+        assert(client.out.Size() == 1);
         return client.Result();
     };
     std::vector<KUID> edges;
@@ -335,15 +343,45 @@ void TextureEdit(Client& client, const fs::path& local)
     client.Handle(31, handle);
 }
 
+void BuiltinEdit(Client& a, Client& b)
+{
+    auto& store = a.store;
+    auto& row = store.MutableIndex().records.front();
+    row.flags[4] = 0xc0;
+    row.flags[12] = 0x0c;
+    row.text64 = "builtin\\ts12a";
+    row.text5c = "editing\\builtin edit";
+    const auto draft = store.Root() / row.text5c;
+    Config(draft, 1, "Draft ");
+    fs::path path;
+    const auto edit = a.Open(row.id, true, path);
+    assert(edit != UINT64_MAX && path == draft);
+    const auto read = b.Open(row.id, false, path, "builtin\\ts12a");
+    assert(read != UINT64_MAX && path == "seed");
+    a.Queue(100);
+    a.tasks.Tick(store);
+    assert(b.Repair() == 0 && a.Path(edit) == draft && row.text50 == "Seed");
+    assert(b.Path(read, "builtin\\ts12a") == "seed");
+    a.Handle(33, edit, 1);
+    assert(a.Result() && !fs::exists(draft) && row.text5c.empty() && IsInstalled(row));
+    assert(b.Path(read, "builtin\\ts12a") == "seed");
+    a.Handle(31, edit);
+    b.Handle(31, read);
+}
+
 fs::path InstallAndEdit(const fs::path& root)
 {
     AssetStore store(root);
     assert(store.Open(root / "base"));
     PackageTasks tasks;
     Client a{tasks, store, 7}, b{tasks, store, 8};
-    assert(a.Repair(false) == 0.f);
+    assert(a.Repair() == 0.f);
+    BuiltinEdit(a, b);
     fs::path path;
     assert(a.Open(missing, true, path) == UINT64_MAX && path.empty() && a.out.Size() == 17);
+    a.in.WriteKUID(missing); a.Send(30, false);
+    a.in.WriteKUID(missing); a.in.Write32(9); a.Byte('x'); a.Send(35, false);
+    assert(!store.Index().Find(missing));
     a.Handle(34, 3);
     assert(!a.Result() && !a.Result());
     assert(!store.Invalidate(missing));
@@ -355,17 +393,34 @@ fs::path InstallAndEdit(const fs::path& root)
     a.in.WriteString("source"); a.in.Write32(2); a.Byte(0); a.Byte(1); a.Send(39, false);
     assert(!store.Index().Find(asset));
     a.Import(39, "source", 2);
-    assert(a.out.ReadKUID() == asset && !a.Result());
+    assert(a.out.ReadKUID() == asset && !a.Result() && store.Index().Find(asset)->rating == 5);
+    a.in.WriteString("source"); a.in.Write32(2); a.Byte(1); a.Send(39);
+    assert(a.out.ReadKUID() == invalid && !a.Result() && a.out.AtEnd());
     const auto local = store.Directory(asset);
     assert(fs::exists(local / "config.chump"));
+    auto& index = store.MutableIndex();
+    auto& installed = index.records[index.Find(asset) - index.records.data()];
+    installed.flags[12] |= 0x20;
+    assert(a.Open(asset, false, path) == UINT64_MAX && path.empty());
+    a.in.WriteKUID(asset); a.in.Write32(0); a.Send(49);
+    assert(a.out.ReadKUID() == invalid && a.out.AtEnd());
+    installed.flags[12] &= 0xdf;
     const auto read = a.Open(asset, false, path);
     assert(read != UINT64_MAX && path == local);
     const auto edit = a.Open(asset, true, path);
     assert(edit != read && fs::exists(path / "config.txt") && (edit >> 32) == a.number);
     assert(b.Path(edit).empty() && a.Path(edit) == path);
+    a.in.Write(&edit, 8); a.Byte(0); a.Send(31, false);
+    a.in.Write(&edit, 7); a.Send(32, false);
+    a.in.Write(&edit, 8); a.Send(34, false);
+    assert(a.Path(edit) == path);
     b.Handle(31, edit);
     b.Handle(33, edit, 3);
     assert(!b.Result() && a.Path(edit) == path);
+    b.Handle(34, edit);
+    assert(!b.Result() && !b.Result() && a.Path(edit) == path);
+    b.in.WriteKUID(asset); b.Byte(1); b.Send(36);
+    assert(!b.Result() && fs::exists(path) && fs::exists(local));
     a.Handle(34, read);
     assert(!a.Result() && !a.Result());
     Config(path, 11);
@@ -375,6 +430,12 @@ fs::path InstallAndEdit(const fs::path& root)
     std::ofstream(path / "data") << "test";
     a.Handle(33, edit, 9);
     assert(!a.Result() && fs::exists(path / "data"));
+    fs::path shared;
+    const auto second = b.Open(asset, true, shared);
+    assert(second != UINT64_MAX && shared == path);
+    b.Handle(34, second, 1);
+    assert(b.Result() && !b.Result() && b.Path(second) == local && a.Path(edit) == path);
+    b.Handle(31, second);
     a.Handle(34, edit);
     assert(a.Result() && !a.Result() && fs::exists(local / "data") && !fs::exists(path));
     assert(a.Path(edit) == local);
@@ -387,8 +448,12 @@ fs::path InstallAndEdit(const fs::path& root)
     assert(store.Invalidate(asset) && store.Diagnostics().errors.empty());
     CheckKeywords(store);
     const auto abandoned = a.Open(asset, true, path);
+    const auto peer = b.Open(asset, false, shared);
+    assert(peer != UINT64_MAX && shared == local);
     tasks.Disconnect(a.number);
     assert(a.Path(abandoned).empty() && a.Path(read).empty() && fs::exists(path));
+    assert(b.Path(peer) == local);
+    b.Handle(31, peer);
     assert(store.Close());
     return path;
 }
@@ -408,22 +473,46 @@ void Exercise(const fs::path& root)
     b.Handle(33, resumed, 1);
     assert(b.Result() && !fs::exists(path) && fs::exists(local / "data"));
     b.Handle(31, resumed);
-    a.in.WriteKUID(missing); a.in.WriteString("New item"); a.in.Write32(0); a.Send(35);
+    a.in.WriteKUID(missing); a.in.WriteString("New item"); a.in.Write32(1); a.Send(35);
     uint64_t created;
     assert(a.out.Read(&created, 8) == 8 && created != UINT64_MAX && a.out.ReadKUID() == missing);
     assert(a.out.ReadString().empty());
     const auto createdPath = a.out.ReadString();
-    assert(fs::is_directory(createdPath));
+    assert(a.out.AtEnd() && fs::is_regular_file(fs::path(createdPath) / "config.txt"));
+    assert(store.Index().Find(missing)->rating == 5);
+    a.in.WriteKUID(missing); a.in.WriteString("Duplicate"); a.in.Write32(0); a.Send(35);
+    uint64_t duplicate;
+    assert(a.out.Read(&duplicate, 8) == 8 && duplicate == UINT64_MAX && a.out.ReadKUID() == missing);
+    assert(a.out.Read32() == 0 && a.out.Read32() == 1 && !a.Result() && a.out.AtEnd());
+    assert(a.Path(created) == createdPath);
     a.Handle(33, created, 2);
     assert(a.Result() && !fs::exists(createdPath));
     a.Handle(31, created);
 
+    a.in.WriteString("desktop"); a.in.WriteString("export"); a.in.Write32(UINT32_MAX); a.Send(61, false);
+    a.in.WriteString("desktop"); a.in.WriteString("export"); a.in.Write32(1); a.in.WriteKUID(asset);
+    a.in.Write32(1); a.in.WriteString("missing-package"); a.Send(61);
+    assert(!a.Result() && a.out.AtEnd() && !fs::exists(root / "export"));
     a.in.WriteString("desktop"); a.in.WriteString("export"); a.in.Write32(1); a.in.WriteKUID(asset); a.in.Write32(0); a.Send(61);
     assert(a.Result() && fs::exists(root / "export/content/kuid 123 10/data"));
     a.in.WriteString("export"); a.Send(63);
-    assert(!a.Result()); // already built
+    assert(a.Result() && a.out.AtEnd()); // already built
+    const auto libraries = root / "export/asset-libraries-61388";
+    assert(fs::remove(libraries));
+    std::ofstream(root / "export/config.txt") << "kind \"content-package\"\ntarget-platform \"desktop\"\n"
+                                               "assets { 0 { kuid <kuid:123:10> } }\n";
+    a.in.WriteString("export"); a.Send(63);
+    assert(a.Result() && a.out.AtEnd() && fs::is_directory(libraries));
+    assert(fs::remove(libraries));
+    fs::rename(root / "export/content", root / "moved-content");
+    a.in.WriteString("export"); a.Send(63);
+    assert(a.Result() && !fs::exists(libraries)); // a build marker skips the member pass
+    a.in.WriteString("source"); a.Send(63);
+    assert(!a.Result() && a.out.AtEnd());
+    a.in.WriteString("local"); a.in.WriteString("..\\source"); a.Send(64);
+    assert(!a.Result() && a.out.AtEnd());
     a.in.WriteString({}); a.in.WriteString("source"); a.Send(64);
-    assert(a.Result());
+    assert(a.Result() && a.out.AtEnd());
     constexpr KUID parent{123, 1, 0};
     DependencyDatabase graph;
     assert(graph.Open(":memory:") && graph.Replace(parent, {&asset, 1}));
@@ -434,8 +523,17 @@ void Exercise(const fs::path& root)
     cached.flags[5] = 0x40; // Previously checked, no faulty dependencies.
     assert(HasFaultyDependencies(indexForCheck, cached) == false && store.MarkRowDirty(cached, 2));
     assert(store.Flush() && !store.Dirty());
+    store.TakeChanges();
+    a.in.WriteKUID(invalid); a.in.Write32(10); a.Send(41);
+    assert(!store.Dirty() && !store.TakeChanges());
+    const auto size = store.Index().Find(asset)->word0c;
     a.in.WriteKUID(asset); a.in.Write32(1); a.Send(41);
-    assert(store.Index().Find(asset)->word0c != 1 && !store.Dirty());
+    assert(store.Index().Find(asset)->word0c == size && store.TakeChanges() == 2);
+    assert(cached.word0c == UINT32_MAX);
+    a.in.WriteKUID(parent); a.in.Write32(321); a.Send(41);
+    assert(cached.word0c == 321 && store.TakeChanges() == 2 && store.Flush());
+    a.in.WriteKUID(asset); a.Byte(0); a.Send(62, false);
+    assert(!store.Dirty() && !IsFaulty(store.Index(), *store.Index().Find(asset)));
     a.in.WriteKUID(asset); a.Send(62);
     assert(IsFaulty(store.Index(), *store.Index().Find(asset)));
     assert(HasFaultyDependencies(indexForCheck, cached) == true);
@@ -467,6 +565,7 @@ void Exercise(const fs::path& root)
     assert(!a.Result()); // ordinary CDP is not a content package
     a.Import(40, "example.cdp", 2);
     assert(a.out.Read32() == 1 && !a.Result() && fs::file_size(store.Directory(archived) / "bytes") == 512);
+    assert(store.Index().Find(archived)->rating == 5);
     Archive(archive, "bytes", 512, 3);
     a.Import(40, "example.cdp", 2);
     assert(a.out.Read32() == 3 && !a.Result());
@@ -480,21 +579,39 @@ void Exercise(const fs::path& root)
     };
     checkDisplay();
     assert(index.Find({123, 21, 0}) && index.Find({123, 22, 0}));
+    auto& archives = store.MutableIndex().tables.archives;
+    archives.emplace_back().assets.push_back(archived);
+    a.in.WriteKUID(archived); a.Byte(1); a.Send(36);
+    assert(a.Result() && a.out.AtEnd() && index.Find(archived) && !IsInstalled(*index.Find(archived)));
+    archives.pop_back();
 
     for (unsigned i = 100; i < 136; ++i) Config(root / "editing" / std::to_string(i), i);
-    a.Queue(150); b.Queue(100);
-    tasks.Disconnect(a.number);
-    assert(b.Repair(true) == 0.f);
+    store.MutableIndex().tables.state = 50;
+    store.TakeChanges();
+    a.Queue(UINT32_MAX); tasks.Tick(store); // signed -1 is below every scan threshold
+    a.Queue(20); tasks.Tick(store);
+    assert(index.tables.state == 50 && !store.TakeChanges() && !index.Find({123, 100, 0}));
+    a.Queue(50); tasks.Tick(store);
+    assert(!index.tables.state && store.TakeChanges() == 0x10 && !index.Find({123, 100, 0}));
+    a.Queue(51); tasks.Tick(store);
+    assert(b.Repair("$tadtask_repair_changes") > 0 && index.Find({123, 100, 0}));
+    b.in.Write32(100); b.Byte(0); b.Send(3);
+    assert(b.out.AtEnd() && a.Repair("$tadtask_repair_start") == 0.f);
     tasks.Tick(store);
-    const float progress = b.Repair(true);
+    const float progress = b.Repair("$tadtask_repair_changes");
     assert(progress > 0 && progress < 1);
     checkDisplay();
+    a.in.Write32(50); a.Send(3, false);
+    a.in.Write32(50); a.Byte(1); a.Byte(1); a.Send(3, false);
+    a.Byte(0); a.Send(4, false);
     tasks.Disconnect(b.number);
+    assert(a.Repair("$tadtask_repair_changes") == progress);
+    a.Queue(20); // replacement, not the initiating client's disconnect, cancels remaining work
     tasks.Tick(store);
-    assert(b.Repair(false) == 0.f && !store.Index().Find({123, 135, 0}));
+    assert(a.Repair() == 0.f && !store.Index().Find({123, 135, 0}));
     Config(root / "editing" / "duplicate", 135);
     b.Queue(150); tasks.Tick(store);
-    assert(b.Repair(false) == 0.f && store.Index().tables.state == 150);
+    assert(b.Repair() == 0.f && store.Index().tables.state == 150);
     fs::remove_all(root / "editing" / "duplicate");
     Config(root / "editing" / "100", 100, "Zulu ");
     b.Queue(150); tasks.Tick(store);
@@ -504,7 +621,7 @@ void Exercise(const fs::path& root)
     };
     assert(index.Find({123, 100, 0})->text50 == "Zulu 100" && position(101) < position(100));
     tasks.Tick(store);
-    assert(b.Repair(false) == 0.f && store.Index().Find({123, 135, 0}) && !store.Index().tables.state);
+    assert(b.Repair() == 0.f && store.Index().Find({123, 135, 0}) && !store.Index().tables.state);
     checkDisplay();
     assert(position(135) < position(100));
     assert(store.Close());

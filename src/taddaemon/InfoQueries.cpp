@@ -11,7 +11,9 @@
 
 #include <algorithm>
 #include <bit>
+#include <charconv>
 #include <cstdint>
+#include <cstring>
 
 namespace Trainz {
 namespace {
@@ -109,8 +111,7 @@ Acs::Tag Field(View body, View key)
     return {};
 }
 
-// 4BDD50: the flag skips validation, not the availability check. The serving path
-// can differ from the config source when the local copy overlays a builtin.
+// 4BDD50: force bypasses fault checks and keeps the selected path even if compilation fails.
 bool PathPair(InfoQueries& queries, const AssetStore& store, const AssetRecord* r, bool force, TStream& out)
 {
     const auto& index = store.Index();
@@ -125,14 +126,22 @@ bool PathPair(InfoQueries& queries, const AssetStore& store, const AssetRecord* 
         if (!missing) return false;
         if (*missing) return WritePath(out);
     }
-    // 4A5490 also drops the pair when no config with a usable KUID can be loaded.
+    const bool local = !r->text68.empty() && (r->text60.empty() || (r->flags[12] & 4));
+    // 4A5490 checks the serving path, which need not be the config source used by RPC 20.
     if (!force) {
-        const auto config = queries.ReadConfig(store, *r);
+        IndexTree config;
+        if (!local && !r->text68.empty()) {
+            AssetRecord original;
+            original.id = r->id;
+            original.text64 = r->text64;
+            original.text60 = r->text60;
+            config = queries.ReadConfig(store, original);
+        } else config = queries.ReadConfig(store, *r);
         const auto field = Field(config.data, "kuid");
         if ((field.type == 13 ? Acs::TagKUID(field.data) : Acs::TextKUID(Acs::TagText(field))) == invalid)
             return WritePath(out);
     }
-    if (!r->text68.empty() && (r->text60.empty() || (r->flags[12] & 4))) {
+    if (local) {
         if (!r->text68.starts_with("local\\")) return WritePath(out);
         return WritePath(out, "local", r->text68.substr(6) + "/");
     }
@@ -220,7 +229,8 @@ bool Thumbnail(const AssetStore& store, KUID id, const AssetRecord* r, const std
                              (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT));
     if (!r || !IsInstalled(*r)) {
         if (haveCache) return reply("cache", cached, {}, 1);
-        return reply({}, "", {}, r ? UINT_MAX : 0);
+        // 4B2464: a negative author is never queued for download.
+        return reply({}, "", {}, r && id.author >= 0 ? UINT_MAX : 0);
     }
     const bool edit = !r->text5c.empty(), local = !edit && !r->text68.empty();
     const View base = edit || local ? View{} : View(r->text64);
@@ -346,13 +356,33 @@ bool Files(const AssetStore& store, const std::string& dir, unsigned options, st
     return true;
 }
 
-bool Package(const AssetStore& store, const AssetRecord* r, const std::string& dir, IndexTree& tree, unsigned options, TStream& out)
+// 493B0E reads trainz-build from the package config, with a zero fallback, not from TDX.
+float PackageBuild(Acs::Tag tag)
+{
+    if (tag.type == 2 && tag.data.size() == sizeof(float)) {
+        float value;
+        std::memcpy(&value, tag.data.data(), sizeof(value));
+        return value;
+    }
+    if (tag.type == 1) return static_cast<float>(static_cast<int>(Acs::TagWord(tag, 0)));
+    if (tag.type != 3) return 0;
+    const auto text = tag.data.substr(0, tag.data.find('\0'));
+    float value;
+    const auto end = text.data() + text.size();
+    const auto parsed = std::from_chars(text.data(), end, value);
+    return parsed.ec == std::errc{} && parsed.ptr == end ? value : 0;
+}
+
+bool Package(const AssetStore& store, const std::string& dir, unsigned options, TStream& out)
 {
     // 493140: the compression tag survives even a failed open, not the config or files.
     const Acs::Tag compression{"compression", options & 1 ? View("LZSS\0", 5) : View{}, 3};
-    if (r && IsLocal(store.Index(), *r) && r->text5c.empty() && !tree.data.empty()) {
-        if (r->build < 2.5f && Field(tree.data, "asset-filename").name.empty()) {
-            const auto leaf = dir.substr(dir.find_last_of("/\\") + 1) + '\0';
+    auto tree = Config(dir);
+    if (!tree.data.empty()) {
+        if (PackageBuild(Field(tree.data, "trainz-build")) < 2.5f && Field(tree.data, "asset-filename").name.empty()) {
+            const auto end = dir.find_last_not_of("/\\");
+            const auto start = dir.find_last_of("/\\:", end) + 1;
+            const auto leaf = dir.substr(start, end - start + 1) + '\0';
             if (!Acs::SetTag(tree.data, {"asset-filename", leaf, 3})) return false;
         }
         if (!Acs::SetTag(tree.data, compression)) return false;
@@ -453,6 +483,15 @@ bool InfoQueries::Resource(const AssetStore& store, View url, std::string& path,
 IndexTree InfoQueries::ReadConfig(const AssetStore& store, const AssetRecord& r)
 {
     try {
+        // 446BF0 prefers the installed original over an open edit. Resource URLs can use the edit.
+        if (r.text68.empty() && r.text64 == "original" && !r.text60.empty()) {
+            const auto installed = InstalledPackageDirectory(store.Root(), r.id);
+            if (installed.empty() || (installed.parent_path().filename() / installed.filename()).string() != r.text60)
+                return {};
+            fs::path path;
+            if (!store.PrivatePath("original\\" + r.text60, path)) return {};
+            return Config(path.string());
+        }
         return IsInstalled(r) ? Config(Directory(store, r)) : IndexTree{};
     } catch (const Jet::FileEx&) {
         return {};
@@ -485,24 +524,24 @@ bool InfoQueries::Dispatch(unsigned cmd, unsigned, AssetStore& store, TStream& i
         if (cmd == 28 && r && !r->text48.empty()) return output.WriteString(r->text48);
         const auto tree = r ? ReadConfig(store, *r) : IndexTree{};
         if (cmd == 20) return Acs::WriteTree(output, tree);
-        // Stock's offline description marker, not a request to start a download.
-        if (r && !IsInstalled(*r)) return output.WriteString("<< Downloading description... >>");
+        // 48F4D3 excludes negative authors before the description request.
+        if (r && id.author >= 0 && !IsInstalled(*r)) return output.WriteString("<< Downloading description... >>");
         return output.WriteString(Acs::TagText(Field(tree.data, "description")));
     }
     if (cmd != 23 && cmd != 29 && cmd != 48) return false;
     try {
         if (cmd == 23) return PathPair(*this, store, r, force != 0, output);
-        const auto dir = r && IsInstalled(*r) ? Directory(store, *r) : std::string{};
-        auto tree = Config(dir);
-        if (cmd == 29) {
-            if (r && !r->text5c.empty()) {
-                fs::path edit;
-                if (!r->text5c.starts_with("editing\\") || !store.PrivatePath(r->text5c, edit)) return false;
-                return Thumbnail(store, id, r, edit.string(), tree.data, options, output);
-            }
-            return Thumbnail(store, id, r, dir, tree.data, options, output);
+        if (cmd == 48) {
+            const bool available = r && IsLocal(index, *r) && r->text5c.empty();
+            return Package(store, available ? Directory(store, *r) : std::string{}, options, output);
         }
-        return Package(store, r, dir, tree, options, output);
+        if (r && !r->text5c.empty()) {
+            fs::path edit;
+            if (!r->text5c.starts_with("editing\\") || !store.PrivatePath(r->text5c, edit)) return false;
+            return Thumbnail(store, id, r, edit.string(), ReadConfig(store, *r).data, options, output);
+        }
+        const auto dir = r && IsInstalled(*r) ? Directory(store, *r) : std::string{};
+        return Thumbnail(store, id, r, dir, Config(dir).data, options, output);
     } catch (const Jet::FileEx&) {
         return false;
     } catch (const fs::filesystem_error&) {

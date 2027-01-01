@@ -121,6 +121,13 @@ bool Adopt(AssetStore& store, Staging& source, KUID id, std::string name)
     return true;
 }
 
+// 4BCDF0 / 490EA6 call 4B4640(true) after publishing the already dirty row.
+void RateInstalled(AssetStore& store, KUID id)
+{
+    auto& index = store.MutableIndex();
+    index.records[index.Find(id) - index.records.data()].rating = 5;
+}
+
 // 4BCA30: bit 0 requests an initial config, bit 1 requires the local author.
 bool Create(AssetStore& store, KUID& id, const std::string& name, unsigned flags)
 {
@@ -130,7 +137,9 @@ bool Create(AssetStore& store, KUID& id, const std::string& name, unsigned flags
     Staging stage(store);
     if ((flags & 1) && !WriteFileBytes(stage.path / "config.txt", "kuid " + KuidText(id) + "\r\nkind \"unknown\"\r\n"))
         return false;
-    return Adopt(store, stage, id, name.empty() ? "New Asset" : name);
+    if (!Adopt(store, stage, id, name.empty() ? "New Asset" : name)) return false;
+    RateInstalled(store, id);
+    return true;
 }
 
 bool ConfigBytes(const fs::path& folder, std::string& bytes)
@@ -152,7 +161,7 @@ bool Editable(const fs::path& path, const std::string& bytes)
 bool Clone(AssetStore& store, KUID source, unsigned mode, KUID& result)
 {
     const auto* row = store.Index().Find(source);
-    if (!row || !(row->flags[12] & 8) || (row->text68.empty() && row->text60.empty())) return false;
+    if (!row || !(row->flags[12] & 8) || !IsLocal(store.Index(), *row)) return false;
     if (mode == 1 && (source.author != store.Index().generatorAuthor || IsObsolete(store.Index(), *row))) return false;
     const auto folder = store.Directory(source);
     std::string bytes;
@@ -212,15 +221,20 @@ bool Install(AssetStore& store, const fs::path& path, unsigned flags, bool promp
     const auto* before = store.Index().Find(config.record.id);
     if (before && IsInstalled(*before) && (prompt || !before->text5c.empty())) return false;
     // 490DB1 selects commit vs leaving the imported asset in editing.
-    if (flags & 2) return store.Install(path, id);
-    Staging stage(store);
-    fs::copy(path, stage.path, fs::copy_options::recursive);
-    if (!fs::exists(stage.path / "config.txt")) {
-        std::string bytes;
-        if (!ConfigBytes(stage.path, bytes) || !Editable(stage.path, bytes)) return false;
+    if (flags & 2) {
+        if (!store.Install(path, id)) return false;
+    } else {
+        Staging stage(store);
+        fs::copy(path, stage.path, fs::copy_options::recursive);
+        if (!fs::exists(stage.path / "config.txt")) {
+            std::string bytes;
+            if (!ConfigBytes(stage.path, bytes) || !Editable(stage.path, bytes)) return false;
+        }
+        id = config.record.id;
+        if (!Adopt(store, stage, id, config.record.text50)) return false;
     }
-    id = config.record.id;
-    return Adopt(store, stage, id, config.record.text50);
+    RateInstalled(store, id);
+    return true;
 }
 
 bool SafeName(View name)
@@ -274,15 +288,19 @@ Tag Field(View body, View name)
     return {};
 }
 
-bool Manifest(const AssetStore& store, const fs::path& folder, std::vector<KUID>& ids, bool& built)
+bool Manifest(const fs::path& folder, std::string& bytes, bool& built)
 {
-    std::string bytes;
     if (!PlainTree(folder) || !CompileLocalConfig(folder, bytes)) return false;
     const auto body = View(bytes).substr(16);
     if (Acs::TagText(Field(body, "kind")) != "content-package" ||
         Acs::TagText(Field(body, "target-platform")) != "desktop") return false;
     built = Acs::TagWord(Field(Field(body, "target-build-versions").data, "61388"), 0) != 0;
-    View assets = Field(body, "assets").data;
+    return true;
+}
+
+bool PackageAssets(const AssetStore& store, const fs::path& folder, View bytes, std::vector<KUID>& ids)
+{
+    View assets = Field(bytes.substr(16), "assets").data;
     std::set<KUID, KUIDLess> seen;
     while (!assets.empty()) {
         Tag entry;
@@ -301,9 +319,10 @@ bool InstallPackage(AssetStore& store, const fs::path& folder, View identifier)
     fs::path target;
     if (!SafeName(identifier) || LocalAsset::Lower(identifier) != identifier ||
         !store.PrivatePath("packages\\" + std::string(identifier), target) || fs::exists(target)) return false;
+    std::string bytes;
     std::vector<KUID> ids;
     bool built;
-    if (!Manifest(store, folder, ids, built) || !built) return false;
+    if (!Manifest(folder, bytes, built) || !built || !PackageAssets(store, folder, bytes, ids)) return false;
     return store.InstallPackage(folder, target, ids);
 }
 
@@ -397,13 +416,14 @@ bool Build(AssetStore& store, const fs::path& path, const std::string& platform,
 
 bool CompilePackage(AssetStore& store, const fs::path& path)
 {
-    std::vector<KUID> ids;
+    std::string bytes;
     bool built;
-    if (!Manifest(store, path, ids, built) || built || fs::exists(path / "asset-libraries-61388")) return false;
+    if (!Manifest(path, bytes, built)) return false;
+    if (built) return true; // 4950C3 -> 496147: already compiled, before visiting any members.
+    std::vector<KUID> ids;
+    if (fs::exists(path / "asset-libraries-61388") || !PackageAssets(store, path, bytes, ids)) return false;
     // Edit the typed manifest, not an arbitrary matching token in a comment or nested value.
     Staging stage(store);
-    std::string bytes;
-    if (!CompileLocalConfig(path, bytes)) return false;
     std::string body = bytes.substr(16);
     std::string versions(Field(body, "target-build-versions").data);
     if (!Acs::SetTag(versions, {"61388", View("\1\0\0\0", 4), 1}) || !Acs::SetTag(body, {"target-build-versions", versions, 0})) return false;
@@ -441,7 +461,7 @@ bool PackageTasks::UnpackMember(const AssetStore& store, const fs::path& folder,
 }
 
 struct PackageTasks::Repair {
-    unsigned owner, level;
+    unsigned level;
     LocalPackages::RepairScan scan;
 };
 
@@ -452,13 +472,14 @@ void PackageTasks::Tick(AssetStore& store)
 {
     if (!repair) return;
     const auto level = repair->level;
-    const bool ok = level < 100 ? store.Repair(level) : store.RepairStep(repair->scan, level >= 150);
+    // 4A1FED uses a signed threshold, not a whitelist. Only private folders are scanned here.
+    const bool ok = int(level) <= 50 || store.RepairStep(repair->scan, int(level) >= 150);
     if (ok && !repair->scan.pending.empty()) return;
     auto& state = store.MutableIndex().tables.state;
     if (!ok) {
         state = std::max(state, level);
         store.MarkDirty(0x10);
-    } else if (level >= 100 && state && state <= level) {
+    } else if (int(level) >= int(state)) { // 447FB0 also marks a zero pending level.
         state = 0;
         store.MarkDirty(0x10);
     }
@@ -467,7 +488,6 @@ void PackageTasks::Tick(AssetStore& store)
 
 void PackageTasks::Disconnect(unsigned connection)
 {
-    if (repair && repair->owner == connection) repair.reset();
     std::erase_if(handles, [=](const auto& entry) { return entry.first >> 32 == connection; });
 }
 
@@ -503,9 +523,10 @@ bool PackageTasks::Dispatch(unsigned cmd, unsigned connection, AssetStore& store
     if (cmd == 3) {
         const auto level = input.Read32();
         uint8_t user;
-        if (input.Read(&user, 1) != 1 || !Done(input) || (level != 20 && level != 50 && level != 100 && level != 150)) return false;
-        // 4B60A0 stops the previous repair before assigning the single global slot.
-        repair = std::make_unique<Repair>(Repair{connection, level, {}});
+        if (input.Read(&user, 1) != 1 || !Done(input)) return false;
+        // 4B60A0 replaces the global task; 472540 releases handles, not the repair, on disconnect.
+        repair = std::make_unique<Repair>();
+        repair->level = level;
         return true;
     }
     if (cmd == 4) {
@@ -515,7 +536,8 @@ bool PackageTasks::Dispatch(unsigned cmd, unsigned connection, AssetStore& store
         return Done(input) && Flag(output, repair != nullptr) && output.Write(&fraction, 4) == 4 && output.WriteString(phase);
     }
     if (cmd == 30 || cmd == 35) {
-        auto id = input.ReadKUID();
+        const auto requested = input.ReadKUID();
+        auto id = requested;
         uint8_t edit = 1;
         std::string name;
         unsigned flags = 0;
@@ -529,7 +551,7 @@ bool PackageTasks::Dispatch(unsigned cmd, unsigned connection, AssetStore& store
             if (cmd == 35) return Create(store, id, name, flags);
             const auto* row = store.Index().Find(id);
             if (!row) return false;
-            if (!edit) return !row->text60.empty() || (!row->text68.empty() && !store.Directory(id).empty());
+            if (!edit) return IsLocal(store.Index(), *row) && (!row->text60.empty() || !store.Directory(id).empty());
             if (!(row->flags[12] & 8)) return false;
             fs::path path;
             if (!row->text5c.empty()) return store.PrivatePath(row->text5c, path) && fs::is_directory(path);
@@ -541,7 +563,8 @@ bool PackageTasks::Dispatch(unsigned cmd, unsigned connection, AssetStore& store
             while (!serial || value == noHandle || handles.contains(value));
             handles.emplace(value, Handle{id, edit != 0});
         }
-        return output.Write(&value, 8) == 8 && (cmd != 35 || output.WriteKUID(ok ? id : invalid) == 4) &&
+        // 45F2A4 skips the KUID replacement on failure, not the write at 45F33F.
+        return output.Write(&value, 8) == 8 && (cmd != 35 || output.WriteKUID(ok ? id : requested) == 4) &&
                Paths(store, ok ? id : invalid, edit != 0, output) && !output.Failed();
     }
     if (cmd >= 31 && cmd <= 34) {
@@ -584,7 +607,9 @@ bool PackageTasks::Dispatch(unsigned cmd, unsigned connection, AssetStore& store
                 });
             }
         }
-        if (ok) for (auto& [key, other] : handles) if (other.id == handle.id) other.editing = false;
+        // 4B9D56 downgrades the committing handle. Other editors still own a retained draft.
+        if (ok && cmd == 34 && (flags & 1)) it->second.editing = false;
+        else if (ok) for (auto& [key, other] : handles) if (other.id == handle.id) other.editing = false;
         // 4B9B3D reports failure to dispose of the edit separately. Our publisher moves it before success.
         return Flag(output, ok) && (cmd != 34 || Flag(output, 0));
     }
@@ -598,6 +623,7 @@ bool PackageTasks::Dispatch(unsigned cmd, unsigned connection, AssetStore& store
         if (cmd == 36) {
             if (!row || std::any_of(handles.begin(), handles.end(), [&](const auto& h) { return h.second.id == id; }))
                 return Flag(output, 0);
+            const bool eraseRow = erase && !(row->flags[4] & 0xa0) && !IsArchived(store.Index(), *row);
             bool removed = false;
             if (!row->text5c.empty()) {
                 removed = store.Revert(id);
@@ -608,7 +634,7 @@ bool PackageTasks::Dispatch(unsigned cmd, unsigned connection, AssetStore& store
                 removed = true;
             }
             row = store.Index().Find(id);
-            if (removed && erase && row && !(row->flags[4] & 0xa8) && !IsInstalled(*row)) {
+            if (removed && eraseRow && row && !IsInstalled(*row)) {
                 auto& index = store.MutableIndex();
                 index.records.erase(index.records.begin() + (row - index.records.data()));
                 index.Rebuild();
@@ -623,8 +649,8 @@ bool PackageTasks::Dispatch(unsigned cmd, unsigned connection, AssetStore& store
         if (!row) return true;
         auto& record = store.MutableIndex().records[row - store.Index().records.data()];
         if (cmd == 41) {
-            if (record.word0c != UINT32_MAX || word == UINT32_MAX) return true;
-            record.word0c = word;
+            // 4B48E2 skips the assignment for known sizes, but not the change mask.
+            if (record.word0c == UINT32_MAX) record.word0c = word;
             return store.MarkRowDirty(record, 2);
         }
         if (record.flags[5] & 8) return true;

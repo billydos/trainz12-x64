@@ -1,11 +1,15 @@
 #undef NDEBUG
+#include "../Acs.h"
 #include "../AssetState.h"
 #include "../AssetStore.h"
 #include "../IndexWriter.h"
 #include "../RpcServer.h"
+#include "Commands.h"
 #include "Stream.h"
 
 #include <windows.h>
+#include <algorithm>
+#include <cstdlib>
 #include <cassert>
 #include <cstdio>
 #include <fstream>
@@ -85,15 +89,133 @@ void ValidationReport(AssetStore& store, const fs::path& primary)
         std::vector<uint8_t> result(message.data, message.data + message.size);
         result.push_back(valid);
         assert(host.SendRequest({141, 2, result}) && host.ReadReply(reply));
-        if (!valid) {
-            std::vector<uint8_t> expected{73, 0, 0, 0};
-            expected.insert(expected.end(), result.begin(), result.end() - 1);
-            assert(client.ReadReply(reply) && reply.command == NoticeType && reply.id == 3 && reply.payload == expected);
-        }
+        std::vector<uint8_t> expected{73, 0, 0, 0};
+        expected.insert(expected.end(), result.begin(), result.end() - 1);
+        assert(client.ReadReply(reply) && reply.command == NoticeType && reply.id == 3 && reply.payload == expected);
         assert(client.ReadReply(reply) && reply.command == ReplyType && reply.id == 73 &&
                reply.payload == std::vector<uint8_t>{valid});
         assert(IsFaulty(store.Index(), *store.Index().Find(asset)) == !valid);
     }
+    assert(client.Disconnect() && host.Disconnect() && !a.get() && !b.get());
+}
+
+using Body = std::vector<uint8_t>;
+
+Body Wire(auto write)
+{
+    Jet::DynamicBuffer buffer;
+    TBuffer stream(buffer);
+    write(stream);
+    assert(!stream.Failed());
+    return {buffer.data, buffer.data + buffer.size};
+}
+
+void RequestBoundaries(AssetStore& store, const fs::path& primary)
+{
+    RpcServer server(store);
+    std::jthread worker([&](std::stop_token token) { server.RunWorker(token); });
+    // A three-byte tail is neither a complete word nor a valid subcommand.
+    for (unsigned flag : {0u, 1u}) for (const auto& [id, name] : commands) {
+        auto [client, done] = ConnectClient(store, server, primary, flag);
+        assert(client.SendRequest({id, 19, {255, 255, 255}}));
+        Frame reply;
+        if (id == 0 || id == 141 || id == 160 || id == 161 || id == 190) {
+            assert(client.ReadReply(reply) && reply.command == ReplyType && reply.id == 19);
+            assert(client.SendRequest({id, 20, {}}));
+            Frame clean;
+            assert(client.ReadReply(clean) && clean.command == ReplyType && clean.id == 20);
+            assert(reply.payload == clean.payload && client.Disconnect());
+        } else {
+            if (done.wait_for(std::chrono::seconds(3)) != std::future_status::ready) {
+                std::fprintf(stderr, "Expected disconnect: %u %s flag %u\n", id, name, flag);
+                std::abort();
+            }
+            assert(!client.ReadReply(reply));
+        }
+        assert(!done.get() && !server.Stopping());
+    }
+    std::puts("RPC boundaries: 148 commands x 2 session modes passed");
+}
+
+void RemoteNotices(AssetStore& store, const fs::path& primary)
+{
+    RpcServer server(store);
+    auto [client, a] = ConnectClient(store, server, primary, 0);
+    auto [host, b] = ConnectClient(store, server, primary, 1);
+    Frame reply;
+    const auto ack = [&](Connection& peer, unsigned tx, const Body& expected = {}) {
+        assert(peer.ReadReply(reply) && reply.command == ReplyType && reply.id == tx && reply.payload == expected);
+    };
+    const auto notice = [&](unsigned event, const Body& expected) {
+        assert(client.ReadReply(reply) && reply.command == NoticeType && reply.id == event && reply.payload == expected);
+    };
+    assert(host.SendRequest({140, 1, {}}));
+    ack(host, 1);
+    const auto start = Wire([](TStream& s) {
+        s.Write("\0", 1);
+        s.WriteString("http://unavailable.invalid/");
+        s.Write32(0);
+        s.Write32(UINT32_MAX);
+        assert(Acs::WriteTree(s, {}));
+    });
+    auto submit = [&] {
+        assert(client.SendRequest({230, 2, start}) && client.ReadReply(reply));
+        assert(reply.command == ReplyType && reply.id == 2 && reply.payload.size() == 30 && !reply.payload[8]);
+        return Body(reply.payload.begin(), reply.payload.begin() + 8);
+    };
+    const auto handle = submit();
+    auto cancel = submit();
+    cancel.push_back(1);
+    assert(client.SendRequest({231, 3, cancel}));
+    ack(client, 3);
+    server.Tick(1);
+    const auto terminal = Wire([](TStream& s) {
+        s.Write("\1", 1);
+        s.Write32(0); s.Write32(2); s.Write32(0);
+        s.WriteString(""); s.Write32(0);
+    });
+    auto update = handle;
+    update.insert(update.end(), terminal.begin(), terminal.end());
+    notice(4, update);
+    server.Tick(2);
+    assert(client.SendRequest({232, 4, handle}));
+    ack(client, 4, terminal); // No cancelled or duplicate notice.
+    assert(host.SendRequest({141, 5, {}}));
+    ack(host, 5); // No cross-client notice or stale host response.
+
+    const auto keywords = [&](unsigned command, unsigned tx, const char* path, bool ok, const char* key) {
+        assert(client.SendRequest({command, tx, Wire([&](TStream& s) { s.WriteString(path); })}));
+        notice(3, Wire([&](TStream& s) {
+            s.Write32(tx); s.Write32(0); s.Write32(1);
+            s.Write32(ok ? 4 : 3); s.WriteString(key); s.Write32(0);
+        }));
+        if (tx) ack(client, tx, {uint8_t(ok)});
+    };
+    keywords(7, 0, "missing.kw", false, "$tadtask_keyw_nobackup");
+    keywords(6, 6, "../escape.kw", false, "$tadtask_keyw_save_err");
+    keywords(6, 7, "backup.kw", true, "$tadtask_keyw_backedup");
+    keywords(7, 8, "backup.kw", true, "$tadtask_keyw_restored");
+
+    assert(client.SendRequest({192, 9, {}}) && client.ReadReply(reply) && reply.id == 9 && reply.payload.size() == 4);
+    const Body archive = reply.payload;
+    const auto hosted = [&](unsigned cmd, unsigned tx, const Body& args, const Body& response, const Body& expected) {
+        Body request = archive;
+        request.insert(request.end(), args.begin(), args.end());
+        assert(client.SendRequest({cmd, tx, request}) && host.ReadReply(reply));
+        assert(reply.command == NoticeType && reply.id == 1 && reply.payload.size() > 8);
+        assert(reply.payload[0] == (cmd == 211 ? 2 : 3));
+        assert(std::equal(archive.begin(), archive.end(), reply.payload.begin() + 4));
+        assert(host.SendRequest({141, 10, response}));
+        ack(host, 10);
+        notice(3, Wire([&](TStream& s) { s.Write32(tx); s.Write32(0); s.Write32(0); }));
+        if (tx) ack(client, tx, expected);
+    };
+    hosted(211, 11, Wire([](TStream& s) { s.WriteString("host.cmpa"); }), {1}, {1});
+    const auto selection = Wire([](TStream& s) { s.Write32(1); s.WriteKUID(asset); });
+    hosted(195, 12, selection, selection, selection);
+    hosted(195, 0, selection, {}, {});
+    assert(client.SendRequest({196, 13, archive}));
+    ack(client, 13);
     assert(client.Disconnect() && host.Disconnect() && !a.get() && !b.get());
 }
 
@@ -211,15 +333,37 @@ void Settings(AssetStore& store, const fs::path& primary)
             assert((s.ReadKUID() == asset) == (*name == 0));
         });
     }
+    const auto setByte = [&](unsigned command, uint8_t value) {
+        call(command, [&](TStream& s) { s.WriteKUID(asset); s.Write(&value, 1); }, empty);
+    };
+    const auto* row = store.Index().Find(asset);
+    call(53, [](TStream& s) { s.WriteKUID(asset); s.WriteString("Alpha||Beta"); }, empty);
+    assert(HasToken(row->text58, "alpha") && HasToken(row->text58, "beta"));
+    call(53, [](TStream& s) { s.WriteKUID(asset); s.WriteString("Again"); }, empty);
+    const auto flags = row->flags[4];
+    setByte(51, 2);
+    assert(row->flags[4] == (flags | 1));
+    setByte(51, flags & 1);
+    assert(row->flags[4] == flags);
+    setByte(50, 0);
+    assert(row->rating == 255);
+    setByte(55, 4);
+    setByte(55, 6);
+    assert(row->rating == 4);
+    call(52, [](TStream& s) { s.WriteKUID(asset); s.WriteString("record"); }, empty);
+    call(54, [](TStream& s) { s.WriteKUID(asset); s.WriteString("explicit"); }, empty);
+    assert(row->text48 == "record" && row->text4c == "explicit" && row->text58.starts_with("explicit"));
     call(8, [](TStream& s) { s.Write32(150); }, empty);
     call(8, [](TStream& s) { s.Write32(100); }, empty);
     call(5, empty, [](TStream& s) { assert(s.Read32() == 150); });
     call(271, empty, [](TStream& s) { uint8_t ready; assert(s.Read(&ready, 1) == 1 && !ready); });
-    call(270, [](TStream& s) { s.Write("\1", 1); }, empty);
+    assert(client.SendRequest({270, ++serial, {1}}));
     assert(client.ReadReply(notice) && notice.command == NoticeType && !notice.id);
     assert((notice.payload == std::vector<uint8_t>{0, 2, 0, 0}));
+    Frame ack;
+    assert(client.ReadReply(ack) && ack.command == ReplyType && ack.id == serial && ack.payload.empty());
     assert(client.Disconnect() && !worker.get());
-    assert(server.Stopping());
+    assert(!server.Stopping());  // Flag-zero helpers are not counted.
     assert(!Change(store, 103, [&](TStream& s) { key(s, "label"); s.Write32(8); s.Write("bad", 3); }));
     assert(!Change(store, 50, [](TStream& s) { s.WriteKUID(asset); }));
     assert(store.Index().settings.at({"local-settings", "label"}) == "blue");
@@ -400,6 +544,8 @@ void Exercise(const fs::path& root, const fs::path& base)
         assert(store.Open(base) && store.Source() == IndexSource::Primary);
         Sessions(store, primary);
         QueuedRead(store, primary);
+        RequestBoundaries(store, primary);
+        RemoteNotices(store, primary);
         assert(store.Index().Find(asset)->text50 == "Rescue" && store.Close());
     }
 }

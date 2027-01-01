@@ -26,6 +26,7 @@ struct Client {
     unsigned connection;
     Jet::DynamicBuffer response;
     TBuffer result{response};
+    unsigned transaction = 0;
 
     bool Request(unsigned command, auto... args)
     {
@@ -35,7 +36,7 @@ struct Client {
         TBuffer input(message);
         (Put(input, args), ...);
         input.Seek(0);
-        const bool ok = tasks.Dispatch(command, connection, store, input, result);
+        const bool ok = tasks.Dispatch(command, connection, store, input, result, ++transaction);
         result.Seek(0);
         return ok;
     }
@@ -124,9 +125,9 @@ void Replay(const fs::path& root, const fs::path& base, const fs::path& cmpa, co
         assert(store.Revert(id) && !fs::exists(edit) && store.Directory(id).empty());
         // Indexing a CMPA must not install a member without the command host.
         assert(client.Word(195, handle, 1, id) == 1 && client.result.ReadKUID() == id && store.Directory(id).empty());
-        tasks.host = [&](unsigned connection, Jet::DynamicBuffer& request, Jet::DynamicBuffer& response) {
+        tasks.host = [&](unsigned connection, unsigned tx, Jet::DynamicBuffer& request, Jet::DynamicBuffer& response) {
             TBuffer in(request), out(response);
-            assert(connection == 1 && in.Read32() == 3 && in.Read32() == handle);
+            assert(connection == 1 && tx == client.transaction && in.Read32() == 3 && in.Read32() == handle);
             const fs::path path(in.ReadString());
             assert(path == root / "stock.cmpa" && in.Read32() == 1 && in.ReadKUID() == id && in.AtEnd());
             std::string bytes;
@@ -188,9 +189,17 @@ unsigned Exercise(const fs::path& root, const fs::path& base)
     const auto& rows = store.Index().tables.archives;
     assert(one.Word(205, 17) == 3 && one.Word(204, 17) == 2);
     assert(one.result.ReadKUID() == b && one.result.ReadKUID() == a);
+    assert(one.Bytes(207, 17) == 100 + 2 * 0x100000);
+    const unsigned other = one.Word(192), handle = one.Word(192);
+    assert(other && handle && other != handle);
+    assert(one.Byte(202, other, c) && one.Byte(202, handle, c) && !store.Index().Find(c));
     assert(one.Request(196, 17));
-    const unsigned handle = one.Word(192);
-    assert(handle && one.Byte(208, handle) && !two.Byte(208, handle));
+    // Removing the first row moves the last row ahead of the other candidate.
+    assert(one.Word(194, 1, c) == 1 && one.result.Read32() == handle);
+    assert(one.Request(203, other, c) && one.Request(203, handle, c));
+    assert(one.Byte(202, other, huge) && one.Bytes(207, other) == 0x7d000000);
+    assert(!one.Byte(202, other, a) && one.Request(196, other));
+    assert(one.Byte(208, handle) && !two.Byte(208, handle));
     assert(!two.Byte(202, handle, b));
     assert(one.Request(197, handle, "Local"));
     assert(one.Request(199, handle, 1, "local.cmpa"));
@@ -204,7 +213,9 @@ unsigned Exercise(const fs::path& root, const fs::path& base)
     assert(rows.at(0).label == "Local" && rows[0].word08 == 1 && rows[0].path == "local.cmpa");
     assert(two.Byte(208, handle));
     assert(two.Request(197, handle, "Abandoned") && two.Request(203, handle, a));
-    assert(two.Word(205, handle) == 1);
+    assert(two.Word(205, handle) == 1 && one.Word(205, handle) == 1);
+    assert(!one.Request(209, handle) && !one.Request(196, handle));
+    tasks.Disconnect(1);
     assert(store.Flush());
     AssetIndex checkpoint;
     assert(ReadIndex(root / "assets.tdx", checkpoint));
@@ -222,7 +233,7 @@ unsigned Exercise(const fs::path& root, const fs::path& base)
     const unsigned imported = handle == 23 ? 24 : 23;
     File(root / "archive.cmpa", 1, imported);
     File(root / "legacy.cmpa", 0, imported);
-    File(root / "bad.cmpa", 1, imported + 1, true);
+    File(root / "bad.cmpa", 1, imported, true);
     File(base / "outside.cmpa", 1, imported + 2);
     assert(!one.Word(193, "bad.cmpa") && !one.Word(193, (base / "outside.cmpa").string()));
     assert(rows.size() == 1 && !store.Index().Find(c));
@@ -231,28 +242,36 @@ unsigned Exercise(const fs::path& root, const fs::path& base)
     assert(rows.size() == 2 && rows[1].label == "archive" && rows[1].word08 == 1);
     assert(store.Index().Find(c) && store.Index().Find(c)->text50 == "New Asset");
     assert(one.Byte(210, imported, "archive.cmpa") && one.Byte(210, imported, "legacy.cmpa"));
+    assert(one.Byte(210, imported, "bad.cmpa")); // 210 checks the header, not the member chain.
     assert(!one.Byte(210, handle, "archive.cmpa") && !one.Byte(210, imported, "..\\base\\outside.cmpa"));
     assert(one.Word(194, 4, a, c, b, c) == 2);
     assert(one.result.Read32() == imported && one.result.Read32() == handle);
     assert(one.Word(194, 2, a, huge) == 1 && one.result.Read32() == handle);
     assert(one.Word(195, imported, 1, c) == 1 && one.result.ReadKUID() == c);
     assert(!one.Byte(211, handle, "failed.cmpa"));
+    assert(rows[0].path == "failed.cmpa" && !fs::exists(root / "failed.cmpa"));
     assert(!one.Byte(211, handle, "assets.tdx") && !one.Byte(211, handle, "..\\outside.cmpa"));
 
     // Exercise both directions of the host protocol and reopen the delegated file on disk.
-    tasks.host = [&](unsigned conn, Jet::DynamicBuffer& request, Jet::DynamicBuffer& response) {
+    tasks.host = [&](unsigned conn, unsigned tx, Jet::DynamicBuffer& request, Jet::DynamicBuffer& response) {
         TBuffer in(request), out(response);
-        assert(conn == 1);
+        assert(conn == 1 && tx == one.transaction);
         const auto op = in.Read32();
         assert(in.Read32() == imported);
         const fs::path path(in.ReadString());
-        assert(in.Read32() == 2 && in.ReadKUID() == a && in.ReadKUID() == c && in.AtEnd() && !in.Failed());
+        const unsigned count = in.Read32();
+        if (op == 3 && count == 1) {
+            assert(path == root / "archive.cmpa" && in.ReadKUID() == c && in.AtEnd());
+            return true;
+        }
+        assert(count == 2 && in.ReadKUID() == a && in.ReadKUID() == c && in.AtEnd() && !in.Failed());
         if (op == 3) {
             assert(path == root / "archive.cmpa");
             out.Write32(1);
             out.WriteKUID(c);
         } else {
             assert(op == 2);
+            assert(rows[1].path == path.filename().string());
             File(path, 1, imported);
             if (path == root / "unconfirmed.cmpa") return true; // diagnostics only
             if (path == root / "stock-result.cmpa")
@@ -264,6 +283,7 @@ unsigned Exercise(const fs::path& root, const fs::path& base)
         return !out.Failed();
     };
     assert(!one.Byte(211, handle, "archive.cmpa"));
+    assert(one.Word(195, imported, 1, c) == 0);
     assert(one.Word(195, imported, 2, a, c) == 1 && one.result.ReadKUID() == c);
     assert(!one.Byte(211, imported, "unconfirmed.cmpa") && one.Byte(210, imported, "unconfirmed.cmpa"));
     assert(!one.Byte(211, imported, "stock-result.cmpa") && one.Byte(210, imported, "stock-result.cmpa"));
@@ -274,7 +294,7 @@ unsigned Exercise(const fs::path& root, const fs::path& base)
     assert(one.Request(196, handle));
     assert(!one.Word(204, handle) && !one.Word(205, handle) && !one.Bytes(207, handle));
     assert(!one.Byte(202, handle, a) && !one.Request(195, handle, 0));
-    for (unsigned cmd : {196, 208, 209}) assert(one.Request(cmd, handle) && one.result.AtEnd());
+    for (unsigned cmd : {196, 208, 209, 210, 211}) assert(one.Request(cmd, handle) && one.result.AtEnd());
     for (unsigned cmd : {210, 211}) assert(one.Request(cmd, handle, "gone.cmpa") && one.result.AtEnd());
     assert(store.Close());
     return imported;

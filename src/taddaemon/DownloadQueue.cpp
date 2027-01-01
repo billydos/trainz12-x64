@@ -245,8 +245,9 @@ bool DownloadQueue::UploadCommand(TStream& input, TStream& output)
         if (uploads.size() >= maxTasks || value > maxAssets - assetCount ||
             input.Size() - input.Position() != 8 * value + 1) return false;
         Upload upload;
-        upload.assets.reserve(value);
-        for (unsigned i = 0; i < value; ++i) upload.assets.push_back(input.ReadKUID());
+        // 48129E prepends each KUID. Fill backwards once instead of shifting the prefix.
+        upload.assets.resize(value);
+        for (unsigned i = value; i; --i) upload.assets[i - 1] = input.ReadKUID();
         uint8_t preview;
         if (input.Read(&preview, 1) != 1 || !End(input)) return false;
         do { ++nextUpload; } while (!nextUpload || uploads.contains(nextUpload));
@@ -284,8 +285,9 @@ void DownloadQueue::Disconnect(unsigned connection)
     requests.erase(requests.lower_bound(prefix), requests.upper_bound(prefix | UINT32_MAX));
 }
 
-void DownloadQueue::Tick(AssetStore& store)
+std::vector<DownloadQueue::Notice> DownloadQueue::Tick(AssetStore& store)
 {
+    std::vector<Notice> notices;
     if (pending) {
         pending = false;
         for (auto& [handle, request] : requests) {
@@ -293,6 +295,11 @@ void DownloadQueue::Tick(AssetStore& store)
             // No resolver or live transport: 4D358F / 4D5407 leave the task's network error at 2.
             request.error = 2;
             request.done = true;
+            // 4695CD: snapshot the handle and status together; send after releasing the store lock.
+            Jet::DynamicBuffer bytes;
+            TBuffer out(bytes);
+            if (out.Write(&handle, 8) == 8 && request.Write(out))
+                notices.push_back({unsigned(handle >> 32), {bytes.data, bytes.data + bytes.size}});
         }
         for (auto& [id, upload] : uploads) {
             if (upload.done) continue;
@@ -303,16 +310,16 @@ void DownloadQueue::Tick(AssetStore& store)
     }
 
     auto& t = store.MutableIndex().tables;
-    if (!refresh && t.downloadEntries.empty()) return;
+    if (!refresh && t.downloadEntries.empty()) return notices;
     const auto now = Jet::Time::TimeStamp();
-    if (now < retryAt) return;
+    if (now < retryAt) return notices;
     // 46EFB0 / 46FB10: a stale manifest needs a live request (cache bypass flag 2).
     // Offline, keep the refresh pending for the same retry interval instead of claiming success.
     if (refresh) {
         if (t.downloadTime <= now && now - t.downloadTime < 21600) refresh = false;
         else retryAt = now + 60;
     }
-    if (t.downloadEntries.empty()) return;
+    if (t.downloadEntries.empty()) return notices;
     if (ApplyListing(store, t.downloadEntries.front())) {
         t.downloadEntries.erase(t.downloadEntries.begin());
     } else if (++retries <= 3) {
@@ -325,6 +332,7 @@ void DownloadQueue::Tick(AssetStore& store)
         retries = 0;
         refresh = false;
     }
+    return notices;
 }
 
 bool DownloadQueue::Dispatch(unsigned cmd, unsigned connection, AssetStore& store, TStream& input, TStream& output)
@@ -354,8 +362,9 @@ bool DownloadQueue::Dispatch(unsigned cmd, unsigned connection, AssetStore& stor
         std::fprintf(stderr, "Unexpected prompt reply: connection %u transaction %u\n", connection, transaction);
         return true;
     }
-    case 160: return End(input) && output.Write32(t.status) == 4;
-    case 161: return End(input) && output.Write(&t.statusValue, 4) == 4;
+    // 460B70 / 460BC0 read no request fields, including no end-of-stream check.
+    case 160: return output.Write32(t.status) == 4;
+    case 161: return output.Write(&t.statusValue, 4) == 4;
     case 230: return Start(connection, store, input, output);
     case 231:
     case 232: {

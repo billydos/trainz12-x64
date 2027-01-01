@@ -273,7 +273,7 @@ bool Mappings(AssetStore& store, bool batch, TStream& input, TStream& output)
         const auto from = input.ReadKUID(), to = input.ReadKUID();
         const auto size = batch ? input.Read32() : 0;
         if (input.Failed()) return false;
-        auto* record = const_cast<AssetRecord*>(index.Find(to));
+        const auto* record = index.Find(to);
         if (from != invalid && to != invalid && from != to) {
             if (!changed && !store.MarkTablesDirty(2)) return false;
             changed = true;
@@ -301,8 +301,8 @@ bool Mappings(AssetStore& store, bool batch, TStream& input, TStream& output)
             }
         }
         if (!batch) continue;
-        // 45F8C6 / 4BD810: inspect the resolved target, set the original target's size.
-        const auto* target = index.Find(ResolvePrimary(index, to));
+        // 45F8D5 overwrites the target with the resolved KUID before both calls.
+        auto* target = const_cast<AssetRecord*>(index.Find(ResolvePrimary(index, to)));
         if (target && IsInstalled(*target)) {
             const auto missing = HasMissingDependencies(index, *target);
             if (!missing) return false;
@@ -310,9 +310,9 @@ bool Mappings(AssetStore& store, bool batch, TStream& input, TStream& output)
         }
         if (output.Write32(i) != 4) return false;
         ++requested;
-        if (record && record->word0c == UINT32_MAX) {
-            record->word0c = size;
-            if (!store.MarkRowDirty(*record, 2)) return false;
+        if (target) {
+            if (target->word0c == UINT32_MAX) target->word0c = size;
+            if (!store.MarkRowDirty(*target, 2)) return false;
         }
     }
     if (batch) {

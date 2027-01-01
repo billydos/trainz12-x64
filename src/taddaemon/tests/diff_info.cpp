@@ -37,7 +37,8 @@ void Archive(const fs::path& path)
         entries += Word(unsigned(44 + members.size())) + Word(unsigned(data.size())) + entry;
         members += data;
     };
-    add("config.txt", "kuid <kuid:447264:1022>\ntrainz-build 3.4\ndescription \"Station\"\n");
+    add("config.txt", "kuid <kuid:447264:1022>\ntrainz-build 3.4\ndescription \"Station\"\n"
+                      "thumbnails { 0 { image \"station.jpg\" } }\n");
     add("a.dat", "one");
     std::ofstream out(path, std::ios::binary);
     out << "ARCHINFO" << Word(32) << "0CRA" << Word(0x102) << Word(2) << Word(unsigned(44 + members.size()))
@@ -67,6 +68,8 @@ void Exercise(const fs::path& dir)
     assert(index.records.size() == 1 && index.records.front().id == asset);
     // Put the child in a different snapshot block from its cached parent.
     for (int i = 1; i < 256; ++i) index.records.emplace_back().id = {2, i, 0};
+    constexpr KUID remote{2, 1, 0}, negative{-2, 17, 127};
+    index.records[2].id = negative;
     auto& b = index.records.emplace_back();
     b.id = builtin;
     b.text64 = "builtin\\ts12a";
@@ -113,36 +116,92 @@ void Exercise(const fs::path& dir)
     };
     const auto noPath = Word(0) + Text("");
     const auto emptyPackage = Tag("compression", 3, "");
+    const auto lzss = Tag("compression", 3, "LZSS\0"s);
+    const auto localPath = Text("local") + Text("hash-14\\kuid 1 21/");
     assert(call(20, missing) == Tree(""));
     assert(call(23, missing) == noPath);
     assert(call(28, missing) == Text(""));
     assert(call(29, missing) == noPath + Word(0) + Word(0));
     assert(call(48, missing) == Tree(emptyPackage));
+    assert(call(28, remote) == Text("<< Downloading description... >>"));
+    assert(call(29, remote) == noPath + Word(0) + Word(UINT_MAX));
+    assert(call(28, negative) == Text(""));
+    assert(call(29, negative) == noPath + Word(0) + Word(0));
+    fs::create_directories(root / "cache/thumbnails");
+    const auto cached = "thumbnails/kuid2 9 127 2.jpg";
+    std::ofstream(root / "cache" / cached) << "preview";
+    assert(call(29, missing) == Text("cache") + Text(cached) + Word(0) + Word(1));
     assert(call(20, asset) == Tree(local));
-    assert(call(23, asset) == Text("local") + Text("hash-14\\kuid 1 21/"));
+    assert(call(23, asset) == localPath);
     a.flags[5] |= 8;
-    assert(call(23, asset) == noPath && call(23, asset, 1) != noPath);
+    assert(call(23, asset) == noPath && call(23, asset, 255) == localPath);
     a.flags[5] &= ~8;
     assert(call(28, asset) == Text("House"));
     a.text48 = "Edited";
     assert(call(28, asset) == Text("Edited"));
     assert(call(29, asset, 100) == Text("local") + Text("hash-14\\kuid 1 21\\large.jpg") + Word(0) + Word(1));
-    assert(call(48, asset, 1) == Tree(local + Tag("compression", 3, "LZSS\0"s) +
-                                      Tag("files", 0, Tag("large.jpg", 4, Word(3) + "\0abc"s))));
+    assert(call(48, asset, 1) == Tree(local + lzss + Tag("files", 0, Tag("large.jpg", 4, Word(3) + "\0abc"s))));
     assert(fs::remove(package / "large.jpg"));
     std::ofstream(package / "large.texture") << "compiled";
     std::ofstream(package / "large.texture.txt") << "source";
     assert(call(48, asset, 2) == Tree(local + emptyPackage + Tag("files", 0, Tag("large.texture.txt", 4, "source"))));
+    std::ofstream(package / "bad.ext") << "unsupported";
+    assert(call(48, asset, 1) == Tree(lzss));
+    assert(fs::remove(package / "bad.ext"));
+    // A bad chump falls through to text. The indexed build is still 3.0.
+    std::ofstream(package / "config.chump", std::ios::binary) << "ACS$";
+    assert(call(20, asset) == Tree("") && call(23, asset) == noPath && call(23, asset, 1) == localPath);
+    assert(call(48, asset) == Tree(emptyPackage));
+    std::ofstream(package / "config.txt") << "kuid <kuid:1:21>\ntrainz-build 2.4\n";
+    const auto legacy = Tag("kuid", 13, Word(1) + Word(21)) + Tag("trainz-build", 2, Word(0x4019999a));
+    assert(call(20, asset) == Tree(legacy));
+    assert(call(48, asset, 2) == Tree(legacy + Tag("asset-filename", 3, "kuid 1 21\0"s) + emptyPackage +
+                                      Tag("files", 0, Tag("large.texture.txt", 4, "source"))));
+    std::ofstream(package / "config.chump", std::ios::binary) << Tree(local);
+    assert(call(20, asset) == Tree(local));
     const auto archive = Tag("kuid", 13, Word(447264) + Word(1022)) + Tag("trainz-build", 2, Word(0x4059999a)) +
-                         Tag("description", 3, "Station\0"s);
+                         Tag("description", 3, "Station\0"s) +
+                         Tag("thumbnails", 0, Tag("0", 0, Tag("image", 3, "station.jpg\0"s)));
     assert(call(20, builtin) == Tree(archive));
     assert(call(23, builtin, 1) == Text(b.text64) + Text(b.text60));
     assert(call(28, builtin) == Text("Station"));
     assert(call(48, builtin) == Tree(archive + emptyPackage + Tag("files", 0, Tag("a.dat", 4, "one"))));
+    b.text5c = "editing\\Station";
+    fs::create_directories(root / b.text5c);
+    std::ofstream(root / b.text5c / "config.txt") << "description \"Draft\"\n";
+    std::ofstream(root / b.text5c / "station.jpg") << "edit preview";
+    assert(call(20, builtin) == Tree(archive) && call(28, builtin) == Text("Station"));
+    assert(call(23, builtin) == Text(b.text64) + Text(b.text60));
+    assert(call(29, builtin, 32) == Text("editing") + Text("Station\\station.jpg") + Word(0) + Word(1));
+    assert(call(48, builtin, 1) == Tree(lzss));
+    b.text5c.clear();
     b.text64 = "builtin\\missing";
     assert(call(23, builtin) == noPath);
+    assert(call(23, builtin, 1) == Text(b.text64) + Text(b.text60));
+    b.flags[5] &= ~1;
+    assert(call(23, builtin, 1) == noPath);
+    b.flags[5] |= 1;
     assert(call(20, builtin) == Tree(""));
     assert(call(48, builtin) == Tree(emptyPackage));
+    a.text64 = b.text64;
+    a.text60 = "hash-14\\kuid 1 21";
+    a.flags[12] &= ~4;
+    assert(call(20, asset) == Tree(local) && call(23, asset) == noPath);
+    assert(call(23, asset, 1) == Text(a.text64) + Text(a.text60));
+    a.text64 = "original";
+    const auto original = root / a.text64 / a.text60;
+    fs::create_directories(original);
+    std::ofstream(original / "config.chump", std::ios::binary) << Tree(legacy);
+    assert(call(23, asset) == Text("original") + Text(a.text60));
+    a.text5c = "editing\\Station";
+    a.text68.clear();
+    assert(call(20, asset) == Tree(legacy));
+    a.text5c.clear();
+    a.text68 = "local\\" + a.text60;
+    a.flags[12] |= 4;
+    assert(call(23, asset) == localPath);
+    a.text64.clear();
+    a.text60.clear();
 
     const auto badId = Word(127) + Word(0x4000009);
     auto miss = badId + std::string(101, '\0');
@@ -156,14 +215,22 @@ void Exercise(const fs::path& dir)
         Word(1) + Word(0) + Text("2000s") + Word(42) + Text("textureenv") + Text("TX;ENV;SY") + "\1\0\1"s +
         Word(3) + Word(0x40400000) + Word(1) + Word(0) + Word(2) + Word(0) + Word(3) + Word(0) + Word(1022) + Word(447264) + '\1';
     assert(call(21, asset, 63) == hit);
+    auto named = hit;
+    named.replace(8 + Text("Home").size() + Text("US").size() + Text("").size() + 21 + 4, 4, Text("#1"));
+    assert(call(21, asset, 127) == named);
     assert(rpc(70, [](TStream& s) {
         s.Write32(63); s.Write32(3); s.WriteKUID(asset); s.WriteKUID(missing); s.WriteKUID(asset);
     }) == hit + miss + hit);
     assert(rpc(70, [](TStream& s) { s.Write32(0); s.Write32(0); }).empty());
+    rpc(70, [](TStream& s) { s.Write32(8); }, false);
+    rpc(70, [](TStream& s) { s.Write32(0); s.Write32(0); s.WriteKUID(asset); }, false);
     rpc(70, [](TStream& s) { s.Write32(0); s.Write32(2); s.WriteKUID(asset); }, false);
     rpc(70, [](TStream& s) { s.Write32(0); s.Write32(UINT_MAX); }, false);
     rpc(23, [](TStream& s) { s.WriteKUID(asset); }, false);
     rpc(20, [](TStream& s) { s.WriteKUID(asset); s.Write32(1); }, false);
+    rpc(28, [](TStream& s) { s.Write32(21); }, false);
+    for (unsigned cmd : {21u, 29u, 48u})
+        rpc(cmd, [](TStream& s) { s.WriteKUID(asset); s.Write("bad", 3); }, false);
 
     DependencyDatabase graph;
     constexpr KUID alias{42, 17, 0};
@@ -201,7 +268,6 @@ void Exercise(const fs::path& dir)
     }
     filter(12, false);
     filter(13, false);
-    const auto localPath = Text("local") + Text("hash-14\\kuid 1 21/");
     assert(call(23, asset) == localPath);
     savedParent();
     a.flags[5] = 0xc5; // Both dependency checks cached negative.

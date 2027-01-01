@@ -41,9 +41,11 @@ private:
         unsigned long started;
     };
     void Process(Pending& job);
+    void Broadcast(uint32_t changes);
+    bool Notify(unsigned owner, unsigned event, std::span<const uint8_t> body);
     bool ServeIndependentRead(const Session& editor);
     bool Validate(Pending& job, Jet::DynamicBuffer& output);
-    bool HostCall(unsigned caller, Jet::DynamicBuffer& request, Jet::DynamicBuffer& reply, uint8_t* flags = nullptr);
+    bool HostCall(unsigned caller, Jet::DynamicBuffer& request, Jet::DynamicBuffer& reply);
     struct Tasks;
     std::shared_ptr<Tasks> tasks;
     bool stop = false, draining = false;

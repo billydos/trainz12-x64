@@ -58,20 +58,26 @@ void Exercise(AssetStore& store, bool reopen)
     auto entry = [&](TStream& s) { id(s); s.WriteString("MiXeD"); };
     if (!reopen) {
         call(59, empty, expectWord(unsigned(-2)));
+        call(95, word(100), empty);
+        call(243, empty, expectWord(unsigned(-2)));
         call(244, word(17), empty);
         call(243, empty, expectWord(17));
         call(47, [&](TStream& s) { s.WriteKUID(old); id(s); }, empty);
         call(58, empty, [](TStream& s) { assert((s.ReadKUID() == KUID{17, 100003, 0})); });
         call(95, word(310000), empty);
+        call(95, word(0), empty);
+        call(244, word(unsigned(-2)), empty);
         call(74, [&](TStream& s) {
             s.Write32(2); s.WriteKUID({5, 5, 0}); s.WriteKUID(missing); s.Write32(31);
         }, empty, false);
         assert(!index.secondaryMappings.contains({5, 5, 0}) && index.Find(missing)->word0c == UINT32_MAX);
+        call(47, [](TStream& s) { s.WriteKUID({5, 6, 0}); s.WriteKUID(missing); }, empty);
         call(74, [&](TStream& s) {
             s.Write32(3);
             s.WriteKUID({5, 5, 0}); id(s); s.Write32(31);
-            s.WriteKUID({5, 6, 0}); s.WriteKUID(missing); s.Write32(32);
-            s.WriteKUID({5, 7, 0}); s.WriteKUID(missing); s.Write32(99);
+            // The first size is sent through a redirect, the second directly.
+            s.WriteKUID({5, 7, 0}); s.WriteKUID({5, 6, 0}); s.Write32(32);
+            s.WriteKUID({5, 10, 0}); s.WriteKUID(missing); s.Write32(99);
         }, [](TStream& s) { assert(s.Read32() == 2 && s.Read32() == 1 && s.Read32() == 2); });
         call(74, word(0), expectWord(0));
         {
@@ -102,6 +108,14 @@ void Exercise(AssetStore& store, bool reopen)
         call(25, [&](TStream& s) { named(s); Tree(s, label); }, empty);
         call(25, [&](TStream& s) { named(s); Tree(s, "broken"); }, empty, false);
         call(120, id, expectFlag(false));
+        auto readEmpty = [](TStream& s) {
+            IndexTree tree;
+            assert(Acs::ReadTree(s, tree) && tree.data.empty());
+        };
+        call(121, [&](TStream& s) { id(s); s.WriteString(""); }, readEmpty);
+        call(120, id, expectFlag(false));
+        call(121, entry, readEmpty);
+        call(120, id, expectFlag(true));
         call(122, [&](TStream& s) { entry(s); Tree(s, label); }, empty);
         call(122, [&](TStream& s) { entry(s); Tree(s, {}); s.Write32(1); }, empty, false);
         call(123, [&](TStream& s) { id(s); s.Write32(1); }, empty, false);
@@ -113,6 +127,7 @@ void Exercise(AssetStore& store, bool reopen)
         std::ofstream(store.Root() / "bad.bin", std::ios::binary | std::ios::app).put('x');
         auto* r = const_cast<AssetRecord*>(index.Find(asset));
         r->text4c.clear(); r->BuildSearchText();
+        call(7, text("absent.bin"), expectFlag(false));
         call(7, text("bad.bin"), expectFlag(false));
         assert(r->text4c.empty());
         call(7, text("keywords.bin"), expectFlag(true));
@@ -120,6 +135,8 @@ void Exercise(AssetStore& store, bool reopen)
         assert(Acs::SetTag(language, {"language", std::string_view("RU\0", 3), 3}));
         call(101, [&](TStream& s) { s.WriteString("internet"); Tree(s, language); }, empty);
         call(73, empty, empty);
+        call(130, word(0), empty, false);
+        assert(index.tables.marker == -2);
         call(130, empty, empty);
     }
     call(59, empty, expectWord(17));
@@ -144,9 +161,15 @@ void Exercise(AssetStore& store, bool reopen)
     call(91, text("unknown person"), [](TStream& s) { assert(s.Read32() == UINT32_MAX && !s.Read32() && !s.Read32()); });
     call(94, [](TStream& s) { s.Write32(99); s.Write("", 1); }, expectFlag(false));
     call(94, [](TStream& s) { s.Write32(99); s.Write("\1", 1); }, expectFlag(true));
+    call(94, word(99), empty, false);
+    call(131, empty, empty, false);
+    call(132, empty, empty, false);
+    call(133, empty, empty, false);
     call(134, empty, expectWord(0));
     call(182, empty, [](TStream& s) { assert(s.ReadString() == "7f000000000000ac"); });
     call(183, empty, expectFlag(true));
+    call(182, word(0), empty, false);
+    call(183, word(0), empty, false);
     if (reopen) {
         call(58, empty, [](TStream& s) { assert((s.ReadKUID() == KUID{17, 310001, 0})); });
         call(123, id, empty);

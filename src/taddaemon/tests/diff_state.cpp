@@ -67,6 +67,8 @@ void Versions(AssetIndex& index)
     Query(index, 43, {base}, {});
     Query(index, 43, {latest}, {base, local, absent, legacy});
     Query(index, 45, {base}, {base, local, latest, absent, legacy});
+    Query(index, 45, {invalid}, {invalid});
+    Query(index, 66, {legacy, latest, legacy, invalid}, {base, local, latest, absent, legacy, invalid});
     Query(index, 66, {legacy, base, gap, root}, {root, base, local, gap, latest, absent, legacy});
     Exchange count;
     assert(count.Run(index, 72) && count.output.Read32() == 5 && count.output.AtEnd());
@@ -133,7 +135,17 @@ void Dependencies(AssetIndex& index)
     Query(index, 60, {latest}, {}, 1);
     Query(index, 60, {root}, {}, 0);
     Query(index, 60, {}, {}, 0);
+    Query(index, 46, {}, {}, 0);
     db.Close();
+    // Invalid IDs contribute no edges and require no SQL lookup.
+    Query(index, 42, {invalid}, {});
+    Query(index, 44, {invalid}, {});
+    for (unsigned command : {42u, 44u, 46u, 60u}) {
+        Exchange tx;
+        tx.input.Write32(1);
+        tx.input.WriteKUID(root);
+        assert(!tx.Run(index, command));
+    }
     assert(!HasMissingDependencies(index, parent).has_value() && !HasFaultyDependencies(index, parent).has_value());
     assert(HasMissingDependencies(index, child) == true && HasFaultyDependencies(index, child) == false);
     index.dependencies = nullptr;
@@ -144,6 +156,8 @@ void Dependencies(AssetIndex& index)
 void InvalidInput(const AssetIndex& index)
 {
     for (unsigned command : {42u, 44u, 46u, 60u, 66u, 71u, 75u, 76u}) {
+        Exchange missing;
+        assert(!missing.Run(index, command) && !missing.reply.size);
         Exchange tx;
         tx.input.Write32(0x20000001u);  // count * 8 would wrap to one KUID
         tx.input.WriteKUID(base);

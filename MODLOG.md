@@ -4587,3 +4587,23 @@ These runs do not isolate a particular DLL or implicate the new server library.
 - [Open comparisons](notes/TADDaemon.md#findings-for-the-differential-passes)
   include background revalidation, shutdown ordering, request notices, repair,
   archive handling and persisted metadata. No runtime change or new parity claim.
+
+## TADDaemon — FP2 RPC ordering
+
+- [FP2](notes/TADDaemon.md#fp2--rpc) starts with snapshot replay through both
+  session modes. The stock capture covers 24 commands in the synchronous mode.
+- Send the shutdown notice before replying to command 270 and leave zero counted
+  clients on the normal idle timer. Return offline upload errors for command 57
+  in reverse request order, keeping each error paired with its asset.
+
+## TADDaemon — FP2 RPC comparison
+
+- Compared [all 148 command contracts](tools/tad_rpc.tsv), including offline
+  boundaries, errors, ownership, cancellation and notice ordering. See
+  [evidence and remaining differences](notes/TADDaemon.md#fp2--rpc).
+- Keep host replies opaque until the waiting operation decodes them. Deliver
+  empty validation and archive logs, keyword operation results and owner-only
+  request completion notices. Check all registrations in both dispatch modes.
+- Correct archive miss and removal behavior, package and metadata queries,
+  search tokens after a vertical bar, mapped size updates and scalar patch rows.
+  The stock read capture covers 24 commands; the ledger is not a parity claim.

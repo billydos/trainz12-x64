@@ -203,20 +203,21 @@ bool OpenArchive(AssetStore& store, const std::string& name, TStream& output)
     return output.Write32(row->word120) == 4;
 }
 
-// 445D30: erase by moving the last member of this 128-item block into the gap.
-void RemoveMember(IndexArchive& row, std::vector<KUID>::iterator it)
+// 49EEA0 / 445D30: fill the gap from the same block, affecting later coverage ties.
+// shortcut: the flat tables assume packed blocks; fragmented multi-block edits can differ.
+template<class T>
+void RemoveMember(std::vector<T>& entries, typename std::vector<T>::iterator it, size_t capacity)
 {
-    const size_t pos = it - row.assets.begin();
-    const size_t end = std::min(row.assets.size(), (pos / 128 + 1) * 128);
-    *it = row.assets[end - 1];
-    row.assets.erase(row.assets.begin() + end - 1);
-    row.emptySlots.clear();
+    const size_t pos = it - entries.begin();
+    const size_t last = std::min(entries.size(), (pos / capacity + 1) * capacity) - 1;
+    if (pos != last) *it = std::move(entries[last]);
+    entries.erase(entries.begin() + last);
 }
 
 // 4648D0 / 464FC0: the host gets (op, id, path, counted KUIDs). Its caller releases
 // the store lock while waiting; retain no archive references across that wait.
-bool RunHost(const ArchiveTasks::Host& host, unsigned connection, unsigned op, unsigned handle,
-             const fs::path& path, std::vector<KUID> ids, TStream& output)
+bool RunHost(const ArchiveTasks::Host& host, unsigned connection, unsigned transaction, unsigned op,
+             unsigned handle, const fs::path& path, std::vector<KUID> ids, TStream& output)
 {
     Jet::DynamicBuffer request(static_cast<unsigned>(ids.size() * 8 + 512)), response;
     TBuffer body(request);
@@ -224,13 +225,15 @@ bool RunHost(const ArchiveTasks::Host& host, unsigned connection, unsigned op, u
     if (name.size() >= MAX_PATH || body.Write32(op) != 4 || body.Write32(handle) != 4 ||
         !body.WriteString(name) || !WriteMembers(body, ids)) return false;
     request.Rewind();
-    if (!host || !host(connection, request, response)) {
+    if (!host || !host(connection, transaction, request, response)) {
         // 464CFF leaves the entire selection outstanding; 465341 leaves the export flag clear.
         return op == 3 ? WriteMembers(output, ids) : Flag(output, false);
     }
     response.Rewind();
     TBuffer result(response);
     if (op == 3) {
+        // 464DBB: a completed host call with no full count clears the selection.
+        if (response.size < 4) return output.Write32(0) == 4;
         ids.clear();
         return ReadMembers(result, ids) && WriteMembers(output, ids);
     }
@@ -262,7 +265,8 @@ void ArchiveTasks::Disconnect(unsigned connection)
     });
 }
 
-bool ArchiveTasks::Dispatch(unsigned cmd, unsigned connection, AssetStore& store, TStream& input, TStream& output)
+bool ArchiveTasks::Dispatch(unsigned cmd, unsigned connection, AssetStore& store, TStream& input, TStream& output,
+                            unsigned transaction)
 {
     auto& index = store.MutableIndex();
     auto& rows = index.tables.archives;
@@ -295,6 +299,11 @@ bool ArchiveTasks::Dispatch(unsigned cmd, unsigned connection, AssetStore& store
     }
 
     const unsigned handle = input.Read32();
+    if (input.Failed()) return false;
+    auto row = Find(rows, handle);
+    const bool found = row != rows.end();
+    // 46176B / 46504A return before reading a path on a handle miss.
+    if (!found && (cmd == 210 || cmd == 211)) return true;
     unsigned location = 0;
     KUID id = invalid;
     std::vector<KUID> ids;
@@ -305,8 +314,6 @@ bool ArchiveTasks::Dispatch(unsigned cmd, unsigned connection, AssetStore& store
     else if (cmd == 195 && !ReadMembers(input, ids)) return false;
     if (input.Failed() || !input.AtEnd()) return false;
 
-    auto row = Find(rows, handle);
-    const bool found = row != rows.end();
     auto edit = std::find_if(edits.begin(), edits.end(), [&](const auto& e) {
         return e.store == &store && e.handle == handle;
     });
@@ -317,7 +324,7 @@ bool ArchiveTasks::Dispatch(unsigned cmd, unsigned connection, AssetStore& store
     case 195:
         if (!found) return false;
         if (!store.PrivatePath(row->path, path)) return WriteMembers(output, ids);
-        return RunHost(host, connection, 3, handle, path, std::move(ids), output);
+        return RunHost(host, connection, transaction, 3, handle, path, std::move(ids), output);
     case 196:
         if (!found) return true;
         if (!writable || !store.MarkDirty(1)) return false;
@@ -326,7 +333,7 @@ bool ArchiveTasks::Dispatch(unsigned cmd, unsigned connection, AssetStore& store
             originals.erase(handle);
             edits.erase(edit);
         }
-        rows.erase(row);
+        RemoveMember(rows, row, 13);
         return true;
     case 197:
     case 199:
@@ -349,7 +356,10 @@ bool ArchiveTasks::Dispatch(unsigned cmd, unsigned connection, AssetStore& store
         } else if (it == row->assets.end()) return true;
         if (!owned && !store.MarkDirty(1)) return false;
         if (cmd == 202) row->assets.push_back(id);
-        else RemoveMember(*row, it);
+        else {
+            RemoveMember(row->assets, it, 128);
+            row->emptySlots.clear();
+        }
         if (!owned) Membership(index, id, cmd == 202);
         return cmd == 203 || Flag(output, true);
     }
@@ -381,10 +391,8 @@ bool ArchiveTasks::Dispatch(unsigned cmd, unsigned connection, AssetStore& store
         }
         return true;
     case 210:
-        if (!found) return true;
         return Flag(output, handle && store.PrivatePath(text, path) && ReadFileIndex(path, nullptr) == handle);
     case 211:
-        if (!found) return true;
         if (!writable || !store.PrivatePath(text, path) || _wcsicmp(path.extension().c_str(), L".cmpa"))
             return Flag(output, false);
         if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
@@ -393,7 +401,7 @@ bool ArchiveTasks::Dispatch(unsigned cmd, unsigned connection, AssetStore& store
         if (!owned && !store.MarkDirty(1)) return false;
         row->word08 = Location(path);
         row->path = std::move(text);
-        return RunHost(host, connection, 2, handle, path, Members(*row), output);
+        return RunHost(host, connection, transaction, 2, handle, path, Members(*row), output);
     default:
         return false;
     }

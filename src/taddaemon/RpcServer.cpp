@@ -82,7 +82,7 @@ bool Dispatch(const AssetIndex& index, AssetStore* store, Transaction& tx)
         return output.WriteString(entry == index.settings.end() ? std::string_view("") : entry->second);
     }
     case 190:  // 460C60: archive handles, not ordinal positions.
-        if (!input.AtEnd() || output.Write32(static_cast<unsigned>(archives.size())) != 4) return false;
+        if (output.Write32(static_cast<unsigned>(archives.size())) != 4) return false;
         for (const auto& row : archives) if (output.Write32(row.word120) != 4) return false;
         return true;
     case 191: {
@@ -145,7 +145,7 @@ struct RpcServer::Tasks {
             return updates.Dispatch(cmd, id, store, input, output);
         case 192: case 193: case 194: case 195: case 196: case 197: case 199: case 202:
         case 203: case 204: case 205: case 206: case 207: case 208: case 209: case 210: case 211:
-            return archives.Dispatch(cmd, id, store, input, output);
+            return archives.Dispatch(cmd, id, store, input, output, tx.id);
         case 57: case 135: case 136: case 150: case 160: case 161: case 230: case 231: case 232:
         case 235: case 236: case 240: case 241: case 245:
             return downloads.Dispatch(cmd, id, store, input, output);
@@ -183,14 +183,17 @@ struct RpcServer::Tasks {
 RpcServer::RpcServer(AssetStore& db, HostLauncher launch)
     : tasks(std::make_shared<Tasks>()), launchHost(launch), index(db.Index()), store(&db)
 {
-    tasks->archives.host = [this](unsigned caller, auto& request, auto& reply) {
+    tasks->archives.host = [this](unsigned caller, unsigned transaction, auto& request, auto& reply) {
         // The archive code rechecks the handle after the host returns.
         struct Relock {
             std::recursive_mutex& lock;
             ~Relock() { lock.lock(); }
         } restore{store->Mutex()};
         store->Mutex().unlock();
-        return HostCall(caller, request, reply);
+        if (!HostCall(caller, request, reply)) return false;
+        // 464D68 / 4653A6 read the log from the empty RPC output, not the host response.
+        const uint32_t empty[]{transaction, 0, 0};
+        return Notify(caller, 3, {reinterpret_cast<const uint8_t*>(empty), sizeof(empty)});
     };
 }
 
@@ -200,15 +203,13 @@ struct RpcServer::Session {
     std::mutex writes;
     bool host = false, waiting = false, retired = false;
     float idleSince = -1;
-    unsigned diagnosticBytes = 0;
-    uint8_t diagnosticFlags = 0;
     std::atomic<bool> disconnected = false;
     std::optional<std::vector<uint8_t>> result;
     explicit Session(Connection s) : socket(std::move(s)) {}
 };
 
 namespace {
-// 59CD80 / 573DB0: a versioned diagnostic list precedes the opcode-specific result.
+// 47698B: only validation consumes a diagnostic prefix from the host response.
 bool HostResult(TStream& input, uint8_t& flags)
 {
     if (input.Read32() != 0) return false;
@@ -266,10 +267,13 @@ bool RpcServer::Validate(Pending& job, Jet::DynamicBuffer& output)
     Jet::DynamicBuffer result;
     TBuffer report(result);
     uint8_t flags = 0;
-    if (report.Write32(job.request.id) != 4 ||
-        !HostCall(job.session->id, data, result, &flags)) return reply.Write("\0", 1) == 1;
-    const uint8_t passed = result.data[result.size - 1];
-    if (result.size > 4 + 8 + 1) {
+    if (report.Write32(job.request.id) != 4) return false;
+    if (!HostCall(job.session->id, data, result)) return reply.Write("\0", 1) == 1;
+    report.Seek(4);
+    if (!HostResult(report, flags) || report.Position() != result.size - 1) return reply.Write("\0", 1) == 1;
+    const uint8_t passed = result.data[result.size - 1] != 0;
+    // 59CF65 notifies the remote listener even when the entry count is zero.
+    {
         std::lock_guard writer(job.session->writes);
         if (!job.session->socket.SendNotice(3, {result.data, result.size - 1})) return false;
     }
@@ -294,7 +298,7 @@ bool RpcServer::Validate(Pending& job, Jet::DynamicBuffer& output)
     return reply.Write(&passed, 1) == 1;
 }
 
-bool RpcServer::HostCall(unsigned caller, Jet::DynamicBuffer& data, Jet::DynamicBuffer& reply, uint8_t* flags)
+bool RpcServer::HostCall(unsigned caller, Jet::DynamicBuffer& data, Jet::DynamicBuffer& reply)
 {
     std::unique_lock lock(mutex);
     auto active = [&] {
@@ -354,10 +358,6 @@ bool RpcServer::HostCall(unsigned caller, Jet::DynamicBuffer& data, Jet::Dynamic
         hostReply.notify_all();
         if (peer->result) {
             auto bytes = std::move(*peer->result);
-            if (flags) {
-                if (bytes.size() != peer->diagnosticBytes + 1) return false;
-                *flags = peer->diagnosticFlags;
-            }
             lock.unlock();
             TBuffer output(reply);
             const auto size = static_cast<unsigned>(bytes.size());
@@ -410,13 +410,9 @@ void RpcServer::Process(Pending& job)
             return true;
         }
         if (tx.command == 141) {
-            TBuffer input(tx.input);
-            uint8_t flags = 0;
-            if (!HostResult(input, flags)) return false;
+            // 45AA40 transfers opaque bytes. The waiting opcode owns their format.
             std::lock_guard lock(mutex);
             if (session.waiting && !session.result) {
-                session.diagnosticBytes = input.Position();
-                session.diagnosticFlags = flags;
                 session.result.emplace(std::move(body));
                 hostReply.notify_all();
             }
@@ -432,7 +428,12 @@ void RpcServer::Process(Pending& job)
             }
             return true;
         }
-        if (tx.command == 270) return body.size() == 1;
+        if (tx.command == 270) {
+            if (body.size() != 1) return false;
+            // 4622C2: finish the broadcast inside the handler, before the transaction reply.
+            if (body[0]) Broadcast(0x200);
+            return true;
+        }
         if (!store) return Dispatch(index, nullptr, tx);
         if (tx.command == 102) {
             std::lock_guard settings(store->SettingsMutex());
@@ -460,24 +461,35 @@ void RpcServer::Process(Pending& job)
         std::fprintf(stderr, "TADServerTransaction::Process> clientTransactionID=%u failed (commandID=%u)\n",
                      tx.id, tx.command);
         session.socket.Shutdown();
-    } else if (tx.id) {
+        return;
+    }
+    if (tx.command == 6 || tx.command == 7) {
+        const bool ok = tx.output.data[0] != 0;
+        const auto key = tx.command == 6 ? (ok ? "$tadtask_keyw_backedup" : "$tadtask_keyw_save_err")
+                                        : (ok ? "$tadtask_keyw_restored" : "$tadtask_keyw_nobackup");
+        Jet::DynamicBuffer log;
+        TBuffer report(log);
+        report.Write32(tx.id);
+        report.Write32(0);
+        report.Write32(1);
+        report.Write32(ok ? 4 : 3);
+        report.WriteString(key);
+        report.Write32(0);
+        std::lock_guard writer(session.writes);
+        if (report.Failed() || !session.socket.SendNotice(3, {log.data, log.size})) {
+            session.socket.Shutdown();
+            return;
+        }
+    }
+    if (tx.id) {
         std::lock_guard lock(session.writes);
         if (!session.socket.SendReply(tx.id, {tx.output.data, tx.output.size})) session.socket.Shutdown();
     }
-    if (tx.command == 270 && body.size() == 1) {
-        // 462280: immediate shutdown, or notify all clients first and wait for the requester.
-        std::unique_lock lock(mutex);
-        if (!body[0]) { stop = true; return; }
-        auto peers = sessions;
-        lock.unlock();
-        const unsigned mask = 0x200;
-        for (auto& peer : peers) {
-            std::lock_guard writer(peer->writes);
-            if (!peer->socket.SendNotice(0, {reinterpret_cast<const uint8_t*>(&mask), sizeof(mask)}))
-                peer->socket.Shutdown();
-        }
-        lock.lock();
-        draining = true;
+    if (tx.command == 270) {
+        // Publish after the send so the main loop cannot close the requester mid-reply.
+        std::lock_guard lock(mutex);
+        if (body[0]) draining = true;
+        else stop = true;
     }
 }
 
@@ -555,7 +567,7 @@ bool RpcServer::HasClients()
 bool RpcServer::Stopping()
 {
     std::lock_guard lock(mutex);
-    return stop || (draining && counted <= 1);
+    return stop || (draining && counted == 1);  // 465D6B: zero follows the normal idle timeout.
 }
 
 void RpcServer::Shutdown()
@@ -581,19 +593,42 @@ bool RpcServer::Tick(float now, bool busy)
         }
     }
     if (!store) return false;
+    std::vector<DownloadQueue::Notice> notices;
     if (std::unique_lock lock(store->Mutex(), std::try_to_lock); lock) {
         if (std::unique_lock gate(store->EditGate(), std::try_to_lock); gate) {
             gate.unlock();
             tasks->packages.Tick(*store);
-            tasks->downloads.Tick(*store);
+            notices = tasks->downloads.Tick(*store);
         }
     }
+    for (const auto& notice : notices) Notify(notice.owner, 4, notice.body);
     const bool started = store->Tick(now, busy);
     // 46ABC0: one main-loop sender, coalescing changes for five seconds between notices.
     if (now < lastNotice + 5.0) return started;
     const unsigned changes = store->TakeChanges();
     if (!changes) return started;
     lastNotice = now;
+    Broadcast(changes);
+    return started;
+}
+
+bool RpcServer::Notify(unsigned owner, unsigned event, std::span<const uint8_t> body)
+{
+    std::shared_ptr<Session> peer;
+    {
+        std::lock_guard lock(mutex);
+        auto it = std::find_if(sessions.begin(), sessions.end(), [&](const auto& s) { return s->id == owner; });
+        if (it == sessions.end()) return false;
+        peer = *it;
+    }
+    std::lock_guard writer(peer->writes);
+    if (peer->socket.SendNotice(event, body)) return true;
+    peer->socket.Shutdown();
+    return false;
+}
+
+void RpcServer::Broadcast(uint32_t changes)
+{
     std::vector<std::shared_ptr<Session>> recipients;
     {
         std::lock_guard lock(mutex);
@@ -605,7 +640,6 @@ bool RpcServer::Tick(float now, bool busy)
         if (!peer->socket.SendNotice(0, {reinterpret_cast<const uint8_t*>(&changes), sizeof(changes)}))
             peer->socket.Shutdown();
     }
-    return started;
 }
 
 void RpcServer::RunWorker(std::stop_token token)

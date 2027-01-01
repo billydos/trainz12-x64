@@ -74,6 +74,7 @@ void Populate(AssetIndex& index)
     auto& d = index.records[0];
     d.id = delta;
     d.text50 = "Delta";
+    d.text5c = "editing";
     d.text60 = "package";
     d.flags[12] = 0x20;
     auto& b = index.records[1];
@@ -161,10 +162,13 @@ void States(const AssetIndex& index)
     Check(index, [](TStream& s) { Flag(s, 1); }, {bravo});
     Check(index, [](TStream& s) { Flag(s, 2); }, {alpha, bravo});
     Check(index, [](TStream& s) { Flag(s, 3); }, {charlie});
+    Check(index, [](TStream& s) { Flag(s, 5); }, {alpha, bravo, delta});
     Check(index, [](TStream& s) { Flag(s, 6); }, {charlie});
     Check(index, [](TStream& s) { Flag(s, 23); }, {delta});
     // 456F60 checks installed paths and flags 0xC0, not the availability lock at +2C.
     Check(index, [](TStream& s) { Flag(s, 7); }, {alpha, delta});
+    Check(index, [](TStream& s) { Flag(s, 8); }, {alpha, bravo, charlie, delta});
+    Check(index, [](TStream& s) { Flag(s, 9); }, {delta});
     for (unsigned key : {4, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22})
         Check(index, [key](TStream& s) { Flag(s, key); }, {alpha});
     Check(index, [](TStream& s) {
@@ -213,10 +217,22 @@ void Malformed(const AssetIndex& index)
     Check(index, [](TStream& s) {
         s.Write32(0x7374726e); s.Write32(0); s.Write32(10); s.Write32(0);
     }, {}, false);
-    Check(index, [](TStream& s) {
-        for (int i = 0; i < 65; ++i) Group(s, true, false, 1);
+    const auto nested = [](TStream& s, unsigned groups) {
+        for (unsigned i = 0; i < groups; ++i) Group(s, true, false, 1);
         Flag(s, 0);
-    }, {}, false);
+    };
+    Check(index, [&](TStream& s) { nested(s, 63); }, {alpha, delta});
+    Check(index, [&](TStream& s) { nested(s, 64); }, {}, false);
+    // The node budget includes the root and is shared by sibling groups.
+    const auto wide = [](TStream& s, unsigned last) {
+        Group(s, true, false, 2);
+        for (unsigned count : {2046u, last}) {
+            Group(s, false, false, count);
+            for (unsigned i = 0; i < count; ++i) Flag(s, 0);
+        }
+    };
+    Check(index, [&](TStream& s) { wide(s, 2047); }, {alpha, delta});
+    Check(index, [&](TStream& s) { wide(s, 2048); }, {}, false);
 }
 }  // namespace
 

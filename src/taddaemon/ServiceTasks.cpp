@@ -91,7 +91,8 @@ PatchList Patches(View data)
     Acs::Tag tag;
     while (Acs::TakeTag(data, tag)) {
         const auto n = PatchNumber(tag.name);
-        if (!tag.type && n != UINT_MAX) patches.try_emplace(n, tag.data);
+        // 5789B0 tests existence before 5790A0 opens the child. A scalar is present but has no fields.
+        if (n != UINT_MAX) patches.try_emplace(n, tag.type ? View{} : tag.data);
     }
     unsigned next = 0;
     for (auto it = patches.begin(); it != patches.end(); ++it) {
