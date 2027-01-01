@@ -27,6 +27,7 @@
 #include <map>
 #include <random>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 static HMODULE mod[2];  // 0 ours, 1 the original
@@ -44,7 +45,7 @@ static void* Proc(HMODULE m, const char* name)
     return p;
 }
 template <class T>
-static T As(void* p) { return reinterpret_cast<T>(p); }
+static auto As(void* p) { return reinterpret_cast<std::remove_reference_t<T>>(p); }
 
 // ---- the heap hooks and the logs
 
@@ -480,10 +481,11 @@ static void MakeInputs(const std::string& dir)
                     t += std::string("  Alpha = \"") + imgs[R(10)] + "\";" + nl;
             if (cube) t += std::string("  Dimension = \"cube\";") + nl;
             for (int i = 0, n = R(5); i < n; ++i) {
-                const auto& kv = keys[R(12)];
+                const auto key = R(12);
+                const auto& kv = keys[key];
                 const char* v = kv[1 + (R(5) ? R(3) : R(7))];
                 if (!*v) v = kv[1];
-                if (kv == keys[5] && R(2))
+                if (key == 5 && R(2))
                     t += std::string("  ") + kv[0] + " = " + v + ";" + nl;
                 else
                     t += std::string("  ") + kv[0] + " = \"" + v + "\";" + nl;
