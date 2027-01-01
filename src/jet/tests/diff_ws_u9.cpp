@@ -113,14 +113,11 @@ static void CompareLog(const char* name)
     }
 }
 
-static void CompareLogWithout(const char* name, const char* line)
+static void __cdecl CoreDelete(void* p)
 {
-    for (int s = 0; s < 2; ++s) {
-        std::string& text = logText[s];
-        for (size_t at; (at = text.find(line)) != std::string::npos;)
-            text.erase(at, std::strlen(line));
-    }
-    CompareLog(name);
+    // A box allocated by WaterSystem can be destroyed by Core's deleting destructor.
+    if (cur >= 0 && allocNames[cur].count(p)) HookDelete(p);
+    else RealDelete(p);
 }
 
 static void RunSide(int s, void (*run)())
@@ -784,9 +781,8 @@ int main(int argc, char** argv)
         PatchImport(mod[s], "?Add@ViewPoint@Jet@@QAAXPAVElement@2@ABVMatrix4@2@@Z",
                     reinterpret_cast<void*>(&AddStub));
     }
-    // the visible bounding box is destroyed through Render3DCore_7c's own deleting destructor; the local
-    // WaterSystem build had its own thunk table there, so its free of that block is not in our trace (the
-    // allocation still comes from and returns to Jet::Alloc)
+    auto core = GetModuleHandleA("Render3DCore_7c.dll");
+    if (!core || !PatchImport(core, "?Delete@Alloc@Jet@@SAXPAX@Z", reinterpret_cast<void*>(&CoreDelete))) return 2;
     struct {
         const char* name;
         void (*run)();
@@ -808,9 +804,8 @@ int main(int argc, char** argv)
         if (onlySide < 0 || onlySide == 1) RunSide(1, t.run);
         if (onlySide < 0) {
             if (t.run == WaterTiledRenderRun)
-                CompareLogWithout(t.name, "  free A1\n");
-            else
-                CompareLog(t.name);
+                Check(allocNames[0].empty() && allocNames[1].empty(), "tile and visible box both released");
+            CompareLog(t.name);
         }
         else std::printf("%s\n", logText[onlySide].c_str());
     }
