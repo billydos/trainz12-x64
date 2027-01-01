@@ -18,28 +18,17 @@ namespace {
 
 using BoundsDetail::AddSS;
 using BoundsDetail::CopyX87;
-using BoundsDetail::DivSS;
-using BoundsDetail::FirstChild;
 using BoundsDetail::GlobalToLocal;
 using BoundsDetail::LocalToGlobal;
-using BoundsDetail::MulSS;
-using BoundsDetail::NextSibling;
 using BoundsDetail::Orientation;
 using BoundsDetail::Parent;
 using BoundsDetail::Position;
 using BoundsDetail::RotateByQuaternion;
 using BoundsDetail::SubSS;
-using BoundsDetail::Volume;
 
 bool ExtentsNonZero(const OrientedBox& box)
 {
     return box.extents.x != 0.0f || box.extents.y != 0.0f || box.extents.z != 0.0f;  // NaN counts as non-zero
-}
-
-// U1c's OrientedBox owns the aligned-box conversion.
-void BuildAlignedBox(AxisAlignedBox& out, const OrientedBox& box)
-{
-    out = AxisAlignedBox(box);
 }
 
 }  // namespace
@@ -87,8 +76,7 @@ ParticleBoundingVolume* __cdecl ParticleAxisAlignedBoundingBox::CreateInstance(P
 void __cdecl ParticleAxisAlignedBoundingBox::SetLocalVolume(const OrientedBox& box)
 {
     dirtyFlags |= 0xf;
-    for (Particle* child = FirstChild(host); child; child = NextSibling(child))
-        Volume(child)->dirtyFlags |= 0xf;
+    SetParentDirtyFlags(0xf);
     localBox = box;
 }
 
@@ -122,8 +110,7 @@ void __cdecl ParticleAxisAlignedBoundingBox::GetLocalVolume(OrientedBox& box) co
 // ==== 0x10006cc0 ParticleAxisAlignedBoundingBox::GetLocalVolume(AxisAlignedBox&) const
 void __cdecl ParticleAxisAlignedBoundingBox::GetLocalVolume(AxisAlignedBox& box) const
 {
-    AxisAlignedBox oriented;
-    BuildAlignedBox(oriented, localBox);
+    const AxisAlignedBox oriented(localBox);
     CopyX87(box.min.x, oriented.min.x);
     CopyX87(box.min.y, oriented.min.y);
     CopyX87(box.min.z, oriented.min.z);
@@ -176,8 +163,8 @@ void __cdecl ParticleAxisAlignedBoundingBox::RecalculateSphereVolume() const
 
     Vector3 center = axisAlignedBox.GetCenter();
     Particle* const owner = host;
-    if (Parent(owner)) {
-        GlobalToLocal(Parent(owner), center);
+    if (Particle* const parent = Parent(owner)) {
+        GlobalToLocal(parent, center);
     } else {
         GlobalToLocal(owner, center);
         float rotated[3];
@@ -201,8 +188,7 @@ void __cdecl ParticleAxisAlignedBoundingBox::RecalculateAxisAlignedBoxVolume() c
     if (ExtentsNonZero(localBox)) {
         OrientedBox transformed = localBox;
         LocalToGlobal(host, transformed);
-        AxisAlignedBox box;
-        BuildAlignedBox(box, transformed);
+        const AxisAlignedBox box(transformed);
 
         if (axisAlignedBox.min.x == axisAlignedBox.max.x && axisAlignedBox.min.y == axisAlignedBox.max.y &&
             axisAlignedBox.min.z == axisAlignedBox.max.z) {

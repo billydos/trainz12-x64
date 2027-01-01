@@ -546,9 +546,9 @@ void __cdecl ParticleBoundingVolume::SetOrientationChanged(const Quaternion& old
         sphere.center.y = AddSS(position.y, finalRotated[1]);
         sphere.center.z = AddSS(position.z, finalRotated[2]);
     }
-    for (Particle* p = host->_parent; p; p = p->_parent) p->GetBoundingVolume()->dirtyFlags |= 0xf;
+    SetParentDirtyFlags(0xf);
     dirtyFlags |= 0x29;
-    SetChildDirtyFlags(0x29);
+    SetChildDirtyFlags(0x39);  // Rotating the host also moves its descendants in world space.
 }
 
 // ==== 0x100522d0 ParticleBoundingVolume::SetPositionOrientationChanged

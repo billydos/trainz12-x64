@@ -46,14 +46,6 @@ ClipResult Clip3D(const Camera* camera, const Vector3& center, float radius)
     return camera->Clip3D(center, radius);
 }
 
-// The original's AABB CreateRenderableObject computes the sizes with x87 (`fld`/`fsub`), not SSE. Finite results are
-// the same; the double expression keeps the original NaN handling through the x87 unit.
-float X87Subtract(float a, float b)
-{
-    const double result = static_cast<double>(a) - static_cast<double>(b);
-    return static_cast<float>(result);
-}
-
 void DestroyPrimitive(Render3DPrimitive* primitive)
 {
     if (!primitive) return;
@@ -127,9 +119,23 @@ Render3DPrimitive* __cdecl ParticleAxisAlignedBoundingBox::CreateRenderableObjec
     void* const memory = Alloc::New(sizeof(RenderBox));
     RenderBox* const box = ::new (memory) RenderBox();
     if (dirtyFlags & 8) RecalculateAxisAlignedBoxVolume();
-    const float width = X87Subtract(axisAlignedBox.max.x, axisAlignedBox.min.x);
-    const float height = X87Subtract(axisAlignedBox.max.y, axisAlignedBox.min.y);
-    const float depth = X87Subtract(axisAlignedBox.max.z, axisAlignedBox.min.z);
+    // 0x50b90: x87 selects a different NaN payload than SSE when both bounds are NaNs.
+    const Vector3* hi = &axisAlignedBox.max;
+    const Vector3* lo = &axisAlignedBox.min;
+    float width, height, depth;
+    __asm {
+        mov eax, hi
+        mov ecx, lo
+        fld dword ptr [eax]
+        fsub dword ptr [ecx]
+        fld dword ptr [eax + 4]
+        fsub dword ptr [ecx + 4]
+        fld dword ptr [eax + 8]
+        fsub dword ptr [ecx + 8]
+        fstp depth
+        fstp height
+        fstp width
+    }
     box->Init(kernel, color, width, height, depth, 1u, 1u, 1u, 4);
     ClearDebugFlag(box);
     return CheckRenderableObjectPosition(kernel, box);

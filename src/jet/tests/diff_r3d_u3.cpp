@@ -122,7 +122,7 @@ static bool IsVtableWord(Kind kind, int offset)
 }
 
 static HMODULE mod[2];
-static unsigned long long checks, bad, nanPayload;
+static unsigned long long checks, bad;
 static std::mt19937 rng(0x33b0);
 
 static alignas(16) unsigned char object[0xdc];
@@ -289,11 +289,6 @@ static bool SameBytes(const void* a, const void* b, size_t n)
     return std::memcmp(a, b, n) == 0;
 }
 
-static bool IsNaNBits(uint32_t u)
-{
-    return (u & 0x7f800000u) == 0x7f800000u && (u & 0x007fffffu) != 0;
-}
-
 static void CheckBytes(const void* a, const void* b, size_t n, const char* what)
 {
     const unsigned char* x = static_cast<const unsigned char*>(a);
@@ -305,10 +300,6 @@ static void CheckBytes(const void* a, const void* b, size_t n, const char* what)
         std::memcpy(&u, x + i, 4);
         std::memcpy(&v, y + i, 4);
         if (u == v) continue;
-        if (IsNaNBits(u) && IsNaNBits(v)) {
-            ++nanPayload;
-            continue;
-        }
         std::printf("%s first diff +0x%x ours=%08x orig=%08x\n", what, static_cast<unsigned>(i), u, v);
         ok = false;
         break;
@@ -329,10 +320,6 @@ static void CheckObject(Kind kind, const void* a, const void* b, const char* wha
         std::memcpy(&u, x + i, 4);
         std::memcpy(&v, y + i, 4);
         if (u != v) {
-            if (IsNaNBits(u) && IsNaNBits(v)) {
-                ++nanPayload;
-                continue;
-            }
             std::printf("%s first diff +0x%x ours=%08x orig=%08x\n", what, static_cast<unsigned>(i), u, v);
             ok = false;
             break;
@@ -1188,6 +1175,6 @@ int main(int argc, char** argv)
 
     for (int round = 0; round < rounds; ++round) TestRound(round);
 
-    std::printf("%llu checks, %llu mismatches, %llu NaN-payload-only differences\n", checks, bad, nanPayload);
+    std::printf("%llu checks, %llu mismatches\n", checks, bad);
     return bad ? 1 : 0;
 }

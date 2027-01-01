@@ -6,7 +6,6 @@
 #include <jet/Render3DCoreOrientedBox.h>
 
 #include <cfloat>
-#include <cmath>
 
 namespace Jet {
 
@@ -30,19 +29,81 @@ static_assert(sizeof(LineSegmentFields) == 0x28, "LineSegment");
 
 }  // namespace
 
-// 0x1000d9f0: world-axis extents are |axis.x|*extent.x + |axis.y|*extent.y + |axis.z|*extent.z per world axis,
-// accumulated on the x87 stack (double intermediate here) and rounded once to float; min = center - e, max = center + e.
+// 0x1000d9f0: x87 selects NaNs differently from SSE. Round each projected extent once,
+// then keep the center as the destination of both SUBSS and ADDSS.
 AxisAlignedBox::AxisAlignedBox(const OrientedBox& box)
 {
-    const double ex = box.extents.x, ey = box.extents.y, ez = box.extents.z;
-    const double ax = box.axis[0].x, ay = box.axis[0].y, az = box.axis[0].z;
-    const double bx = box.axis[1].x, by = box.axis[1].y, bz = box.axis[1].z;
-    const double cx = box.axis[2].x, cy = box.axis[2].y, cz = box.axis[2].z;
-    const float wx = static_cast<float>((fabs(bx) * ey + fabs(cx) * ez) + fabs(ax) * ex);
-    const float wy = static_cast<float>((fabs(ay) * ex + fabs(by) * ey) + fabs(cy) * ez);
-    const float wz = static_cast<float>((fabs(az) * ex + fabs(bz) * ey) + fabs(cz) * ez);
-    min = Vector3{box.center.x - wx, box.center.y - wy, box.center.z - wz};
-    max = Vector3{box.center.x + wx, box.center.y + wy, box.center.z + wz};
+    __asm {
+        mov eax, box
+        mov edx, this
+        fld dword ptr [eax + 38h]
+        fld dword ptr [eax + 34h]
+        fld dword ptr [eax + 30h]
+
+        // X: (|bx|*ey + |cx|*ez) + |ax|*ex
+        fld dword ptr [eax + 18h]
+        fabs
+        fmul st, st(2)
+        fld dword ptr [eax + 24h]
+        fabs
+        fmul st, st(4)
+        faddp st(1), st
+        fld dword ptr [eax + 0ch]
+        fabs
+        fmul st, st(2)
+        faddp st(1), st
+        fstp dword ptr [edx + 0ch]
+
+        // Y: (|ay|*ex + |by|*ey) + |cy|*ez
+        fld dword ptr [eax + 10h]
+        fabs
+        fmul st, st(1)
+        fld dword ptr [eax + 1ch]
+        fabs
+        fmul st, st(3)
+        faddp st(1), st
+        fld dword ptr [eax + 28h]
+        fabs
+        fmul st, st(4)
+        faddp st(1), st
+        fstp dword ptr [edx + 10h]
+
+        // Z: (|az|*ex + |bz|*ey) + |cz|*ez
+        fld dword ptr [eax + 14h]
+        fabs
+        fmulp st(1), st
+        fld dword ptr [eax + 20h]
+        fabs
+        fmulp st(2), st
+        faddp st(1), st
+        fld dword ptr [eax + 2ch]
+        fabs
+        fmulp st(2), st
+        faddp st(1), st
+        fstp dword ptr [edx + 14h]
+
+        movss xmm0, dword ptr [eax]
+        movss xmm1, dword ptr [eax + 4]
+        movss xmm2, dword ptr [eax + 8]
+        movss xmm3, dword ptr [edx + 0ch]
+        movss xmm4, dword ptr [edx + 10h]
+        movss xmm5, dword ptr [edx + 14h]
+        subss xmm0, xmm3
+        subss xmm1, xmm4
+        subss xmm2, xmm5
+        movss dword ptr [edx], xmm0
+        movss dword ptr [edx + 4], xmm1
+        movss dword ptr [edx + 8], xmm2
+        movss xmm0, dword ptr [eax]
+        movss xmm1, dword ptr [eax + 4]
+        movss xmm2, dword ptr [eax + 8]
+        addss xmm0, xmm3
+        addss xmm1, xmm4
+        addss xmm2, xmm5
+        movss dword ptr [edx + 0ch], xmm0
+        movss dword ptr [edx + 10h], xmm1
+        movss dword ptr [edx + 14h], xmm2
+    }
 }
 
 // 0x1000db00: build the box of the oriented box, then merge it into this one (the same COMISS/JBE order as U1a's

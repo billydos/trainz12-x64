@@ -17,10 +17,8 @@ namespace {
 using BoundsDetail::AddSS;
 using BoundsDetail::CopyX87;
 using BoundsDetail::DivSS;
-using BoundsDetail::FirstChild;
 using BoundsDetail::LocalToGlobal;
 using BoundsDetail::MulSS;
-using BoundsDetail::NextSibling;
 using BoundsDetail::Orientation;
 using BoundsDetail::Position;
 using BoundsDetail::RotateByQuaternion;
@@ -65,9 +63,9 @@ Vector3 InverseRotate(const Vector3& v, const Quaternion& q)
     const float xx = MulSS(x2, ix);
     const float yy = MulSS(y2, iy);
     const float zz = MulSS(z2, iz);
-    const float xy = MulSS(x2, iy);
-    const float xz = MulSS(x2, iz);
-    const float yz = MulSS(y2, iz);
+    const float xy = MulSS(y2, ix);
+    const float xz = MulSS(z2, ix);
+    const float yz = MulSS(z2, iy);
     const float wx = MulSS(x2, iw);
     const float wy = MulSS(y2, iw);
     const float wz = MulSS(z2, iw);
@@ -76,7 +74,7 @@ Vector3 InverseRotate(const Vector3& v, const Quaternion& q)
     out.x = AddSS(AddSS(MulSS(SubSS(1.0f, AddSS(yy, zz)), v.x), MulSS(SubSS(xy, wz), v.y)),
                   MulSS(AddSS(xz, wy), v.z));
     out.y = AddSS(AddSS(MulSS(SubSS(1.0f, AddSS(xx, zz)), v.y), MulSS(SubSS(yz, wx), v.z)),
-                  MulSS(AddSS(xy, wz), v.x));
+                  MulSS(AddSS(wz, xy), v.x));
     out.z = AddSS(AddSS(MulSS(SubSS(1.0f, AddSS(xx, yy)), v.z), MulSS(AddSS(wx, yz), v.y)),
                   MulSS(SubSS(xz, wy), v.x));
     return out;
@@ -148,8 +146,7 @@ void __cdecl ParticleBoundingSphere::SetLocalVolume(const AxisAlignedBox& box)
 void __cdecl ParticleBoundingSphere::SetLocalVolume(const Sphere& sphere_)
 {
     dirtyFlags |= 0xf;
-    for (Particle* child = FirstChild(host); child; child = NextSibling(child))
-        Volume(child)->dirtyFlags |= 0xf;
+    SetParentDirtyFlags(0xf);
     CopyX87(localSphere.center.x, sphere_.center.x);
     CopyX87(localSphere.center.y, sphere_.center.y);
     CopyX87(localSphere.center.z, sphere_.center.z);

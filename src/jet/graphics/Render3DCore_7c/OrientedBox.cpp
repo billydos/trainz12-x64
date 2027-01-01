@@ -7,6 +7,7 @@
 // precision is done in double here and rounded once on the store; the remaining arithmetic is SSE single precision
 // with the assembly's operand and grouping order.
 #include <jet/Render3DCoreOrientedBox.h>
+#include <jet/Render3DCoreSolids.h>
 
 #include <cfloat>
 #include <cmath>
@@ -17,121 +18,16 @@ namespace Jet {
 
 namespace {
 
-// ---- x87 helpers -----------------------------------------------------------------------------------------------
-
-// fld dword / fstp dword: float -> float, but a signalling NaN comes out quiet (the original copies many fields this
-// way; the bits are visible to callers that compare raw memory).
-void X87Copy(float& dst, float src)
-{
-#if defined(_M_IX86)
-    float* p = &dst;
-    __asm {
-        fld dword ptr [src]
-        mov eax, p
-        fstp dword ptr [eax]
-    }
-#else
-    dst = src;
-#endif
-}
+using SolidsDetail::AddSS;
+using SolidsDetail::MulSS;
+using SolidsDetail::SubSS;
+using SolidsDetail::X87Copy;
 
 void X87CopyVec(Vector3& dst, const Vector3& src)
 {
     X87Copy(dst.x, src.x);
     X87Copy(dst.y, src.y);
     X87Copy(dst.z, src.z);
-}
-
-// The 512-entry square-root seed table the original reads (KernelStandard_7c.dll at RVA 0x72078, the same values
-// tools/extract_data.py produces for KernelStandard's StdMathLUT.h). It is private data of KernelStandard's StdMath,
-// so Render3DCore keeps its own copy of the 1/2 exponent-fold table for the cross-product normalisation.
-static const unsigned int kSqrtLut[512] = {
-    0x00350000u, 0x00348000u, 0x00340000u, 0x00340000u, 0x00338000u, 0x00330000u, 0x00330000u, 0x00328000u,
-    0x00320000u, 0x00320000u, 0x00318000u, 0x00310000u, 0x00310000u, 0x00308000u, 0x00300000u, 0x00300000u,
-    0x002f8000u, 0x002f0000u, 0x002f0000u, 0x002e8000u, 0x002e0000u, 0x002e0000u, 0x002d8000u, 0x002d8000u,
-    0x002d0000u, 0x002c8000u, 0x002c8000u, 0x002c0000u, 0x002b8000u, 0x002b8000u, 0x002b0000u, 0x002b0000u,
-    0x002a8000u, 0x002a0000u, 0x002a0000u, 0x00298000u, 0x00298000u, 0x00290000u, 0x00290000u, 0x00288000u,
-    0x00280000u, 0x00280000u, 0x00278000u, 0x00278000u, 0x00270000u, 0x00270000u, 0x00268000u, 0x00268000u,
-    0x00260000u, 0x00258000u, 0x00258000u, 0x00250000u, 0x00250000u, 0x00248000u, 0x00248000u, 0x00240000u,
-    0x00240000u, 0x00238000u, 0x00238000u, 0x00230000u, 0x00230000u, 0x00228000u, 0x00228000u, 0x00220000u,
-    0x00220000u, 0x00218000u, 0x00218000u, 0x00210000u, 0x00210000u, 0x00208000u, 0x00208000u, 0x00200000u,
-    0x00200000u, 0x001f8000u, 0x001f8000u, 0x001f0000u, 0x001f0000u, 0x001e8000u, 0x001e8000u, 0x001e0000u,
-    0x001e0000u, 0x001d8000u, 0x001d8000u, 0x001d0000u, 0x001d0000u, 0x001c8000u, 0x001c8000u, 0x001c8000u,
-    0x001c0000u, 0x001c0000u, 0x001b8000u, 0x001b8000u, 0x001b0000u, 0x001b0000u, 0x001a8000u, 0x001a8000u,
-    0x001a0000u, 0x001a0000u, 0x001a0000u, 0x00198000u, 0x00198000u, 0x00190000u, 0x00190000u, 0x00188000u,
-    0x00188000u, 0x00188000u, 0x00180000u, 0x00180000u, 0x00178000u, 0x00178000u, 0x00178000u, 0x00170000u,
-    0x00170000u, 0x00168000u, 0x00168000u, 0x00160000u, 0x00160000u, 0x00160000u, 0x00158000u, 0x00158000u,
-    0x00150000u, 0x00150000u, 0x00150000u, 0x00148000u, 0x00148000u, 0x00148000u, 0x00140000u, 0x00140000u,
-    0x00138000u, 0x00138000u, 0x00138000u, 0x00130000u, 0x00130000u, 0x00128000u, 0x00128000u, 0x00128000u,
-    0x00120000u, 0x00120000u, 0x00120000u, 0x00118000u, 0x00118000u, 0x00110000u, 0x00110000u, 0x00110000u,
-    0x00108000u, 0x00108000u, 0x00108000u, 0x00100000u, 0x00100000u, 0x00100000u, 0x000f8000u, 0x000f8000u,
-    0x000f8000u, 0x000f0000u, 0x000f0000u, 0x000e8000u, 0x000e8000u, 0x000e8000u, 0x000e0000u, 0x000e0000u,
-    0x000e0000u, 0x000d8000u, 0x000d8000u, 0x000d8000u, 0x000d0000u, 0x000d0000u, 0x000d0000u, 0x000c8000u,
-    0x000c8000u, 0x000c8000u, 0x000c0000u, 0x000c0000u, 0x000c0000u, 0x000b8000u, 0x000b8000u, 0x000b8000u,
-    0x000b0000u, 0x000b0000u, 0x000b0000u, 0x000a8000u, 0x000a8000u, 0x000a8000u, 0x000a8000u, 0x000a0000u,
-    0x000a0000u, 0x000a0000u, 0x00098000u, 0x00098000u, 0x00098000u, 0x00090000u, 0x00090000u, 0x00090000u,
-    0x00088000u, 0x00088000u, 0x00088000u, 0x00088000u, 0x00080000u, 0x00080000u, 0x00080000u, 0x00078000u,
-    0x00078000u, 0x00078000u, 0x00070000u, 0x00070000u, 0x00070000u, 0x00070000u, 0x00068000u, 0x00068000u,
-    0x00068000u, 0x00060000u, 0x00060000u, 0x00060000u, 0x00060000u, 0x00058000u, 0x00058000u, 0x00058000u,
-    0x00050000u, 0x00050000u, 0x00050000u, 0x00050000u, 0x00048000u, 0x00048000u, 0x00048000u, 0x00040000u,
-    0x00040000u, 0x00040000u, 0x00040000u, 0x00038000u, 0x00038000u, 0x00038000u, 0x00038000u, 0x00030000u,
-    0x00030000u, 0x00030000u, 0x00028000u, 0x00028000u, 0x00028000u, 0x00028000u, 0x00020000u, 0x00020000u,
-    0x00020000u, 0x00020000u, 0x00018000u, 0x00018000u, 0x00018000u, 0x00018000u, 0x00010000u, 0x00010000u,
-    0x00010000u, 0x00010000u, 0x00008000u, 0x00008000u, 0x00008000u, 0x00008000u, 0x00000000u, 0x00000000u,
-    0x007f8000u, 0x007f8000u, 0x007f0000u, 0x007e8000u, 0x007e0000u, 0x007d8000u, 0x007d0000u, 0x007c8000u,
-    0x007c0000u, 0x007b8000u, 0x007b0000u, 0x007a8000u, 0x007a0000u, 0x00798000u, 0x00790000u, 0x00788000u,
-    0x00780000u, 0x00780000u, 0x00778000u, 0x00770000u, 0x00768000u, 0x00760000u, 0x00758000u, 0x00750000u,
-    0x00748000u, 0x00740000u, 0x00740000u, 0x00738000u, 0x00730000u, 0x00728000u, 0x00720000u, 0x00718000u,
-    0x00710000u, 0x00710000u, 0x00708000u, 0x00700000u, 0x006f8000u, 0x006f0000u, 0x006f0000u, 0x006e8000u,
-    0x006e0000u, 0x006d8000u, 0x006d0000u, 0x006d0000u, 0x006c8000u, 0x006c0000u, 0x006b8000u, 0x006b0000u,
-    0x006b0000u, 0x006a8000u, 0x006a0000u, 0x00698000u, 0x00698000u, 0x00690000u, 0x00688000u, 0x00680000u,
-    0x00680000u, 0x00678000u, 0x00670000u, 0x00668000u, 0x00668000u, 0x00660000u, 0x00658000u, 0x00650000u,
-    0x00650000u, 0x00648000u, 0x00640000u, 0x00640000u, 0x00638000u, 0x00630000u, 0x00628000u, 0x00628000u,
-    0x00620000u, 0x00618000u, 0x00618000u, 0x00610000u, 0x00608000u, 0x00608000u, 0x00600000u, 0x005f8000u,
-    0x005f8000u, 0x005f0000u, 0x005e8000u, 0x005e8000u, 0x005e0000u, 0x005d8000u, 0x005d8000u, 0x005d0000u,
-    0x005c8000u, 0x005c8000u, 0x005c0000u, 0x005c0000u, 0x005b8000u, 0x005b0000u, 0x005b0000u, 0x005a8000u,
-    0x005a0000u, 0x005a0000u, 0x00598000u, 0x00598000u, 0x00590000u, 0x00588000u, 0x00588000u, 0x00580000u,
-    0x00580000u, 0x00578000u, 0x00570000u, 0x00570000u, 0x00568000u, 0x00568000u, 0x00560000u, 0x00558000u,
-    0x00558000u, 0x00550000u, 0x00550000u, 0x00548000u, 0x00540000u, 0x00540000u, 0x00538000u, 0x00538000u,
-    0x00530000u, 0x00530000u, 0x00528000u, 0x00528000u, 0x00520000u, 0x00518000u, 0x00518000u, 0x00510000u,
-    0x00510000u, 0x00508000u, 0x00508000u, 0x00500000u, 0x00500000u, 0x004f8000u, 0x004f8000u, 0x004f0000u,
-    0x004f0000u, 0x004e8000u, 0x004e0000u, 0x004e0000u, 0x004d8000u, 0x004d8000u, 0x004d0000u, 0x004d0000u,
-    0x004c8000u, 0x004c8000u, 0x004c0000u, 0x004c0000u, 0x004b8000u, 0x004b8000u, 0x004b0000u, 0x004b0000u,
-    0x004a8000u, 0x004a8000u, 0x004a0000u, 0x004a0000u, 0x00498000u, 0x00498000u, 0x00490000u, 0x00490000u,
-    0x00488000u, 0x00488000u, 0x00480000u, 0x00480000u, 0x00478000u, 0x00478000u, 0x00478000u, 0x00470000u,
-    0x00470000u, 0x00468000u, 0x00468000u, 0x00460000u, 0x00460000u, 0x00458000u, 0x00458000u, 0x00450000u,
-    0x00450000u, 0x00448000u, 0x00448000u, 0x00448000u, 0x00440000u, 0x00440000u, 0x00438000u, 0x00438000u,
-    0x00430000u, 0x00430000u, 0x00428000u, 0x00428000u, 0x00428000u, 0x00420000u, 0x00420000u, 0x00418000u,
-    0x00418000u, 0x00410000u, 0x00410000u, 0x00408000u, 0x00408000u, 0x00408000u, 0x00400000u, 0x00400000u,
-    0x003f8000u, 0x003f8000u, 0x003f8000u, 0x003f0000u, 0x003f0000u, 0x003e8000u, 0x003e8000u, 0x003e0000u,
-    0x003e0000u, 0x003e0000u, 0x003d8000u, 0x003d8000u, 0x003d0000u, 0x003d0000u, 0x003d0000u, 0x003c8000u,
-    0x003c8000u, 0x003c0000u, 0x003c0000u, 0x003c0000u, 0x003b8000u, 0x003b8000u, 0x003b0000u, 0x003b0000u,
-    0x003b0000u, 0x003a8000u, 0x003a8000u, 0x003a0000u, 0x003a0000u, 0x003a0000u, 0x00398000u, 0x00398000u,
-    0x00398000u, 0x00390000u, 0x00390000u, 0x00388000u, 0x00388000u, 0x00388000u, 0x00380000u, 0x00380000u,
-    0x00380000u, 0x00378000u, 0x00378000u, 0x00370000u, 0x00370000u, 0x00370000u, 0x00368000u, 0x00368000u,
-    0x00368000u, 0x00360000u, 0x00360000u, 0x00360000u, 0x00358000u, 0x00358000u, 0x00350000u, 0x00350000u,
-};
-
-// 0x10008b50: radius = 1/sqrt(|v|^2) by the KernelStandard seed/LUT and two Newton steps, then v *= radius. The sum is
-// SSE ((x^2 + y^2) + z^2); the Newton steps run on the x87 stack (doubles here) and the radius is rounded once.
-float InvSqrtNormalise(Vector3& v)
-{
-    const float sum = v.x * v.x + v.y * v.y + v.z * v.z;
-    const double h = static_cast<double>(sum) * 0.5;
-    uint32_t bits;
-    std::memcpy(&bits, &sum, sizeof bits);
-    const uint32_t e = (bits >> 23) & 0xffu;
-    const uint32_t y = (((0x17cu - e) << 22) & 0xff800000u) | kSqrtLut[(bits >> 15) & 0x1ffu];
-    float seed;
-    std::memcpy(&seed, &y, sizeof seed);
-    double d = seed;
-    d = (1.5 - (d * d) * h) * d;
-    d = d * (1.5 - (d * d) * h);
-    const float scale = static_cast<float>(d);
-    v.x *= scale;
-    v.y *= scale;
-    v.z *= scale;
-    return scale;
 }
 
 // ---- small field views for classes owned by other streams ------------------------------------------------------
@@ -317,17 +213,17 @@ bool __cdecl OrientedBox::IsEmpty() const
 // last. Pure SSE in the original; the grouping is kept.
 void __cdecl OrientedBox::Transform(const Matrix3& m, const Vector3& t)
 {
-    const float cx = center.x, cy = center.y, cz = center.z;
-    center.x = t.x + ((m.m[3] * cy + m.m[6] * cz) + m.m[0] * cx);
-    center.y = t.y + ((m.m[4] * cy + m.m[7] * cz) + m.m[1] * cx);
-    center.z = t.z + ((m.m[5] * cy + m.m[8] * cz) + m.m[2] * cx);
-    for (int i = 0; i < 3; ++i) {
-        const float x = axis[i].x, y = axis[i].y, z = axis[i].z;
-        axis[i].x = (m.m[3] * y + m.m[6] * z) + m.m[0] * x;
-        axis[i].y = (m.m[4] * y + m.m[7] * z) + m.m[1] * x;
-        axis[i].z = (m.m[5] * y + m.m[8] * z) + m.m[2] * x;
-        if (i == 2) axis[i].y = (m.m[1] * x + m.m[4] * y) + m.m[7] * z;
-    }
+    // Keep the destination of each MULSS/ADDSS: two NaNs select the first payload.
+    auto rotate = [&](const Vector3& v, bool last) {
+        return Vector3{
+            AddSS(AddSS(MulSS(m.m[3], v.y), MulSS(v.z, m.m[6])), MulSS(v.x, m.m[0])),
+            last ? AddSS(AddSS(MulSS(v.x, m.m[1]), MulSS(v.y, m.m[4])), MulSS(v.z, m.m[7]))
+                 : AddSS(AddSS(MulSS(v.y, m.m[4]), MulSS(v.z, m.m[7])), MulSS(m.m[1], v.x)),
+            AddSS(AddSS(MulSS(m.m[5], v.y), MulSS(m.m[8], v.z)), MulSS(v.x, m.m[2]))};
+    };
+    const Vector3 c = rotate(center, false);
+    center = Vector3{AddSS(t.x, c.x), AddSS(t.y, c.y), AddSS(t.z, c.z)};
+    for (int i = 0; i < 3; ++i) axis[i] = rotate(axis[i], i == 2);
 }
 
 // 0x1004a440: full Matrix4 (row-major; the upper 3x3 with translation at m[12..14]). Grouping per row as in the
@@ -359,15 +255,15 @@ void __cdecl OrientedBox::Transform(const Matrix4& m)
 // 0x10003af0: inverse transform (centre - t, then the transposed matrix; no translation for the axes).
 void __cdecl OrientedBox::InverseTransform(const Matrix3& m, const Vector3& t)
 {
-    const float dx = center.x - t.x, dy = center.y - t.y, dz = center.z - t.z;
-    center.x = (m.m[0] * dx + m.m[2] * dz) + m.m[1] * dy;
-    center.y = (m.m[3] * dx + m.m[5] * dz) + m.m[4] * dy;
-    center.z = (m.m[8] * dz + m.m[7] * dy) + m.m[6] * dx;
-    for (int i = 0; i < 3; ++i) {
-        const float x = axis[i].x, y = axis[i].y, z = axis[i].z;
-        axis[i].x = (m.m[1] * y + m.m[2] * z) + m.m[0] * x;
-        axis[i].y = (m.m[4] * y + m.m[5] * z) + m.m[3] * x;
-        axis[i].z = (m.m[7] * y + m.m[8] * z) + m.m[6] * x;
+    const float dx = SubSS(center.x, t.x), dy = SubSS(center.y, t.y), dz = SubSS(center.z, t.z);
+    center.x = AddSS(AddSS(MulSS(m.m[0], dx), MulSS(dz, m.m[2])), MulSS(dy, m.m[1]));
+    center.y = AddSS(AddSS(MulSS(m.m[3], dx), MulSS(m.m[5], dz)), MulSS(m.m[4], dy));
+    center.z = AddSS(AddSS(MulSS(m.m[8], dz), MulSS(m.m[7], dy)), MulSS(dx, m.m[6]));
+    for (Vector3& v : axis) {
+        const float x = v.x, y = v.y, z = v.z;
+        v.x = AddSS(AddSS(MulSS(y, m.m[1]), MulSS(z, m.m[2])), MulSS(x, m.m[0]));
+        v.y = AddSS(AddSS(MulSS(y, m.m[4]), MulSS(z, m.m[5])), MulSS(m.m[3], x));
+        v.z = AddSS(AddSS(MulSS(m.m[7], y), MulSS(m.m[8], z)), MulSS(x, m.m[6]));
     }
 }
 
@@ -395,18 +291,24 @@ void __thiscall OrientedBox::CalcLocalPos(const Vector3& pos, Vector3& out) cons
 // assembly's per-coordinate ((c -/+ a) -/+ b) -/+ c grouping.
 void __cdecl OrientedBox::CalcCorners(Vector3* corners) const
 {
-    const float ax = axis[0].x * extents.x, ay = axis[0].y * extents.x, az = axis[0].z * extents.x;
-    const float bx = axis[1].x * extents.y, by = axis[1].y * extents.y, bz = axis[1].z * extents.y;
-    const float cx = axis[2].x * extents.z, cy = axis[2].y * extents.z, cz = axis[2].z * extents.z;
-    const float x = center.x, y = center.y, z = center.z;
-    corners[0] = Vector3{((x - ax) - bx) - cx, ((y - ay) - by) - cy, ((z - az) - bz) - cz};
-    corners[1] = Vector3{((x + ax) - bx) - cx, ((y + ay) - by) - cy, ((z + az) - bz) - cz};
-    corners[2] = Vector3{((x + ax) + bx) - cx, ((y + ay) + by) - cy, ((z + az) + bz) - cz};
-    corners[3] = Vector3{((x - ax) + bx) - cx, ((y - ay) + by) - cy, ((z - az) + bz) - cz};
-    corners[4] = Vector3{((x - ax) - bx) + cx, ((y - ay) - by) + cy, ((z - az) - bz) + cz};
-    corners[5] = Vector3{((x + ax) - bx) + cx, ((y + ay) - by) + cy, ((z + az) - bz) + cz};
-    corners[6] = Vector3{((x + ax) + bx) + cx, ((y + ay) + by) + cy, ((z + az) + bz) + cz};
-    corners[7] = Vector3{((x - ax) + bx) + cx, ((y - ay) + by) + cy, ((z - az) + bz) + cz};
+    const auto scaled = [](const Vector3& v, float s) {
+        return Vector3{MulSS(v.x, s), MulSS(v.y, s), MulSS(v.z, s)};
+    };
+    const Vector3 a = scaled(axis[0], extents.x);
+    const Vector3 b = scaled(axis[1], extents.y);
+    const Vector3 c = scaled(axis[2], extents.z);
+    const Vector3 minus{SubSS(center.x, a.x), SubSS(center.y, a.y), SubSS(center.z, a.z)};
+    const Vector3 plus{AddSS(center.x, a.x), AddSS(center.y, a.y), AddSS(center.z, a.z)};
+    const Vector3 xy[] = {
+        {SubSS(minus.x, b.x), SubSS(minus.y, b.y), SubSS(minus.z, b.z)},
+        {SubSS(plus.x, b.x), SubSS(plus.y, b.y), SubSS(plus.z, b.z)},
+        {AddSS(plus.x, b.x), AddSS(plus.y, b.y), AddSS(plus.z, b.z)},
+        {AddSS(minus.x, b.x), AddSS(minus.y, b.y), AddSS(minus.z, b.z)}};
+    for (int i = 0; i < 4; ++i) {
+        const auto& p = xy[i];
+        corners[i] = Vector3{SubSS(p.x, c.x), SubSS(p.y, c.y), SubSS(p.z, c.z)};
+        corners[i + 4] = Vector3{AddSS(p.x, c.x), AddSS(p.y, c.y), AddSS(p.z, c.z)};
+    }
 }
 
 // 0x10049730: fit this box around both boxes' corners.
@@ -442,9 +344,10 @@ void __cdecl OrientedBox::Init(int count, VertexItemPtr<const Vector3, VIPConstH
     X87CopyVec(sum, *base);
     for (int i = 1; i < count; ++i) {
         const Vector3& p = *reinterpret_cast<const Vector3*>(reinterpret_cast<const char*>(base) + i * stride);
-        sum.x = p.x + sum.x;
-        sum.y = p.y + sum.y;
-        sum.z = p.z + sum.z;
+        sum.x = AddSS(p.x, sum.x);
+        sum.y = AddSS(p.y, sum.y);
+        // The unrolled retail loop adds Z point-first only on lanes 1 and 3.
+        sum.z = (i & 1) && i <= (count - 1) / 4 * 4 ? AddSS(p.z, sum.z) : AddSS(sum.z, p.z);
     }
     const float invCount = 1.0f / static_cast<float>(count);
     center.x = sum.x * invCount;
@@ -455,13 +358,13 @@ void __cdecl OrientedBox::Init(int count, VertexItemPtr<const Vector3, VIPConstH
     float cxx = 0.0f, cxy = 0.0f, cxz = 0.0f, cyy = 0.0f, czy = 0.0f, czz = 0.0f;
     for (int i = 0; i < count; ++i) {
         const Vector3& p = *reinterpret_cast<const Vector3*>(reinterpret_cast<const char*>(base) + i * stride);
-        const float dx = p.x - center.x, dy = p.y - center.y, dz = p.z - center.z;
-        cxx = dx * dx + cxx;
-        cxy = dx * dy + cxy;
-        cxz = dx * dz + cxz;
-        cyy = dy * dy + cyy;
-        czy = dz * dy + czy;
-        czz = dz * dz + czz;
+        const float dx = SubSS(p.x, center.x), dy = SubSS(p.y, center.y), dz = SubSS(p.z, center.z);
+        cxx = AddSS(MulSS(dx, dx), cxx);
+        cxy = AddSS(MulSS(dx, dy), cxy);
+        cxz = AddSS(MulSS(dx, dz), cxz);
+        cyy = AddSS(MulSS(dy, dy), cyy);
+        czy = AddSS(MulSS(dz, dy), czy);
+        czz = AddSS(MulSS(dz, dz), czz);
     }
     Eigen3Layout e;
     e.m[0] = cxx * invCount;
@@ -480,14 +383,15 @@ void __cdecl OrientedBox::Init(int count, VertexItemPtr<const Vector3, VIPConstH
     axis[2] = Vector3{e.m[2], e.m[5], e.m[8]};
 
     // third axis = cross(axis0, axis1), normalised by the module's own seed/LUT routine
-    axis[2] = Vector3{axis[0].y * axis[1].z - axis[0].z * axis[1].y, axis[1].x * axis[0].z - axis[0].x * axis[1].z,
-                      axis[0].x * axis[1].y - axis[1].x * axis[0].y};
-    InvSqrtNormalise(axis[2]);
+    axis[2] = Vector3{SubSS(MulSS(axis[0].y, axis[1].z), MulSS(axis[0].z, axis[1].y)),
+                      SubSS(MulSS(axis[1].x, axis[0].z), MulSS(axis[0].x, axis[1].z)),
+                      SubSS(MulSS(axis[0].x, axis[1].y), MulSS(axis[1].x, axis[0].y))};
+    SolidsDetail::Normalize(axis[2]);
 
     // project every point on the three axes, keep the min/max, recentre and set the extents
     auto project = [&](const Vector3& p, int k) {
-        const float dx = p.x - center.x, dy = p.y - center.y, dz = p.z - center.z;
-        return (axis[k].z * dz + axis[k].y * dy) + axis[k].x * dx;
+        const float dx = SubSS(p.x, center.x), dy = SubSS(p.y, center.y), dz = SubSS(p.z, center.z);
+        return AddSS(AddSS(MulSS(axis[k].z, dz), MulSS(axis[k].y, dy)), MulSS(axis[k].x, dx));
     };
     float lo[3], hi[3];
     for (int k = 0; k < 3; ++k) {
@@ -505,16 +409,18 @@ void __cdecl OrientedBox::Init(int count, VertexItemPtr<const Vector3, VIPConstH
                 hi[k] = v;
         }
     }
-    const float m0 = (hi[0] + lo[0]) * 0.5f;
-    const float m1 = (hi[1] + lo[1]) * 0.5f;
-    const float m2 = (hi[2] + lo[2]) * 0.5f;
-    const float c0 = center.x, c1 = center.y, c2 = center.z;
-    center.x = c0 + ((axis[0].x * m0 + axis[1].x * m1) + axis[2].x * m2);
-    center.y = c1 + ((axis[0].y * m0 + axis[1].y * m1) + axis[2].y * m2);
-    center.z = c2 + ((axis[0].z * m0 + axis[1].z * m1) + axis[2].z * m2);
-    extents.x = (hi[0] - lo[0]) * 0.5f;
-    extents.y = (hi[1] - lo[1]) * 0.5f;
-    extents.z = (hi[2] - lo[2]) * 0.5f;
+    const float m0 = AddSS(hi[0], lo[0]) * 0.5f;
+    const float m1 = AddSS(hi[1], lo[1]) * 0.5f;
+    const float m2 = AddSS(hi[2], lo[2]) * 0.5f;
+    auto shift = [&](float a, float b, float c) {
+        return AddSS(AddSS(MulSS(a, m0), MulSS(b, m1)), MulSS(c, m2));
+    };
+    center.x = AddSS(center.x, shift(axis[0].x, axis[1].x, axis[2].x));
+    center.y = AddSS(center.y, shift(axis[0].y, axis[1].y, axis[2].y));
+    center.z = AddSS(center.z, shift(axis[0].z, axis[1].z, axis[2].z));
+    extents.x = SubSS(hi[0], lo[0]) * 0.5f;
+    extents.y = SubSS(hi[1], lo[1]) * 0.5f;
+    extents.z = SubSS(hi[2], lo[2]) * 0.5f;
 }
 
 // 0x1004b030: transform point and direction into the box's frame, then the axis-aligned slab test against

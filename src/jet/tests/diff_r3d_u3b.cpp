@@ -113,7 +113,7 @@ static bool IsVtableWord(Kind kind, int offset)
 
 static HMODULE mod[2];
 static HMODULE kernelStandard;
-static unsigned long long checks, bad, nanPayload;
+static unsigned long long checks, bad;
 static std::mt19937 rng(0x33b0u);
 static const char* currentTest = "";
 static const char* currentKind = "";
@@ -243,11 +243,6 @@ static void CheckObject(Kind kind, const void* a, const void* b, const char* wha
         std::memcpy(&u, x + i, 4);
         std::memcpy(&v, y + i, 4);
         if (u != v) {
-            if (((u & 0x7f800000u) == 0x7f800000u && (u & 0x007fffffu)) &&
-                ((v & 0x7f800000u) == 0x7f800000u && (v & 0x007fffffu))) {
-                ++nanPayload;
-                continue;
-            }
             std::printf("%s first diff +0x%x ours=%08x orig=%08x\n", what, static_cast<unsigned>(i), u, v);
             ok = false;
             break;
@@ -473,30 +468,6 @@ static void CapturePrimitive(const void* p, Kind kind, PrimInfo& info)
     }
 }
  
-static bool IsNaNBits(uint32_t u)
-{
-    return (u & 0x7f800000u) == 0x7f800000u && (u & 0x007fffffu) != 0;
-}
-
-static bool SameBitsOrNaN(const void* a, const void* b, size_t n)
-{
-    const unsigned char* x = static_cast<const unsigned char*>(a);
-    const unsigned char* y = static_cast<const unsigned char*>(b);
-    size_t i = 0;
-    for (; i + 4 <= n; i += 4) {
-        uint32_t u, v;
-        std::memcpy(&u, x + i, 4);
-        std::memcpy(&v, y + i, 4);
-        if (u == v) continue;
-        if (IsNaNBits(u) && IsNaNBits(v)) {
-            ++nanPayload;
-            continue;
-        }
-        return false;
-    }
-    return std::memcmp(x + i, y + i, n - i) == 0;
-}
-
 static void ComparePrimitive(Kind kind, const void* a, const void* b, const char* what)
 {
     PrimInfo x, y;
@@ -512,10 +483,9 @@ static void ComparePrimitive(Kind kind, const void* a, const void* b, const char
     // RenderPrimitive's constructor preserves the upper five bits of flags at +0x184 (`and 0xf8; or 8`), so they are
     // whatever the recycled allocation held; U10's local constructor zeroes them. Only bits 0..3 are defined.
     CheckWord((x.flags & 0x0f) == (y.flags & 0x0f), what, "flags", x.flags & 0x0f, y.flags & 0x0f);
-    CheckField(SameBitsOrNaN(x.shape, y.shape, sphereLike ? 4 : sizeof x.shape), what, "shape");
-    CheckField(SameBitsOrNaN(x.particlePosition, y.particlePosition, sizeof x.particlePosition), what, "position");
-    CheckField(SameBitsOrNaN(x.particleOrientation, y.particleOrientation, sizeof x.particleOrientation), what,
-               "orientation");
+    CheckField(!std::memcmp(x.shape, y.shape, sphereLike ? 4 : sizeof x.shape), what, "shape");
+    CheckField(!std::memcmp(x.particlePosition, y.particlePosition, sizeof x.particlePosition), what, "position");
+    CheckField(!std::memcmp(x.particleOrientation, y.particleOrientation, sizeof x.particleOrientation), what, "orientation");
     CheckField(x.chunkRefs == y.chunkRefs && x.chunkCount == y.chunkCount, what, "chunks");
     CheckField(x.materialRefs == y.materialRefs && x.materialCount == y.materialCount, what, "materials");
 }
@@ -771,6 +741,6 @@ int main(int argc, char** argv)
         TestRound(round);
     }
 
-    std::printf("%llu checks, %llu mismatches, %llu NaN-payload-only differences\n", checks, bad, nanPayload);
+    std::printf("%llu checks, %llu mismatches\n", checks, bad);
     return bad ? 1 : 0;
 }
