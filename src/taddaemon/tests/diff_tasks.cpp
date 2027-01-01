@@ -600,6 +600,9 @@ void PackageTransitions(const fs::path& root)
         CheckPackage(store, revision);
         handle = a.Open(asset, true, edit);
         assert(handle != UINT64_MAX);
+        std::ofstream(edit / "config.chump", std::ios::binary) << "different";
+        a.Handle(33, handle, 9);
+        assert(!a.Result() && a.Path(handle) == edit && fs::remove(edit / "config.chump"));
         a.Handle(33, handle, 13); // Draft matches local, but local differs from original.
         assert(!a.Result() && !fs::exists(edit) && a.Path(handle) == local);
         CheckPackage(store, asset, "Edited 10", newPart, {.local=true, .original=true});

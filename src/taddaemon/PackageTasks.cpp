@@ -76,8 +76,6 @@ std::string KuidBytes(KUID id)
     return {reinterpret_cast<const char*>(words), sizeof(words)};
 }
 
-std::string KuidText(KUID id) { return Acs::TagText({"kuid", KuidBytes(id), 13}); }
-
 bool Validate(const AssetStore& store, const fs::path& path, KUID expected, LocalConfig& config)
 {
     return PlainTree(path) && ReadLocalConfig(path, config) &&
@@ -136,7 +134,7 @@ bool Create(AssetStore& store, KUID& id, const std::string& name, unsigned flags
                         (id != invalid && store.Index().generatorAuthor != id.author))) return false;
     if (id == invalid && !IndexTasks::Generate(store, id)) return false;
     Staging stage(store);
-    if ((flags & 1) && !WriteFileBytes(stage.path / "config.txt", "kuid " + KuidText(id) + "\r\nkind \"unknown\"\r\n"))
+    if ((flags & 1) && !WriteFileBytes(stage.path / "config.txt", "kuid " + Acs::KuidText(id) + "\r\nkind \"unknown\"\r\n"))
         return false;
     if (!Adopt(store, stage, id, name.empty() ? "New Asset" : name)) return false;
     RateInstalled(store, id);
@@ -221,7 +219,12 @@ bool SameFiles(const fs::path& a, const fs::path& b, bool editing = false)
     auto includes = [exported](const fs::path& dir, const fs::path& other, bool compare) {
         for (const auto& entry : fs::recursive_directory_iterator(dir)) {
             const auto leaf = entry.path().lexically_relative(dir);
-            if (leaf == "config.txt" || leaf == "config.chump") continue;
+            if (leaf == "config.txt") continue;
+            if (leaf == "config.chump") {
+                // 4BA018 skips compilation if a chump already exists. Do not ignore that second file.
+                if (fs::exists(dir / "config.txt") && !LocalAsset::SameFile(entry.path(), other / leaf)) return false;
+                continue;
+            }
             const auto copy = other / leaf;
             if (entry.is_directory()) {
                 if (!fs::is_directory(copy)) return false;
@@ -437,7 +440,7 @@ bool Build(AssetStore& store, const fs::path& path, const std::string& platform,
             if (!CompileLocalConfig(destination, compiled) || !WriteFileBytes(destination / "config.chump", compiled)) return false;
             fs::remove(destination / "config.txt");
         }
-        manifest += "  " + std::to_string(ordinal++) + "\r\n  {\r\n    kuid " + KuidText(id) + "\r\n    filehash " +
+        manifest += "  " + std::to_string(ordinal++) + "\r\n  {\r\n    kuid " + Acs::KuidText(id) + "\r\n    filehash " +
                     std::to_string(static_cast<int>(row->word10)) + "\r\n  }\r\n";
     }
     manifest += "}\r\n";

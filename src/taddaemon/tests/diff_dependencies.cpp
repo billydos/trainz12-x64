@@ -252,6 +252,15 @@ void Migration(const fs::path& root)
     assert(!db.Open(path.c_str(), &error) && error == Error::Statement);
     {
         Direct raw(path);
+        // ROLLBACK also undoes ALTER. Ignoring the step error as at 5902BA
+        // would misclassify the subsequent index prepare as RecreateRequired.
+        raw.Exec("INSERT INTO Dependencies VALUES(6, 20); DROP TRIGGER reject_update;"
+                 "CREATE TRIGGER reject_update BEFORE UPDATE ON DRMDatabaseVersion "
+                 "BEGIN SELECT RAISE(ROLLBACK,'rejected'); END");
+    }
+    assert(!db.Open(path.c_str(), &error) && error == Error::Statement);
+    {
+        Direct raw(path);
         raw.Exec("INSERT INTO Dependencies VALUES(5, 19); DROP TRIGGER reject_update");
         // The duplicate CREATE at 47459A is still sticky. Do not let a later rollback
         // leave the version UPDATE running outside the migration transaction.

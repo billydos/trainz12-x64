@@ -298,9 +298,15 @@ bool RefreshLanguage(AssetStore& store, InfoQueries& configs)
         if (first == value.npos || value.size() > 0xfffe) continue;
         value.resize(value.find_last_not_of(" \t\r\n") + 1);
         value.erase(0, first);
-        if (value.starts_with('\'') || value.starts_with('"')) value.erase(0, 1);
+        // 4B53EB–4B5416: strip a legacy quote only next to an ASCII byte.
+        const auto legacy = [](unsigned char ch, unsigned char adjacent) {
+            return ch >= 0x91 && ch <= 0x94 && adjacent < 0x80;
+        };
+        if (value.starts_with('\'') || value.starts_with('"') || (value.size() > 1 && legacy(value.front(), value[1])))
+            value.erase(0, 1);
         else if (value.starts_with("\xe2\x80\x98") || value.starts_with("\xe2\x80\x9c")) value.erase(0, 3);
-        if (value.ends_with('\'') || value.ends_with('"')) value.pop_back();
+        if (value.ends_with('\'') || value.ends_with('"') || (value.size() > 1 && legacy(value.back(), value[value.size() - 2])))
+            value.pop_back();
         else if (value.ends_with("\xe2\x80\x99") || value.ends_with("\xe2\x80\x9d")) value.resize(value.size() - 3);
         if (!value.empty()) record.text50 = std::move(value);
     }

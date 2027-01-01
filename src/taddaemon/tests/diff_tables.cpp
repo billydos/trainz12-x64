@@ -143,8 +143,10 @@ void CheckVersions()
         assert(t.ReadWord("absent", "key", 70) == 70 && t.ReadKUID("absent", "key") == invalid);
         const auto& archive = t.archives.at(0);
         assert(archive.path == "archive" && archive.label == "label" && archive.assets == std::vector<KUID>({a, d}));
+        assert(archive.emptySlots == std::vector<unsigned>{1});
         assert(t.InArchive(d) && !t.InArchive(invalid) && !t.InArchive(b));
         assert(t.marker == (v >= 32 ? -2 : 0) && t.downloadTime == 0x20000000dULL);
+        assert(t.downloadVersion == 3 && t.downloadName == "metadata");
         assert(t.downloadEntries.at(0) == "entry" && t.status == 7 && t.statusValue == 1.0f);
         assert(t.state == (v <= 41 ? 100u : 35u) && t.build == (v >= 47 ? 61388u : 0u));
         assert(index.listed.contains(d) == (v >= 49));

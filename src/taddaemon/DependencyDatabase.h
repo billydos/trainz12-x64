@@ -20,6 +20,7 @@ public:
     // After RecreateRequired, open a separate new file; never remove the input.
     bool Open(const char* privatePath, OpenError* error = nullptr);
     void Close();
+    bool IsOpen() const { std::lock_guard lock(mutex); return db != nullptr; }
 
     // As in 474780, keep successful edges after a failed insert unless SQLite rolled back the savepoint.
     bool Replace(KUID parent, std::span<const KUID> dependencies);

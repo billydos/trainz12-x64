@@ -287,11 +287,11 @@ bool LocalPackages::Store(KUID id, AssetRecord record, std::span<const KUID> edg
         pending->updates.push_back({id, {edges.begin(), edges.end()}});
         return true;
     }
-    std::vector<KUID> old;
-    if (!dependencies.Forward(id, old)) return Fail("Cannot read package dependencies");
-    if (!dependencies.Replace(id, edges)) {
-        // 474780 releases even partially successful inserts.
-        if (!dependencies.Replace(id, old)) {
+    // Re-inserting old edges after a failed commit changes the first reverse match.
+    const DependencyDatabase::Update update{id, {edges.begin(), edges.end()}};
+    const auto result = dependencies.ReplacePackage({&update, 1});
+    if (result != DependencyDatabase::PackageResult::Stored) {
+        if (result == DependencyDatabase::PackageResult::RollbackFailed) {
             changed = graphChanged = true;
             return Fail("Dependency database needs repair");
         }
@@ -313,6 +313,8 @@ bool LocalPackages::Refresh(KUID id, bool local, bool original, const std::strin
     if (builtin && before->text64 == "base" && local && !original && before->text68.empty()) return true;
     // 4A2741 / 4A27C8: an open edit and its builtin source are independent.
     // Never publish the draft's metadata or dependencies over the installed asset.
+    if (builtin && !local && !original && before->text68.empty() && before->text5c.empty() && !edit.empty())
+        return AdoptEdit(id, edit); // Interrupted import: recheck permission, contents and KUID.
     if (builtin && !local && !original && before->text68.empty() && SafeEdit(before->text5c)) {
         if (edit == before->text5c) return true;
         if (edit.empty()) {
@@ -455,7 +457,11 @@ bool LocalPackages::Step(RepairScan& scan, bool force, unsigned batch)
     auto discover = [&] {
         std::map<std::string, KUID> edits;
         for (const auto& r : index.records) {
-            if (!r.text60.empty() && !Original(r) && !SafeEdit(r.text5c)) continue;
+            if (!r.text60.empty() && !Original(r) && !SafeEdit(r.text5c)) {
+                // 4A1029 / 4A1215: a lost override needs mounted metadata we cannot rebuild.
+                if (!r.text68.empty() && Directory(r.id).empty()) scan.complete = false;
+                continue;
+            }
             if (!r.text68.empty() || Original(r) || !r.text5c.empty()) found.try_emplace(r.id);
             if (SafeEdit(r.text5c) && !edits.emplace(r.text5c, r.id).second) {
                 current = r.id;
@@ -563,6 +569,7 @@ bool LocalPackages::Publish(const fs::path& source, KUID* installed, bool keepEd
     if (!Walk(source, files, files.token, 0)) return Fail("Unsafe installation source");
     if (!ReadLocalConfig(source, diagnostics)) return false;
     const KUID id = diagnostics.record.id;
+    if (pending && source.filename() != PackageLeaf(id)) return Fail("Content package KUID does not match its directory");
     const auto* before = index.Find(id);
     if (before && !before->text60.empty() && !Original(*before)) return Fail("Cannot replace a built-in package");
     if (before && installed && !before->text5c.empty()) return Fail("Already open for edit");

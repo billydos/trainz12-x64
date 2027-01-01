@@ -26,6 +26,7 @@ bool AppendText(std::string& out, std::string_view data, unsigned version);
 bool DecodeTags(const IndexTree& tree, std::string* out = nullptr);
 void FinishTag(std::string& out, size_t start);
 KUID TagKUID(std::string_view bytes);
+std::string KuidText(KUID id);
 std::string TagText(Tag tag);
 KUID TextKUID(std::string_view text);
 

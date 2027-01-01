@@ -1,12 +1,18 @@
 # TADDaemon — build 61388
 
-**Current status: U13 complete for Win32 offline testing.** The [Release and Lab
-builds](#offline-service-checks) serve the original Trainz and Content Manager
+**Current status: [FP6 comparison complete](#fp6--independent-review) for
+offline Win32 testing.** The [Release and Lab builds](#offline-service-checks)
+serve the original Trainz and Content Manager
 without the original daemon. Both keep periodic saves and use SQLite 3.55.0
 by default. Use only disposable copies of build 61388.
+See the [three-way Driver check](#fp6-driver-measurements) for results from
+the portable FP6 executable, separate from the historical U12 measurements.
 
-The [U13 results](../MODLOG.md#taddaemon--u13-win32-tester-build) cover startup,
-upgrade, catalogue access and Driver. The game still uses its own RPC client,
+The historical [U13 results](../MODLOG.md#taddaemon--u13-win32-tester-build)
+cover startup, upgrade, catalogue access and Driver. They predate the three
+Content Manager fixes (`3fefa7e136`) and FP0–FP6. The [command ledger](../tools/tad_rpc.tsv)
+distinguishes local, partial, offline and rejected cases; comparison does not
+mean complete game or network parity. The game still uses its own RPC client,
 and the service uses retail `TrainzUtil` for command hosting and script
 compilation. The [x64 checks](#u12-compatibility-and-recovery) cover storage,
 not the full service. The U0 section below describes the **original** executable.
@@ -386,7 +392,7 @@ a second stock capture. Neither replay exercises writes or asynchronous notices.
 - **Host replies and notice 3.** `45C660 → 45AA40 → 45A990` passes opaque
   bytes to one waiting host slot. A late or unrelated reply is acknowledged,
   not cached for the next operation. `47698B` reads a log for 37/38; an empty
-  one still notifies (`59CF23/59CF65 → 402970`, listener at `4445C0`).
+  one still notifies (`59CF23/59CF67 → 402970`, listener at `4445C0`).
   `464D68/4653A6` instead read the empty **RPC output** for 195/211.
   Their successful host calls send `(transaction,0,0)` to the requester,
   including transaction zero. The raw host count or success byte starts at
@@ -648,6 +654,88 @@ the saved RPC 23 traces and D3D9 `MsBetweenPresents`: 5,238 lookups and
 runs include rating changes and saves. They are not FP5 timings or evidence
 of an FPS change.
 
+### FP6 — independent review
+
+The comparison is complete, not a certificate of equivalence. The first
+checkpoint separates original instructions from regressions on the
+replacement. The final review used the same archived build and separate
+private profiles; it did not rerun the game or live services.
+
+| Boundary | 61388 evidence | Regression and side effects |
+|---|---|---|
+| Warm startup | `46DBCF/46DBD6`, `475465`, `46B933/46C273` | [WarmBuiltinEdit](../src/taddaemon/tests/diff_store.cpp) starts with valid installed and builtin dependency caches. A failed then successful draft check leaves the installed flags, RPC 21, primary bytes and SQL edge unchanged across reopen. No BKU is created by a clean close. |
+| Interrupted import | `48FD1B/4900B5/49013C`, `4A2741/4A27C8` | A child exits before publishing an adopted edit. Reconcile its directory against the old builtin row with the same permission, config and identity checks as import. Preserve the installed name, locations and SQL edges across two opens. [Package tests](../src/taddaemon/tests/diff_packages.cpp) also deny a forbidden edit on scan. The recovery marker is a local safeguard. |
+| Locked recovery marker | `46B7F3` calls `570185` after replacement | Hold the marker without delete sharing. A successful rename still advances IPC once. Flush reports cleanup failure, but retrying cleanup must not republish or overwrite the preceding BKU. |
+| Draft versus installed archive | `476C4C/476CFF`, `45955D/4595A4`, `4766FD–476768` | A blocked draft returns zero, never the installed verdict. An installed `.ja` can pass without host dispatch even with an edit open. `476709` uses the same suffix as `4C6F90`; `476722` calls `Jet::File::Exists`. Keep local path and reparse restrictions. Existence is not an integrity check. |
+| Parent checked first | `4597CF/455556` refresh the child synchronously | `ValidationOrder` checks the parent before a stale child fails again. Invalidate the cached dependency answer even when the error bit is unchanged. Preserve the parent's own verdict, settle the cache and verify the faulty-dependency byte of RPC 21 after reopen. Local refresh remains asynchronous. |
+| Validation notices | `47698B`, `573E6D/573ED3`, `573C94`, `57388D`, `59CF67/4446AB` | [RPC tests](../src/taddaemon/tests/diff_rpc.cpp) check the owner and request ID, discard unsupported properties and normalize type 8 to a KUID string before status. A parsed empty log still produces notice 3. Direct archive success has no host log. RPC 37/38 remain partial: local failures do not reproduce all stock diagnostics. |
+
+**Final reconciliation.** Run the [review checker](../tools/tad_review.py)
+with the private FP0/FP1 export directory and the `stock.bin` passed to
+`diff_index`. It checks the partition of 14,666 entries, the 5,691 candidate
+addresses and decompilation statuses, and decodes the signed displacement
+of each direct relative call and jump from the listing bytes. It compares
+18,292 transfers and their reverse links with the frozen correspondence
+map, not with a fresh decompilation. The 148 registrations must have exactly
+one [contract](../tools/tad_rpc.tsv) each. All 610 supporting addresses
+must be reachable in at most six steps without crossing another handler.
+The 64 direct log append sites count instructions, not messages delivered.
+
+Keep the FP1 map as the dated baseline. The checker assigns each of its 30
+`divergent` entries to exactly one outcome. Counts below are specific
+differences, not counts of fully matched functions.
+
+| FP1 outcome | Entries | Independent evidence and retained limits |
+|---|---:|---|
+| Corrected | 7 | Two search-token entries (`4591CC/45908C`, `4B5CB8`), one reversed job list (`48129E/4812B8`), four drain/order entries (`4622C2/4622CC`, `465D6B`). Check `Alpha||Beta`, the two failed IDs in order, broadcast before reply and counts 2/1/0. RPC 53 reorders immediately here; the stock timing is unproved. |
+| Asynchronous validation | 6 | The background pass now exists. `44B723–44B77C`, `46575D`, `455556` do not imply identical scheduling: a cached local read can precede validation. The two-row parent-first regression above closes the stale final result, not the timing difference. |
+| Bounded repair | 7 | [Repair tests](../src/taddaemon/tests/diff_repair.cpp) exercise levels 20/50/100/150. Mounted probes and private discovery do not reconstruct a missing JA. After a lost override (`4A1029/4A1215`) retain level 100, installed metadata and edges through reopen; level 150 with the restored directory must succeed. Three local progress labels do not implement every stock phase or log. |
+| Preserve metadata | 7 | `49DE3C–49DE97`, `46FFBA–470007`, `48C213–48C267`, `5754E0`. Keep author spelling, download version/name/time, archive gaps and validated ACS data. Check five physical slots with two members, v1/v2/v3 downloads, and [table tails](../src/taddaemon/tests/diff_tables.cpp) across 30 readable TDX versions. Author-case effects on every RPC are not established. |
+| Strict checks | 2 | Reject incomplete ACS tails rather than treating fewer than six bytes as success (`5744C0`). Execution failure after successful prepare (`5902BA/5902F3`) is not permission to recreate the DB. Migration triggers exercise both statement failure and transaction rollback. |
+| Localization | 1 | [RPC 73](../src/taddaemon/tests/diff_index_tasks.cpp) strips legacy boundary quotes beside ASCII (`4B53EB–4B5416`) but preserves a UTF-8 continuation byte. With no usable name, keep the old name rather than invent a translation of the resource used at `4B5567`. |
+
+**Further boundary findings.**
+
+- **FP2.** [Thumbnail selection](../src/taddaemon/tests/diff_info.cpp)
+  preserves first-on-tie at 90 pixels and signed 32-bit wrap for `0x40000096`
+  (`4BA8E1–4BA8F0`). Test missing versus faulty bits under mask 128, empty
+  and doubly negated [filters](../src/taddaemon/tests/diff_filters.cpp),
+  and an installed but incomplete target before a mapping in 74
+  (`45F8C1–45F93A`). None of these tests needs a downloader.
+- **FP3.** Refuse a staged member whose directory and config identify
+  different assets (`4B9599–4B95A7`, `4B9646`). The unchanged-only
+  [revert](../src/taddaemon/tests/diff_tasks.cpp) must keep a distinct
+  compiled config and the handle when both config files exist
+  (`4BA018/4BA0BC`, `481D12`). Private package safety is stricter than
+  stock; no prompt or external installer is involved.
+- **FP4.** A single package now uses the same savepoint as a batch.
+  `RAISE(FAIL)` must leave the edited draft, installed files, forward edge
+  and **first** reverse match unchanged after reopening SQL. Deleting and
+  reinserting the prior edges changed row order. Ordinary updates retain
+  their separate `474A4C/474A5C/474ABC` semantics. If rollback cannot be
+  confirmed, keep the rebuild marker even after TDX publication. The store
+  test injects the resulting disconnected SQL state, not a physical I/O failure.
+- **FP5.** RPC 220 drains only idle hosts, even for the same mode
+  (`45A236–45A24C`, `45A354–45A37F`, `45A93E–45A94D`). A busy host
+  finishes and can serve again. Late connections in both session modes
+  receive notice 0 with mask `0x200` before their first reply. Stock
+  `4729A7–472A4C` precedes login; locally the listener has already completed
+  login. The broadcast snapshot and late admission share a lock. A failed
+  startup can shut down a pre-ready client without the profile mutex.
+
+**Evidence limits.** FP1 identifies 3,084 roles, not matched bodies.
+The 299 partial and 31 intentional entries keep their individual notes.
+Of 2,247 unknowns, 867 need state/error analysis, 624 indirect transfer
+resolution, 577 entry/ownership evidence and 179 a receiver type. None
+is a direct RPC target. Keep the three failed C bodies on instruction
+evidence and the unresolved switch at `41F948` explicitly partial.
+There is no defensible count of fully equivalent functions. The 37 local,
+76 partial, 30 offline and five rejected contracts describe different
+scopes. Only 24 commands have stock byte pairs: 52 replies replayed in
+each session mode, not 104 independent captures. The 296 malformed
+requests and all filesystem, SQL, notification and scheduling checks above
+exercise the replacement; they are not additional stock captures.
+
 ### Class and dispatch map
 
 Read 32-bit MSVC complete object locators immediately before the address points. Walk the
@@ -888,7 +976,7 @@ diff_rpc.exe
 over local sockets, then checks interleaved clients, queue cancellation and the split
 reply gate. For an optional live comparison use only the [isolated stock run](#stock-reference-cases)
 with the game at its menu. Verify the daemon executable path, parent game PID and TCP
-port of that exact pair. Run `diff_rpc.exe \"<index-path>\" <verified-port>` before closing
+port of that exact pair. Run `diff_rpc.exe "<index-path>" <verified-port>` before closing
 the game. The stock path in this fixture is the lowercase installation path with Windows
 separators followed by `/UserData/assets.tdx`. Do not normalize the entire string: the
 mutex uses forward slashes but the opening exchange compares the original spelling.
@@ -1019,7 +1107,7 @@ required tags, JIRF chunks, LOD references, image and texture structure, not ful
 mesh or texture decoding. Installed `config.chump` packages can retain both the
 texture descriptor and its compiled data. Script lookup includes shipped `.gs`
 files and declared libraries in the private profile. The standalone tests check
-the parser and compiler interface; the lab service uses the retail compiler below.
+the parser and compiler interface; both Release and Lab use the retail compiler below.
 
 **U8.** Pass the writable store to `RpcServer`, call `Tick` on the main loop, stop
 readers and check `Close()` before destruction. Tests exercise updates to repair
@@ -1052,7 +1140,7 @@ stock crash parity.
 
 ### Offline service checks
 
-**U13 — Win32 builds.** With the default SQLite configuration, run
+**Win32 builds (U13 packaging, FP6 server).** With the default SQLite configuration, run
 `cmake --build build32-all --config Release --target TADDaemonZip TADDaemonLab`.
 Both executables share the same server:
 
@@ -1089,11 +1177,12 @@ to discover package changes made outside the service. Missing SQL, an interrupte
 rebuild or a recovered index still require scanning before the catalogue is ready.
 
 The faulty filter reads stored flags, not a saved list of diagnostic messages.
-Commands 37 (KUID) and 38 (path) use the retail command host to check the current
-files. `444639` / `4446AB` send notification 3 with the request ID and versioned
-results log before the one-byte reply. A draft does not change installed flags.
+For 37 (KUID) an editable draft takes precedence. A mounted archive can pass
+without a host call. For a host-backed check (37 or 38), a parsed results log,
+even an empty one, produces notice 3 before the status byte. A draft does not
+change the installed verdict. See the [review cases](#fp6--independent-review).
 
-Run the six additional `diff_*` programs above with no arguments in the same isolated
+Run the U10 task tests and `diff_repair` above without arguments in the same isolated
 Win32 fixture. `diff_downloads` uses a local gzip listing and a synthetic CDP, not an
 account. Export one self-authored, script-free library containing `config.txt`
 and a separate payload file with the retail tools. Run `diff_tasks.exe <cdp>
@@ -1258,6 +1347,52 @@ that volume. Never use a system or game drive.
   matched byte for byte. This does **not** qualify the x64 service, RPC,
   retail client or ordering of equal display names outside Win32.
 
+### FP6 Driver measurements
+
+Trainz 2012 build 61388, Elevated Railroad, Easy Mode. One 256-second
+sample per executable, in the order shown. Use the [isolated launcher](agents/cutover.md#repeatable-game-checks).
+The game, retail DX9 stack and corrected TNI matched across all three runs.
+The portable ZIPs do **not** contain the TNI correction. A preliminary load
+with a different mix of renderer DLLs crashed before sampling (MSVCR80,
+RenderDirectX9 on the saved stack). It is excluded, not attributed to the daemon.
+
+Restore the same closed primary, BKU and SQL from a parked copy before each
+run. The input TDX had 784,709 rows. Stock reported 784,842 after startup;
+both replacements reported 784,709. Accelerate briefly to 8–9 km/h, stop
+at 12 m and leave the camera in place. These are not 256 seconds of continuous
+movement. Sample RPC 23 on a separate flag-zero loopback connection, compare
+every reply with the same captured bytes and wait 20 ms **after** each reply.
+Toggle the rating via 50 at 1 s, then every 20 s through 241 s. All three
+runs made 13 edits, published twice in the sample and closed with rating 5.
+Exit without saving the session. Both processes exited 0 in each measured run.
+
+| Executable (SHA-256 prefix) | D3D9 frames | Frame p95 / p99 / max (ms) | Lookups | RPC p95 / p99 / max (ms) |
+|---|---:|---|---:|---|
+| Stock `7b066f745b65` | 5,788 | 106.934 / 174.978 / 1547.862 | 5,426 | 16.202 / 16.624 / 1597.152 |
+| Three fixes, WarmStart-Validation `f7681703a4e7` | 6,821 | 77.429 / 112.805 / 923.846 | 8,218 | 0.271 / 0.302 / 0.460 |
+| FP6, extracted Release `74cf252aa311` | 8,064 | 57.157 / 89.073 / 196.604 | 8,182 | 0.283 / 11.487 / 13.280 |
+
+| Executable | Temporary file appeared (s) | Worst frame per save (ms) | Worst RPC per save (ms) | Frames >100 ms outside saves |
+|---|---|---|---|---:|
+| Stock | 68.222 / 189.234 | 526.072 / 1547.862 | 1586.317 / 1597.152 | 358 |
+| Three fixes | 121.096 / 242.315 | 235.230 / 84.959 | 0.282 / 0.293 | 144 |
+| FP6 | 100.204 / 220.485 | 78.122 / 96.381 | 0.309 / 0.285 | 66 |
+
+Use nearest-rank percentiles and the [U12 window rule](#u12-driver-measurements)
+below. Align PresentMon `MsBetweenPresents` by game PID and creation time;
+on this host CSV wall time was UTC+8, not the shell's UTC+4. The extra
+left padding was 5 / 397.59 / 523.45 ms. These conservative windows include
+frames that may precede the actual capture. The two measured FP6 snapshots
+took 51.63 and 60.57 ms; writing took 220.50 and 239.98 ms.
+
+The longest stock frame overlapped publication. The two replacement maxima
+were outside those windows, at 7.644 and 210.540 s. FP6 had fewer long
+frames but a worse lookup tail than the three-fix build: 135 requests over
+10 ms versus none, all outside saves. The trace does not establish a cause.
+Do not infer a guaranteed FPS improvement or a Content Manager startup time
+from one run per version. The runs used the same starting database, not
+identical live catalogues or a reset OS file cache.
+
 ### U12 Driver measurements
 
 Elevated Railroad, retail DX9, U11 TNI correction, disposable physical clone.
@@ -1365,7 +1500,7 @@ pre-U12 behavior. Numbers match the findings recorded at `af9e59b561`.
 The combined build passed the 20 Win32 component targets with both kernels,
 52 captured replies, 91 live replies in each session mode, 16 URL statuses,
 the GS success and type-error controls, and both Trainz/Content Manager
-exit orders. The scope remains disposable offline profiles, not a cutover.
+exit orders. These U12 results predate the [portable build](#offline-service-checks).
 
 ## Reconstruction units
 

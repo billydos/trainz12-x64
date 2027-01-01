@@ -2,6 +2,7 @@
 #undef NDEBUG
 #include "RpcLab.h"
 #include "../Acs.h"
+#include "../AssetStore.h"
 #include "../DependencyDatabase.h"
 #include "RpcClient.h"
 #include "Stream.h"
@@ -76,12 +77,18 @@ void Validation(Lab& lab, RpcServer& server)
     assert(other.SendRequest({141, 4, failed}) && other.ReadReply(reply) && reply.id == 4);
     assert(host.Disconnect() && other.ReadReply(reply) && reply.payload == notification);
     const auto result = Encode([](TStream& s) {
-        s.Write32(0); s.Write32(1); s.Write32(2); s.WriteString("warning");
-        s.Write32(1); s.WriteString("key"); s.WriteString("value"); s.Write("\1", 1);
+        s.Write32(0); s.Write32(2); s.Write32(2); s.WriteString("warning");
+        s.Write32(1); s.WriteString("key"); s.WriteString("value");
+        s.Write32(2); s.WriteString("asset"); s.Write32(8);
+        s.WriteString("dependency"); s.WriteString("7:42"); s.Write("\1", 1);
     });
     assert(other.SendRequest({141, 5, result}) && other.ReadReply(reply));
-    Bytes diagnostic{3, 0, 0, 0};
-    diagnostic.insert(diagnostic.end(), result.begin(), result.end() - 1);
+    const auto diagnostic = Encode([](TStream& s) {
+        s.Write32(3); s.Write32(0); s.Write32(2);
+        s.Write32(2); s.WriteString("warning"); s.Write32(0);
+        s.Write32(2); s.WriteString("asset"); s.Write32(8);
+        s.WriteString("dependency"); s.WriteString("<kuid:7:42>");
+    });
     assert(caller.ReadReply(reply) && reply.command == NoticeType && reply.id == 3 && reply.payload == diagnostic);
     assert(caller.ReadReply(reply) && reply.id == 3 && reply.payload == Bytes{1});
     assert(caller.SendRequest({38, 6, request}) && other.ReadReply(reply));
@@ -108,8 +115,8 @@ void HostLifetime(Lab& lab)
     RpcServer server(index);
     std::jthread one([&](std::stop_token stop) { server.RunWorker(stop); });
     std::jthread two([&](std::stop_token stop) { server.RunWorker(stop); });
-    auto connect = [&] {
-        auto [client, peer] = lab.Pair();
+    auto connect = [&](unsigned flag = 1) {
+        auto [client, peer] = lab.Pair(flag);
         return std::pair{std::move(client), std::async(std::launch::async, &RpcServer::Serve, &server, std::move(peer))};
     };
     auto [first, a] = connect();
@@ -165,8 +172,16 @@ void HostLifetime(Lab& lab)
     assert(d.wait_for(2s) == std::future_status::ready && !d.get());
     // The abandoned slot is retired. Its late response cannot satisfy the surviving client.
     assert(!busy.ReadReply(frame));
+    // 45A310 drains only the idle set. A checked-out host may finish and return to it.
+    auto [control, f] = connect(0);
+    ack(control, {220, 1, {1}});
     finish(replacement, second, 103);
-    assert(second.Disconnect() && replacement.Disconnect() && !b.get() && !e.get());
+    validate(second, 104);
+    assigned(replacement, 104);
+    finish(replacement, second, 104);
+    ack(control, {220, 2, {1}});  // Even the same mode closes an idle host.
+    assert(e.wait_for(2s) == std::future_status::ready && !e.get() && !replacement.ReadReply(frame));
+    assert(second.Disconnect() && control.Disconnect() && !b.get() && !f.get());
 }
 
 // Read-only stock requests, captured with both session flags on the same closed-copy baseline.
@@ -278,6 +293,22 @@ void Failures(Lab& lab, RpcServer& server)
     assert(!server.Stopping());
 }
 
+void ShutdownBeforeReady(Lab& lab)
+{
+    AssetStore store(lab.directory);
+    RpcServer server(store, [](const std::filesystem::path&, bool) -> bool { std::abort(); });
+    std::lock_guard opening(store.Mutex());
+    auto [client, peer] = lab.Pair();
+    auto serving = std::async(std::launch::async, &RpcServer::Serve, &server, std::move(peer));
+    Frame reply;
+    assert(client.SendRequest({102, 1, Bytes(8)}) && client.ReadReply(reply));
+    assert(reply.id == 1 && reply.payload == Text("") && server.HasClients());
+    assert(client.SendRequest({140, 2, {}}));
+    server.Shutdown();  // Failed open: no Ready and no profile lock available for cleanup.
+    assert(serving.wait_for(2s) == std::future_status::ready && !serving.get());
+    assert(!client.ReadReply(reply) && !server.HasClients());
+}
+
 void ShutdownRequest(Lab& lab)
 {
     AssetIndex index;
@@ -298,15 +329,25 @@ void ShutdownRequest(Lab& lab)
         ack(*peer, 1);
     }
     assert(caller.SendRequest({270, 2, {0xff}}));
-    for (auto* peer : {&caller, &other, &helper}) {
-        assert(peer->ReadReply(frame) && frame.command == NoticeType && !frame.id);
+    auto notice = [&](Connection& peer) {
+        assert(peer.ReadReply(frame) && frame.command == NoticeType && !frame.id);
         assert(frame.payload == Bytes({0, 2, 0, 0}));
-    }
+    };
+    for (auto* peer : {&caller, &other, &helper}) notice(*peer);
     ack(caller, 2);
     // Fence the queued handler on the same worker before checking its stop condition.
     assert(caller.SendRequest({0, 3, {}}));
     ack(caller, 3);
     assert(!server.Stopping());
+    // 4729A7–472A4C: a late peer also gets the drain notice, locally just after login.
+    for (unsigned flag : {0, 1}) {
+        auto [late, peer] = lab.Pair(flag);
+        auto serving = std::async(std::launch::async, &RpcServer::Serve, &server, std::move(peer));
+        assert(late.SendRequest({0, 5, {}}));
+        notice(late);
+        ack(late, 5);
+        assert(late.Disconnect() && !serving.get());
+    }
     other.Shutdown();
     assert(!second.get() && server.Stopping());
     assert(caller.Disconnect() && !first.get() && !server.Stopping());
@@ -436,6 +477,7 @@ int main(int argc, char** argv)
     Validation(lab, server);
     HostLifetime(lab);
     Failures(lab, server);
+    ShutdownBeforeReady(lab);
     ShutdownRequest(lab);
     ReplyGate(lab);
     InterruptedCallback(lab);

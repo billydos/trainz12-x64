@@ -211,21 +211,26 @@ struct RpcServer::Session {
 
 namespace {
 // 47698B: only validation consumes a diagnostic prefix from the host response.
-bool HostResult(TStream& input, uint8_t& flags)
+bool HostResult(TStream& input, TStream* notice, uint8_t& flags)
 {
     if (input.Read32() != 0) return false;
     const unsigned count = input.Read32();
     if (input.Failed() || count > (input.Size() - input.Position()) / 12) return false;
+    if (notice && (notice->Write32(0) != 4 || notice->Write32(count) != 4)) return false;
+    std::string message, key, value;
     for (unsigned i = 0; i < count; ++i) {
         const auto level = input.Read32(); // 59CC44: warning, error, fatal.
         if (level == 2) flags |= 0x10;
         if (level == 3) flags |= 8; // 476D05 compares errors (+20), not fatal entries (+24).
-        input.ReadString();
-        if (input.Read32()) {
-            input.ReadString();
-            input.ReadString();
-        }
-        if (input.Failed()) return false;
+        if (!Acs::ReadText(input, message)) return false;
+        const auto type = input.Read32();
+        if (input.Failed() || (type && (!Acs::ReadText(input, key) || !Acs::ReadText(input, value)))) return false;
+        if (!notice) continue;
+        // 573E6D / 573C94: only a KUID property survives the deserialize/serialize round trip.
+        if (notice->Write32(level) != 4 || !notice->WriteString(message) ||
+            notice->Write32(type == 8 ? 8 : 0) != 4) return false;
+        if (type == 8 && (!notice->WriteString(key) || !notice->WriteString(Acs::KuidText(Acs::TextKUID(value)))))
+            return false;
     }
     return !input.Failed();
 }
@@ -234,15 +239,17 @@ bool HostResult(TStream& input, uint8_t& flags)
 std::optional<bool> RpcServer::CheckPackage(unsigned caller, const std::string& package, const std::string& path,
                                             Jet::DynamicBuffer& result, uint8_t& flags)
 {
-    const unsigned start = result.size;
-    Jet::DynamicBuffer data;
+    // ValidationPath already checked the mounted .ja. RPC 38 accepts private directories only.
+    if (package != "local" && package != "original" && package != "editing") return true;
+    Jet::DynamicBuffer data, response;
     TBuffer body(data);
     if (body.Write32(0) != 4 || !body.WriteString(package) || !body.WriteString(path) ||
-        !HostCall(caller, data, result, 2)) return std::nullopt;
-    TBuffer report(result);
-    report.Seek(start);
-    if (!HostResult(report, flags) || report.Position() + 1 != result.size) return std::nullopt;
-    return result.data[result.size - 1] != 0;
+        !HostCall(caller, data, response, 2)) return std::nullopt;
+    response.Rewind();
+    TBuffer report(response), notice(result);
+    if (!HostResult(report, caller ? &notice : nullptr, flags) || report.Position() + 1 != response.size)
+        return std::nullopt;
+    return response.data[response.size - 1] != 0;
 }
 
 // 476794 / 45AAD0: at most two attempts. A host connection identifies its own outstanding job.
@@ -282,10 +289,10 @@ bool RpcServer::Validate(Pending& job, Jet::DynamicBuffer& output)
     if (report.Write32(job.request.id) != 4) return false;
     const auto passed = CheckPackage(job.session->id, package, path, result, flags);
     if (!passed) return reply.Write("\0", 1) == 1;
-    // 59CF65 notifies the remote listener even when the entry count is zero.
-    {
+    // 59CF67 notifies the remote listener even when the entry count is zero.
+    if (result.size > sizeof(job.request.id)) {
         std::lock_guard writer(job.session->writes);
-        if (!job.session->socket.SendNotice(3, {result.data, result.size - 1})) return false;
+        if (!job.session->socket.SendNotice(3, {result.data, result.size})) return false;
     }
     if (byId && package != "editing") {
         // A commit can replace the package while the host is running.
@@ -453,9 +460,11 @@ bool RpcServer::ValidateNext()
     auto& db = store->MutableIndex();
     auto& updated = db.records[current - db.records.data()];
     const bool changed = ((prior ^ next) & 0x18) != 0;
-    if (changed && !InvalidateDependents(db, id)) return false;
+    // 4597CF -> 455556 refreshes a stale child first. Our parent may have run before it.
+    const bool confirmedFault = !(prior & 0x80) && (next & 8);
+    if ((changed || confirmedFault) && !InvalidateDependents(db, id, !changed)) return false;
     updated.flags[5] = next;
-    return changed ? store->MarkDirty(2) : store->MarkRowDirty(updated, 2);
+    return changed || confirmedFault ? store->MarkDirty(2) : store->MarkRowDirty(updated, 2);
 }
 
 // A queued edit waiting for capture must not monopolize the sole RPC worker.
@@ -514,7 +523,8 @@ void RpcServer::Process(Pending& job)
             if (body.size() != 1) return false;
             std::lock_guard queue(mutex);
             hostMinimized = body[0] != 0;
-            for (auto& peer : sessions) if (peer->host) {
+            // 45A354 drains the idle pool, not hosts checked out by a caller.
+            for (auto& peer : sessions) if (peer->host && !peer->waiting) {
                 peer->retired = true;
                 peer->socket.Shutdown();
             }
@@ -600,13 +610,22 @@ void RpcServer::Ready()
 
 size_t RpcServer::Serve(Connection socket)
 {
+    bool late;
     auto session = std::make_shared<Session>(std::move(socket));
     {
         std::lock_guard lock(mutex);
         if (stop) return 0;
         session->id = ++nextConnection;
+        late = drainAnnounced;
         sessions.push_back(session);
         if (session->socket.SessionFlag()) ++counted; // 47272F / 47286B
+    }
+    if (late) {
+        // 4729A7: this session missed the broadcast snapshot. Notify before dispatch.
+        const uint32_t mask = 0x200;
+        std::lock_guard writer(session->writes);
+        if (!session->socket.SendNotice(0, {reinterpret_cast<const uint8_t*>(&mask), sizeof(mask)}))
+            session->socket.Shutdown();
     }
     Frame request;
     unsigned long started;
@@ -735,6 +754,7 @@ void RpcServer::Broadcast(uint32_t changes)
     std::vector<std::shared_ptr<Session>> recipients;
     {
         std::lock_guard lock(mutex);
+        if (changes == 0x200) drainAnnounced = true;
         recipients = sessions;
     }
     // 446FF0 -> 46AAC0. No index or queue lock while a client can block.

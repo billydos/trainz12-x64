@@ -14,7 +14,8 @@ The [Win32 offline service](PORT_PLAN.md#taddaemon-and-the-game-client) works wi
 game and Content Manager. It keeps periodic saves and uses SQLite 3.55.0. The separate
 RPC client library has not yet replaced the client inside `trainz.exe`.
 The [Win32 tester ZIP](notes/TADDaemon.md#offline-service-checks) needs the x86 Visual C++
-Redistributable and a disposable copy of build 61388, not the lab launcher.
+Redistributable and a disposable offline copy of build 61388 (`trainz.exe` file
+version `1.5.0.61388`), not the lab launcher.
 See the [daemon notes](notes/TADDaemon.md) for shared code, request paths, database
 formats, [snapshot checks](notes/TADDaemon.md#snapshot-checks) and [private write and recovery tests](notes/TADDaemon.md#private-profile-checks).
 
@@ -54,7 +55,11 @@ Win32 replacement progress, weighted by original code size. Complete modules cou
 💤 Not seen loaded    ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░   0.0 %      76 KB left of    76  0/2 modules
 ```
 
-The [TADDaemon replacement](MODLOG.md#taddaemon--u13-win32-tester-build) is complete for offline Win32 testing through U13. This does not imply full coverage of the original functions, online services or an x64 daemon.
+TADDaemon's 100% counts the standalone Win32 offline replacement, not behavioral
+equivalence. [U13](MODLOG.md#taddaemon--u13-win32-tester-build) qualified the tester
+build. The separate [FP6 review](notes/TADDaemon.md#fp6--independent-review) closed
+the comparison with 23 documented exceptions. Online services and a full x64 daemon
+are outside this coverage.
 
 | Group | What it is |
 |---|---|

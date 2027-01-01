@@ -62,6 +62,7 @@ private:
     bool Rotate();
     bool WriteTemp();
     bool Publish();
+    bool ClearPackageMarker();
     bool UpdatePackages(auto&& operation);
     bool SetSetting(unsigned command, TStream& input);
     bool OpenSql(const std::filesystem::path& prebuilt, bool& rebuild);

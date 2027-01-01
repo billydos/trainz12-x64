@@ -191,19 +191,21 @@ KUID TagKUID(View bytes)
     return Unpack(Load<unsigned>(bytes), Load<int>(bytes.substr(4)));
 }
 
+std::string KuidText(KUID id)
+{
+    if (id == invalid) return "<NULL>";
+    const bool plain = id.revision == (id.author < 0 ? 127 : 0);
+    std::string text = plain ? "<kuid:" : "<kuid2:";
+    text += std::to_string(id.author) + ":" + std::to_string(id.asset);
+    if (!plain) text += ":" + std::to_string(id.revision);
+    return text + ">";
+}
+
 // 409B40 / 409CB0 / 409F00: numeric arrays become comma-separated text.
 std::string TagText(Tag tag)
 {
     if (tag.type == 3) return std::string(tag.data.substr(0, tag.data.find('\0')));
-    if (tag.type == 13 && tag.data.size() == 8) {
-        const KUID id = TagKUID(tag.data);
-        if (id == invalid) return "<NULL>";
-        const bool plain = id.revision == (id.author < 0 ? 127 : 0);
-        std::string text = plain ? "<kuid:" : "<kuid2:";
-        text += std::to_string(id.author) + ":" + std::to_string(id.asset);
-        if (!plain) text += ":" + std::to_string(id.revision);
-        return text + ">";
-    }
+    if (tag.type == 13 && tag.data.size() == 8) return KuidText(TagKUID(tag.data));
     std::string text;
     if (tag.type == 1 || tag.type == 2) {
         while (tag.data.size() >= 4) {

@@ -53,7 +53,7 @@ private:
     bool HostCall(unsigned caller, Jet::DynamicBuffer& request, Jet::DynamicBuffer& reply, unsigned attempts);
     struct Tasks;
     std::shared_ptr<Tasks> tasks;
-    bool stop = false, draining = false;
+    bool stop = false, drainAnnounced = false, draining = false;
     HostLauncher launchHost = nullptr;
     bool ready = false;
     bool starting = false;

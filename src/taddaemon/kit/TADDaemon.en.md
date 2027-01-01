@@ -1,4 +1,4 @@
-# TADDaemon: what we are changing in Trainz 2012
+# TADDaemon FP6: offline test for Trainz 2012
 
 **Trainz Simulator 2012, build 61388.** Portable TADDaemon, Win32 (x86), SQLite 3.55.0.
 
@@ -18,6 +18,12 @@ Our version prepares the data in small batches. The game can keep looking up ass
 
 This test does not change `trainz.exe`, the graphics engine, train physics or routes. The aim is to reduce pauses caused by waiting for the asset database. It cannot guarantee a higher frame rate or eliminate every freeze.
 
+## What changed since the three-fix build?
+
+FP6 retains the faster warm start, protection for built-in assets open for editing and validation messages in Content Manager. It also improves recovery after interrupted imports, preserves the previous backup when cleanup fails and avoids repeating an archive operation if its reply is lost. A failed operation may still have written files: inspect the test copy before retrying.
+
+This is not a full replacement for online services. Do not use account, download or product activation features. Repair cannot recreate every missing built-in asset. If you have changed files outside Content Manager, the warm start may not pick them up. Do not delete the index to force a scan.
+
 ## How to test
 
 1. Close Trainz, Launcher and Content Manager. Wait for TrainzUtil and TADDaemon to exit. Extract the ZIP outside your game installation, for example to `C:\TADTest`.
@@ -25,13 +31,12 @@ This test does not change `trainz.exe`, the graphics engine, train physics or ro
 3. Move the original `bin\TADDaemon.exe` **from the test copy** to a backup folder outside that copy. Put the supplied EXE in its place. Keep your original DLLs and `TrainzUtil.exe`.
 4. Open `bin\trainz.exe` from the copy rather than using your usual game shortcut. The game starts the daemon automatically. Before opening the database, the daemon checks that the adjacent `trainz.exe` is version `1.5.0.61388`. It cannot tell a live installation from a copy. No scripts are needed. See [README.en.txt](README.en.txt) for requirements and troubleshooting.
 5. In Driver, select **Municipal Transit Railroad → Elevated Railroad**. Watch how smoothly the train runs for several minutes. Note when pauses occur, any missing objects and what you were doing before a problem appeared. Exit without saving the route or session.
-6. Wait for both the game and the daemon to exit. Start Content Manager separately and check that the catalogue reopens. If something goes wrong, report the build number, steps and error message. Do not share your profile or memory dumps.
+6. Wait for the game and daemon to exit. Open Content Manager from the copy. Check the asset count, the faulty filter and **View Errors & Warnings** for a known asset. If a built-in asset was already open for editing, check that its draft is still there. Do not commit or revert it for this test.
+7. Close Content Manager, wait for the daemon to exit and reopen the catalogue. Report FP6, game build, KUID, exact steps and error text. For pauses, note the time since entering Driver and whether the train was moving. Share only relevant log lines with personal paths removed, never your profile or memory dumps.
 
-## U13 results and known issue on exit
+## Known exit issue
 
-In the latest test with the original `trainznativeinterface.dll` (TNI), Trainz reached the menu and Content Manager opened the catalogue separately. The daemon saved the database twice during an Elevated Railroad drive. Both Trainz and the daemon exited with code `0`. We did not save the route or session.
-
-In an earlier test with the same stock TNI, Trainz exited from the menu with `0xC0000005` even though the daemon saved the database and closed normally. The crash is intermittent. This ZIP does not replace TNI. If the game crashes on exit, report which screen you closed and whether `TADDaemon.exe` exited on its own.
+With the original `trainznativeinterface.dll` (TNI), Trainz has intermittently exited with `0xC0000005` even when the daemon saved and closed normally. This ZIP does not replace TNI. If the game crashes on exit, report which screen you closed and whether `TADDaemon.exe` exited on its own.
 
 ## How to roll back
 

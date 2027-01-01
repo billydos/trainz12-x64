@@ -171,8 +171,8 @@ void Selection(const fs::path& root, const std::string& image)
         assert(CanReplaceIndex(path));
         save(truncated);
         assert(CanReplaceIndex(path) && LoadIndex(root, prebuilt, live) == fallback);
-        for (char version : {char{19}, char{37}}) {
-            incompatible[4] = version;
+        for (unsigned version : {19u, 37u, UINT_MAX}) {
+            std::memcpy(incompatible.data() + 4, &version, 4);
             save(incompatible);
             assert(CanReplaceIndex(path) && LoadIndex(root, prebuilt, live) == fallback);
         }
@@ -181,7 +181,8 @@ void Selection(const fs::path& root, const std::string& image)
             assert(!CanReplaceIndex(path) && !ReadIndex(path, live));
             assert(LoadIndex(root, prebuilt, live) == IndexSource::Unavailable && live.tables.state == 123);
         };
-        incompatible[4] = 51;
+        const unsigned newer = 51;
+        std::memcpy(incompatible.data() + 4, &newer, 4);
         save(incompatible);
         blocked();
         save(image);
@@ -245,6 +246,16 @@ void Check(const fs::path& root)
     Selection(root, file);
     Limited occupied(data, size + 4);
     assert(!WriteIndex(occupied, index) && data == file);
+    data.clear();
+    Limited rewrite(data, size + 4);
+    assert(WriteIndex(rewrite, read) && data == file);
+    // Seed zero. Check the physical count independently of the two searchable members.
+    for (unsigned i = 16; i < size; ++i) data[i] = char(std::rotl(uint8_t(data[i] ^ i), int(i)));
+    const auto end = data.rfind("eNIA");
+    assert(end != data.npos && end >= 44);
+    unsigned slots;
+    std::memcpy(&slots, data.data() + end - 44, 4);
+    assert(slots == 5);
     for (unsigned blocked : {8u, size}) {
         data.clear();
         Limited sink(data, size + 4, blocked);

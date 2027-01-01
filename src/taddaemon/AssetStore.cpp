@@ -248,6 +248,15 @@ bool AssetStore::WriteTemp()
     return true;
 }
 
+bool AssetStore::ClearPackageMarker()
+{
+    if (!packagePending) return true;
+    // ReplacePackage disconnects if it cannot establish that rollback succeeded.
+    if (!database.IsOpen() || !Unlink(marker)) return false;
+    packagePending = false;
+    return true;
+}
+
 // 46B64E: disk publication is outside the index lock. A failed rename never bumps IPC.
 bool AssetStore::Publish()
 {
@@ -256,10 +265,9 @@ bool AssetStore::Publish()
     havePrimary = true;
     {
         std::lock_guard lock(Mutex());
-        if (packagePending && capturedGeneration == packages.Generation()) {
-            if (!Unlink(marker)) return false;
-            packagePending = false;
-        }
+        // The rename committed. Retrying rotation for a locked marker would overwrite the preceding BKU.
+        if (capturedGeneration == packages.Generation() && !ClearPackageMarker())
+            std::fputs("save marker cleanup deferred\n", stderr);
     }
     return listener.Published();
 }
@@ -272,7 +280,14 @@ bool AssetStore::Tick(float now, bool busy)
 }
 
 void AssetStore::Touch() { scheduler.Touch(clock); }
-bool AssetStore::Flush() { return active && scheduler.Flush(); }
+
+bool AssetStore::Flush()
+{
+    if (!active || !scheduler.Flush()) return false;
+    std::lock_guard lock(Mutex());
+    // A package edit after the joined write still needs its own publication.
+    return scheduler.Dirty() || ClearPackageMarker();
+}
 
 bool AssetStore::Close()
 {
@@ -280,7 +295,7 @@ bool AssetStore::Close()
     active = false;
     // 467690 joins the dirty worker; 46C288 retries any outstanding generation inline.
     scheduler.Flush();
-    const bool saved = scheduler.Close();
+    const bool saved = scheduler.Close() && ClearPackageMarker();
     database.Close();
     index.dependencies = nullptr;
     return saved;
@@ -319,10 +334,7 @@ bool AssetStore::UpdatePackages(auto&& operation)
     }
     const bool success = operation();
     if (packages.Changed()) return MarkDirty(1) && success;
-    if (first) {
-        if (!Unlink(marker)) return false;
-        packagePending = false;
-    }
+    if (first && !ClearPackageMarker()) return false;
     return success;
 }
 

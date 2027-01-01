@@ -4654,3 +4654,36 @@ These runs do not isolate a particular DLL or implicate the new server library.
 - Compare one and two loopback clients on a recorded lookup, separately from
   historical Driver frame times. Cover shutdown, archive reentry, writer
   handoff and overlapping requests on isolated fixtures.
+
+## TADDaemon — FP6 first independent review
+
+- [Check warm opens, builtin drafts and validation notices](notes/TADDaemon.md#fp6--independent-review).
+  Recover an interrupted draft import without replacing installed metadata.
+  Retry locked marker cleanup without rotating the backup a second time.
+- Validate installed archives independently of edits. Refresh dependency
+  results when a stale child fails again. Rebuild validation notices with
+  supported KUID properties instead of forwarding arbitrary host fields.
+
+## TADDaemon — FP6 final comparison
+
+- [Reconcile all 30 original discrepancies](notes/TADDaemon.md#fp6--independent-review)
+  and check the recorded transfer graph against instruction bytes. Preserve
+  the distinction between static roles, tested behavior and unresolved code.
+- Keep busy hosts alive across mode changes and notify clients joining a
+  drain. Match signed thumbnail scoring and legacy display-name quotes.
+- Reject mismatched package identities, protect changed compiled drafts
+  and leave repair pending on a lost override. Roll back single-package
+  SQL updates without reordering old edges; retain the recovery marker
+  when the database disconnects before cleanup.
+
+## TADDaemon — FP6 portable Driver check
+
+- [Compare three 256-second runs](notes/TADDaemon.md#fp6-driver-measurements):
+  stock, the WarmStart-Validation kit and FP6 extracted from the tester ZIP.
+  Keep the same retail DX9 stack and corrected TNI. Verify both saves, final
+  rating, matching RPC 23 replies and orderly exits without saving a session.
+- FP6 had the shortest measured frame p99 and kept lookups below 0.31 ms
+  during saves. Outside saves its lookup p99 regressed against the three-fix
+  build. The frame and request timings measure different things.
+- Refresh the English and Russian test instructions, including rollback,
+  built-in drafts, validation messages and how to report a stalled open.

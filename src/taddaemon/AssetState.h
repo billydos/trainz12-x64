@@ -26,7 +26,7 @@ bool IsFaulty(const AssetIndex& index, const AssetRecord& record);
 bool HasWarnings(const AssetIndex& index, const AssetRecord& record);
 void InvalidateDependencies(AssetIndex& index);
 // Clear only cached ancestors of a changed validation result. SQL failure leaves the graph untouched.
-bool InvalidateDependents(AssetIndex& index, KUID changed);
+bool InvalidateDependents(AssetIndex& index, KUID changed, bool faultsOnly = false);
 // An uncached lookup that cannot read the graph is not a negative result.
 std::optional<bool> HasMissingDependencies(const AssetIndex& index, const AssetRecord& record);
 std::optional<bool> HasFaultyDependencies(const AssetIndex& index, const AssetRecord& record);

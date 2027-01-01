@@ -139,7 +139,12 @@ void Exercise(const fs::path& dir)
     assert(call(28, asset) == Text("House"));
     a.text48 = "Edited";
     assert(call(28, asset) == Text("Edited"));
-    assert(call(29, asset, 100) == Text("local") + Text("hash-14\\kuid 1 21\\large.jpg") + Word(0) + Word(1));
+    const auto large = Text("local") + Text("hash-14\\kuid 1 21\\large.jpg") + Word(0) + Word(1);
+    assert(call(29, asset, 100) == large);
+    assert(call(29, asset, 0x40000096) == large); // A 2^30 deficit doubles to INT_MIN.
+    std::ofstream(package / "small.jpg") << "small";
+    assert(call(29, asset, 90) == Text("local") + Text("hash-14\\kuid 1 21\\small.jpg") + Word(0) + Word(1));
+    assert(fs::remove(package / "small.jpg"));
     assert(call(48, asset, 1) == Tree(local + lzss + Tag("files", 0, Tag("large.jpg", 4, Word(3) + "\0abc"s))));
     assert(fs::remove(package / "large.jpg"));
     std::ofstream(package / "large.texture") << "compiled";
@@ -258,6 +263,8 @@ void Exercise(const fs::path& dir)
     assert(store.MarkDirty(2) && store.Flush());
     filter(12, true);
     filter(13, true);
+    const auto subset = call(21, asset, 128);
+    assert(subset.size() == 109 && subset[32] == 1 && subset[33] == 0);
     assert(call(23, asset) == noPath);
     {
         IndexTasks tasks;

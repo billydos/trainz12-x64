@@ -214,7 +214,7 @@ bool QuerySets(unsigned command, const AssetIndex& index, TStream& input, TStrea
 }
 }  // namespace
 
-bool InvalidateDependents(AssetIndex& index, KUID changed)
+bool InvalidateDependents(AssetIndex& index, KUID changed, bool faultsOnly)
 {
     // 44F190 -> 46EA60 -> 475100: include aliases and gaps in their revision ranges.
     std::vector<KUID> pending{changed}, aliases, parents;
@@ -229,13 +229,18 @@ bool InvalidateDependents(AssetIndex& index, KUID changed)
             const auto* row = index.Find(parent);
             if (!row) continue;
             const bool valid = (row->flags[5] & 0x80) && !(row->flags[6] & 1);
-            if (!valid && !(row->flags[5] & 0x44)) continue;
+            if (!faultsOnly && !valid && !(row->flags[5] & 0x44)) continue;
             if (affected.insert(row).second) pending.push_back(parent);
         }
     }
     // 44F0F0 / 459DAB. Collect first: do not leave a partially cleared chain on SQL failure.
     for (const auto* row : affected) {
         auto& flags = index.records[row - index.records.data()].flags;
+        if (faultsOnly) {
+            // A repeated failure invalidates the dependency answer, not the parent's own verdict.
+            flags[5] &= ~0x40;
+            continue;
+        }
         flags[5] &= flags[6] & 1 ? 0xbb : 0x3b;
         flags[6] &= 0xfb;
     }

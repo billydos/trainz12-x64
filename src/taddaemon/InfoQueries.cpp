@@ -205,14 +205,15 @@ std::string ThumbnailImage(View body, unsigned size)
 {
     View children = Field(body, "thumbnails").data;
     View best;
-    int64_t score = 100000;
+    int score = 100000;
     Acs::Tag child;
     while (!children.empty() && Acs::TakeTag(children, child)) {
         if (child.type) continue;
         const int width = Acs::TagWord(Field(child.data, "width"), 32);
         const int height = Acs::TagWord(Field(child.data, "height"), 32);
-        const auto diff = int64_t(std::max(width, height)) - int(size);
-        const auto cost = diff < 0 ? -2 * diff : diff;
+        // 4BA8E1–4BA8F0: 32-bit subtraction and doubling, then a signed comparison.
+        const unsigned diff = unsigned(std::max(width, height)) - size;
+        const int cost = int(diff) < 0 ? int(0u - 2 * diff) : int(diff);
         if (cost < score) { best = child.data; score = cost; }
     }
     return Lower(Acs::TagText(Field(best, "image")));

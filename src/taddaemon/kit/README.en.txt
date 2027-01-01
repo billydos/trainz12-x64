@@ -1,4 +1,4 @@
-TADDaemon Portable | Trainz Simulator 2012 | 61388 | Win32 (x86)
+TADDaemon Portable FP6 | Trainz Simulator 2012 | 61388 | Win32 (x86)
 
 Requires Microsoft Visual C++ Redistributable (x86), even on Windows x64.
 Use a short path in your Windows ANSI code page. For shortcuts, set Start in
@@ -24,14 +24,16 @@ If startup fails, check the game version, original DLLs, TrainzUtil.exe,
 prebuilt, Builtin and UserData folders and write permissions. Tested on
 Windows x64. For missing MSVCP140 or VCRUNTIME140, install the official
 Microsoft Visual C++ Redistributable (x86), even on 64-bit Windows.
-If the asset list stays empty, wait for TADDaemon.exe to exit. From the latest
-bin\tad-<PID>-<start>.log send the open, scan and package lines, wait time and
-game build. KUID identifies an asset; -1:-1:127 means unknown. Keep paths,
-profiles and dumps private. Do not delete database files.
+With a healthy index and SQL database, no repair is needed before testing.
+If the list stays empty, close the clients and let the daemon exit normally.
+In the newest bin\tad-<PID>-<start>.log, look for "ready port=" (catalogue
+ready) and "database closed". Report FP6, game build, wait time, open/scan/
+package errors and any affected KUID. Remove personal paths. Do not send
+profiles or dumps, delete database files or force the daemon to quit.
 
 With the original trainznativeinterface.dll, Trainz can crash on exit with
-0xC0000005. Both Trainz and the daemon exited normally in the latest U13
-test. See TADDaemon.en.md for details and reporting instructions.
+0xC0000005. The ZIP does not replace that DLL. See TADDaemon.en.md for
+what to test and how to report a problem.
 
 WARNING: The daemon writes to the database. It cannot tell your live game
 from a copy. Do not change the main installation. To roll back, close all

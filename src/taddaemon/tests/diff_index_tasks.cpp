@@ -175,6 +175,9 @@ void Exercise(AssetStore& store, bool reopen)
             auto& target = mutableIndex.records[index.Find(asset) - index.records.data()];
             target.flags[5] |= 6;
             call(74, [&](TStream& s) {
+                s.Write32(1); id(s); id(s); s.Write32(UINT32_MAX);
+            }, [](TStream& s) { assert(s.Read32() == 1 && s.Read32() == 0); });
+            call(74, [&](TStream& s) {
                 s.Write32(1); s.WriteKUID(alias); id(s); s.Write32(42);
             }, expectWord(0));
             assert(HasMissingDependencies(index, target) == false);
@@ -230,6 +233,17 @@ void Exercise(AssetStore& store, bool reopen)
     assert(ResolvePrimary(index, {5, 8, 0}) == asset && index.tables.directSecondaryMappings.at({5, 8, 0}) == old);
     assert(index.Find(asset)->text4c == "blue;freight;car");
     assert(index.Find({22, 1, 0})->text50 == "Local name");
+    if (reopen) {
+        auto refresh = [&](std::string_view name, std::string_view expected) {
+            std::ofstream(store.Root() / "editing/test/config.txt", std::ios::binary)
+                << "kuid <kuid:22:1>\nkind \"scenery\"\ntrainz-build 3.5\nusername \"" << name << "\"\n";
+            call(73, empty, empty);
+            assert(index.Find({22, 1, 0})->text50 == expected);
+        };
+        refresh("\x93Local title\x94", "Local title");
+        refresh("\xd0\x94", "\xd0\x94"); // A trailing 0x94 can be part of a UTF-8 character.
+        refresh("", "\xd0\x94"); // No localized untitled resource in the offline store.
+    }
     assert(index.tables.marker == -1 && index.settings.at({"prefs", "text"}) == "ok");
     call(24, named, readLabel);
     call(24, [&](TStream& s) { id(s); s.WriteString("view"); s.Write32(36); }, [](TStream& s) {

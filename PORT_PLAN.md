@@ -8,7 +8,7 @@ Content Manager as a client. Rebuilding Content Manager itself is out of scope.
 | Component | Win32 (build 61388) | x64 |
 |---|---|---|
 | Jet | 19 main modules replaced; see [test limits](#status-2026-12-31) | Kernel tested in isolation; full engine pending |
-| [TADDaemon](notes/TADDaemon.md) | Standalone offline service through U13; [functional parity](#taddaemon-functional-parity) tracked separately | [Storage tests](notes/TADDaemon.md#u12-compatibility-and-recovery) only |
+| [TADDaemon](notes/TADDaemon.md) | Standalone offline service; [comparison complete through FP6](#taddaemon-functional-parity) with documented exceptions | [Storage tests](notes/TADDaemon.md#u12-compatibility-and-recovery) only |
 | [TrainzNativeInterface](#11-rebuild-trainznativeinterface) | Next replacement; shutdown patch is a test control | Plugin bridge planned |
 | `trainz.exe` | [RPC client](src/trainz/RpcClient.cpp) tested separately; the game still uses its own client | Game port pending |
 | Content Manager | Original 32-bit client | Keep the Win32 client and test it against the x64 daemon |
@@ -81,13 +81,14 @@ at 200% a 3840 × 2160 window should lay out the UI at 1920 × 1080 without redu
 ## Status (2026-12-31)
 - Phase 0: done. Phase 1: trainz.exe 65.6% of functions named, 850 TrainzScript natives mapped, Jet SDK 1.0
   headers available as a naming reference.
-- Phase 1, [TADDaemon U0](notes/TADDaemon.md): 13,648 non-thunk functions including
+- Phase 1, [TADDaemon U0](notes/TADDaemon.md#u0--architecture-and-reference-cases): 13,648 non-thunk functions including
   49 recovered callbacks, 148 registered commands and three stock reference cases.
   No implementation credit for analysis or the patch.
 - Phase 2, TADDaemon: [U11–U13](MODLOG.md#taddaemon--u13-win32-tester-build)
   delivered a standalone Win32 service for disposable offline profiles. Both
-  retail clients can use it without the original daemon. The game-side
-  replacement is separate; see [the client boundary](#taddaemon-and-the-game-client).
+  retail clients can use it without the original daemon. [FP0–FP6](#taddaemon-functional-parity)
+  compared the replacement with stock. The game-side replacement is separate;
+  see [the client boundary](#taddaemon-and-the-game-client).
 - Phase 2, Kernel_7c: **done, 256/256 exports ours**, verified by differential probes and in game (Version,
   UId, FastDynamicArray, plugin system, LZSS/BlowFish, main loop, EditItem block). The game reaches the menu
   with the original Kernel_7c removed, JetLog identical to the baseline.
@@ -426,32 +427,36 @@ Do not change the v50 file format or the recovery contract for this experiment.
 
 ### TADDaemon functional parity
 
-Use `3fefa7e136` as the first standalone comparison build and the
-[unmodified 61388 EXE](MODLOG.md#taddaemon-build-61388-inventory) as the
-reference. This is a separate workstream, not a change to the Win32 replacement
-percentage or a prerequisite for starting TNI. Compare independent processes
-on disposable offline profiles. Do not call back into the original daemon.
+**Comparison complete through FP6.** The reference was the
+[unmodified 61388 EXE](MODLOG.md#taddaemon-build-61388-inventory).
+`3fefa7e136` was the pre-FP replacement used for the FP1 source map, not the
+post-FP6 build. The [U13 game runs](MODLOG.md#taddaemon--u13-win32-tester-build)
+apply only to the builds tested at U13. A separate [three-way Driver check](notes/TADDaemon.md#fp6-driver-measurements)
+compares stock, the three-fix build and the extracted FP6 Release on the same
+DX9 stack. It does not requalify every U13 client combination or change the
+Win32 replacement percentage or the TNI plan.
 
 | Stage | Work and exit evidence |
 |---|---|
 | FP0 — inventory (complete) | [Reproducible stock map and limitations](notes/TADDaemon.md#fp0--functional-parity-inventory): 5,691 candidates, 5,688 C bodies (489 with warnings), three instruction-flow fallbacks. Keep the project, listings and pseudocode local. |
-| FP1 — correspondence (complete) | [Static register and open questions](notes/TADDaemon.md#fp1--correspondence): all 5,691 candidates, including 148 RPC handlers and every direct handler target. Reviewed C++/test links, structural roles and unresolved ownership are distinct. Carry unknowns and discrepancies into FP2–FP6; no behavioral match inferred. |
-| FP2 — RPC (comparison complete) | [148 command contracts](tools/tad_rpc.tsv) and [evidence limits](notes/TADDaemon.md#fp2--rpc). Payloads, results, errors, state changes, logs, recipients, ordering, cancellation and disconnects compared. Both dispatch modes checked; 24 commands have stock byte captures. Keep partial contracts and offline boundaries explicit in FP3–FP6. |
-| FP3 — asset lifecycle (comparison complete) | [Transitions and remaining differences](notes/TADDaemon.md#fp3--asset-lifecycle): mounted assets, drafts, overrides, versions, dependency caches, validation, package operations and four repair levels. Compare client state with rows, files, SQL and reopen. Keep mounted rebuild, prompt, validation and scheduling limits visible through FP4–FP6. |
+| FP1 — correspondence (complete) | [Static register and open questions](notes/TADDaemon.md#fp1--correspondence): all 5,691 candidates, including 148 RPC handlers and every direct handler target. Reviewed C++/test links, structural roles and unresolved ownership are distinct. No behavioral match inferred. |
+| FP2 — RPC (comparison complete) | [148 command contracts](tools/tad_rpc.tsv) and [evidence limits](notes/TADDaemon.md#fp2--rpc). Payloads, results, errors, state changes, logs, recipients, ordering, cancellation and disconnects compared. Both dispatch modes checked; 24 commands have stock byte captures. |
+| FP3 — asset lifecycle (comparison complete) | [Transitions and remaining differences](notes/TADDaemon.md#fp3--asset-lifecycle): mounted assets, drafts, overrides, versions, dependency caches, validation, package operations and four repair levels. Compared client state with rows, files, SQL and reopen. |
 | FP4 — persistence (comparison complete) | [Recovery, publication and outstanding risks](notes/TADDaemon.md#fp4--persistence). Compared warm and cold starts, candidate selection, SQL migration, package recovery, save deadlines and dirty shutdown. Tested failed writes and interrupted recovery on copies. No cross-file atomicity claim. |
 | FP5 — concurrency (comparison complete) | [Lock ownership, scheduling, client and host lifetimes](notes/TADDaemon.md#fp5--concurrency). Tested overlapping requests, cancellation and shutdown during blocked work. Compared one- and two-client RPC latency separately from historical frame intervals. No general preemption or timing parity claim. |
-| FP6 — independent review | At each block boundary, independently compare instructions, implementation and differential evidence. Close findings with a regression case or a documented, measured exception. Reconcile all outstanding entries at the final review. |
+| FP6 — independent review (comparison complete) | [Boundary regressions and final disposition](notes/TADDaemon.md#fp6--independent-review). Rechecked the FP0–FP1 map, all RPC evidence paths and each block's side effects. Of 30 baseline discrepancies, seven specific differences were corrected; 23 have bounded exceptions. Unresolved ownership and partial contracts are not parity claims. |
 
-Automate address and graph checks, replay identical requests and compare both
+For regressions, use independent processes and disposable offline profiles.
+Never call back into the original daemon. Replay identical requests and compare
 responses **and side effects**. Keep separate counts for identified bodies,
 matched logic and tested scenarios. Track deliberate changes (snapshot locking,
 SQLite version, path and transport restrictions, diagnostics) against the same
-contracts. Use warm startup, an open builtin edit and validation notices as
-the first regression cases. A decompiler success is not a match.
+contracts. Retain warm startup, an open builtin edit and validation notices
+as regression cases. A decompiler success is not a match.
 
 ## 11. Rebuild TrainzNativeInterface
 
-**Planned, after TADDaemon U13.** Replace `bin/trainznativeinterface.dll` from
+**Planned.** Replace `bin/trainznativeinterface.dll` from
 source, not the plugins that use it. The [shutdown patch](MODLOG.md#trainznativeinterface-keep-the-static-sentinel-on-the-vc80-heap)
 is a control, not a reconstruction. Keep pristine build 61388 as the behavior
 reference and record the allocator correction as an intentional difference.

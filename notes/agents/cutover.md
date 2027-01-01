@@ -145,11 +145,14 @@ DLLs in the graphics comparisons above. Those runs used a patched original daemo
 `TADDaemonLab`. The patch skipped the worker write, not the dirty-close path.
 Those runs cannot measure hitch frequency with normal periodic saves.
 
-**Daemon checks.** Compare against the [unmodified original](../TADDaemon.md#stock-reference-cases).
+**Daemon checks.** For the [unmodified original](../TADDaemon.md#stock-reference-cases),
+omit `-DaemonHash` and `-Portable`. The launcher records the daemon hash in `start.json`
+but does not verify it against stock. Check it against the original before comparing runs.
 Both [rebuilt variants](../TADDaemon.md#offline-service-checks) keep periodic saves.
-Pass the build output's `-DaemonHash` for Lab; add `-Portable` for Release.
-Use the same mode and hash on both sides of `-JoinRun`. The launcher still
-requires the isolated game tree even when the executable does not.
+Pass `-DaemonHash` with the SHA-256 of the Lab build output, or the Release build output
+with `-Portable`. Both require the isolated game tree and matching build 61388 `TrainzUtil.exe`.
+To join a running Trainz session, use `-Manager -JoinRun <trainz-run>` with the same
+hash and mode. Only the recorded Trainz process and its daemon may already be running.
 Wait for the daemon to exit on its own: killing it can lose pending metadata.
 
 - **Municipal Transit Railroad → Elevated Railroad**, not Quick Drive. Choose Easy Mode and dismiss
@@ -233,8 +236,11 @@ modules depend on the process and launch mode:
 Module evidence is sampled, not a continuous load trace. For client runs,
 `verified` covers observed module paths, shutdown and any requested presentation
 check, not scene correctness. Read the actual frame and the exit codes separately.
-`-ProbeDaemon` starts no client and writes only the module snapshot and daemon
-log. It checks shutdown, not RPC reply contents; verify those with a separate replay.
+For rebuilt client runs, the daemon log must show readiness with records, RPC activity,
+no failed or unknown command IDs and a final `database closed`. Use `-ProbeDaemon` with
+`-DaemonHash` for deliberate rejections, without `-Manager`, `-JoinRun` or `-PresentMon`.
+It starts no client and writes only the module snapshot and daemon log. It checks modules,
+zero exit and `database closed`, not RPC reply contents; verify those with a separate replay.
 PresentMon is PID-filtered and limited to 20 minutes, independently of load time. If ETW access
 is denied, check `presentmon.err` and the current Windows logon token; do not elevate the game.
 Missing telemetry fails a measured run even when both processes exit normally.

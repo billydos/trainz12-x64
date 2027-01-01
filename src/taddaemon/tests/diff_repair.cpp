@@ -217,6 +217,37 @@ void Levels(const fs::path& dir)
     assert(reopened.Close());
 }
 
+void MissingOverlay(const fs::path& dir)
+{
+    const auto root = dir / "UserData", prebuilt = dir / "prebuilt";
+    AssetIndex index;
+    auto& row = MountedRow(index, builtin, "builtin\\ts12a", "hash-17\\kuid 1 22");
+    row.text5c.clear();
+    row.text68 = "local\\" + row.text60;
+    row.text50 = "Overlay";
+    Seed(root, index);
+    WriteRepairArchive(dir / "builtin/ts12a.ja", row.text60, builtin);
+    {
+        AssetStore store(root);
+        assert(store.Open(prebuilt) && !store.Repair(100));
+        State(store, 100);
+        Info(store, builtin, "Overlay", false);
+        Edge(store, builtin, base);
+        assert(store.Index().Find(builtin)->text68 == row.text68 && store.Directory(builtin).empty());
+        assert(store.Close());
+    }
+    AssetStore store(root);
+    assert(store.Open(prebuilt));
+    State(store, 100);
+    Edge(store, builtin, base);
+    Config(root / row.text68, builtin, "Restored", local);
+    assert(store.Repair(150));
+    State(store, 0);
+    Info(store, builtin, "Restored", false);
+    Edge(store, builtin, local);
+    assert(store.Close());
+}
+
 void ForcedDependencies(const fs::path& dir)
 {
     const auto root = dir / "UserData", prebuilt = dir / "prebuilt";
@@ -301,6 +332,7 @@ int main()
     const auto dir = fs::temp_directory_path() / ("Trainz-repair-" + std::to_string(GetCurrentProcessId()));
     assert(fs::create_directory(dir));
     Levels(dir / "levels");
+    MissingOverlay(dir / "overlay");
     ForcedDependencies(dir / "dependencies");
     CancelMounted(dir / "cancel");
     fs::remove_all(dir);

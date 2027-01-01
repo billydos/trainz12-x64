@@ -6,6 +6,7 @@
 #include "../LocalScript.h"
 
 #include <windows.h>
+#include <sqlite3.h>
 #include <cassert>
 #include <cstdio>
 #include <fstream>
@@ -80,6 +81,14 @@ void Exercise(const fs::path& root, const fs::path& source)
     assert(HasMissingDependencies(index, *index.Find(parent)) == false);
     assert(packages.Remove(child) && !IsInstalled(*index.Find(child)));
     assert(HasMissingDependencies(index, *index.Find(parent)) == true);
+    // A changed member must not replace a different, already installed KUID.
+    const auto stage = root / ".package-mismatch/new", target = root / "packages/mismatch";
+    Config(stage / "content" / PackageLeaf(child), "Wrong member");
+    assert(!packages.InstallPackage(stage, target, {&child, 1}) && !packages.Changed());
+    assert(!fs::exists(target) && fs::exists(stage / "content" / PackageLeaf(child) / "config.txt"));
+    LocalConfig preserved;
+    assert(ReadLocalConfig(local, preserved) && preserved.record.text50 == "My Asset");
+    assert(db.Forward(parent, edges) && edges == std::vector<KUID>{child});
 
     fs::path edit;
     assert(packages.Edit(parent, edit) && index.Find(parent)->text5c == "editing\\my asset");
@@ -180,6 +189,7 @@ void Exercise(const fs::path& root, const fs::path& source)
     fs::create_directories(working);
     std::ofstream(working / "config.txt") << "kuid <kuid:7:42>\nusername \"Draft\"\nkind \"library\"\ntrainz-build 3.3\n";
     assert(!packages.AdoptEdit(builtin.id, "editing\\builtin edit") && !packages.Changed());
+    assert(!packages.Scan(true) && installedBuiltin.text5c.empty() && !packages.Changed());
     installedBuiltin.flags[12] = 8; // edit, but not commit
     const auto builtinFlags = installedBuiltin.flags;
     assert(packages.AdoptEdit(builtin.id, "editing\\builtin edit") && packages.Changed());
@@ -247,6 +257,38 @@ void Exercise(const fs::path& root, const fs::path& source)
     }
 }
 
+void SqlRollback(const fs::path& root)
+{
+    const auto local = root / "local/hash-15/kuid2 4 17 3";
+    Config(local, "Installed", true);
+    const auto file = (root / "assets.sql").u8string();
+    const auto* path = reinterpret_cast<const char*>(file.c_str());
+    AssetIndex index;
+    DependencyDatabase db;
+    LocalPackages packages(root, index, db);
+    assert(db.Open(path) && packages.Scan() && db.Replace({4, 20, 0}, {&child, 1}));
+    db.Close();
+    sqlite3* raw = nullptr;
+    assert(sqlite3_open(path, &raw) == SQLITE_OK);
+    assert(sqlite3_exec(raw, "CREATE TRIGGER reject19 BEFORE INSERT ON Dependencies "
+        "WHEN (NEW.Dependency & 4294967295)=19 BEGIN SELECT RAISE(FAIL,'rejected'); END",
+        nullptr, nullptr, nullptr) == SQLITE_OK);
+    assert(sqlite3_close(raw) == SQLITE_OK && db.Open(path));
+    fs::path edit;
+    assert(packages.Edit(parent, edit));
+    Config(edit, "Edited");
+    std::ofstream(edit / "config.txt", std::ios::app) << "kuid-table { part <kuid:4:19> }\n";
+    assert(!packages.Commit(parent) && !packages.Changed());
+    LocalConfig config;
+    assert(ReadLocalConfig(local, config) && config.record.text50 == "Installed");
+    assert(ReadLocalConfig(edit, config) && config.record.text50 == "Edited");
+    assert(index.Find(parent)->text50 == "Installed" && root / index.Find(parent)->text5c == edit);
+    db.Close();
+    std::vector<KUID> edges;
+    assert(db.Open(path) && db.Forward(parent, edges) && edges == std::vector<KUID>{child});
+    assert(db.Reverse(child, edges, true) && edges == std::vector<KUID>{parent});
+}
+
 void Stock(const fs::path& root, const fs::path& sample)
 {
     assert(sample.parent_path().filename().string().starts_with("hash-"));
@@ -273,6 +315,7 @@ int main(int argc, char** argv)
     assert(fs::create_directory(lab));
     assert(fs::create_directory(lab / "private"));
     Exercise(lab / "private", lab / "source");
+    SqlRollback(lab / "rollback");
     if (argc == 2) Stock(lab / "stock", fs::absolute(argv[1]));
     fs::remove_all(lab);
 }

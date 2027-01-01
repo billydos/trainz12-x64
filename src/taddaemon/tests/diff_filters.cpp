@@ -189,9 +189,13 @@ void Values(const AssetIndex& index)
     Check(index, [](TStream& s) { Text(s, 0, "Zulu"); }, {});
     Check(index, [](TStream& s) { Text(s, 1, "A|AB;CD;-GH"); }, {alpha});
     Check(index, [](TStream& s) { Text(s, 1, "AB;-CD"); }, {});
+    Check(index, [](TStream& s) { Text(s, 1, "--AB;;-GH"); }, {alpha});
+    Check(index, [](TStream& s) { Text(s, 1, "GH|"); }, {});
+    Check(index, [](TStream& s) { Text(s, 1, ""); }, {alpha, bravo, charlie, delta});
     Check(index, [](TStream& s) { Text(s, 2, "1970s|1980s"); }, {alpha});
     Check(index, [](TStream& s) { Text(s, 3, "coal|ies;gin"); }, {alpha});
     Check(index, [](TStream& s) { Text(s, 3, "train;alpha"); }, {alpha});
+    Check(index, [](TStream& s) { Text(s, 3, ""); }, {});
     Check(index, [](TStream& s) { Text(s, 4, "us|U"); }, {});
 }
 
