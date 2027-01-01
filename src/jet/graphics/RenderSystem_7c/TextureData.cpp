@@ -23,7 +23,7 @@ namespace {
 
 constexpr int kSharedTextureCount = 11;
 static_assert(sizeof(RsRsD068) == kSharedTextureCount * 4);
-static_assert(sizeof(RsRsD069) == kSharedTextureCount * 4);
+static_assert(sizeof(RsRsD069) == kSharedTextureCount * sizeof(PString));
 
 // The eleven names the retail static initializer builds, in SharedTextureID order.
 const char* const kSharedTextureNames[kSharedTextureCount] = {
@@ -81,6 +81,13 @@ namespace {
 
 struct SharedNamesAtLoad {
     SharedNamesAtLoad() { EnsureSharedNames(); }
+
+    ~SharedNamesAtLoad()
+    {
+        if (sharedNamesState != 2) return;
+        auto* const names = reinterpret_cast<PString*>(RsRsD069);
+        for (int i = kSharedTextureCount; i > 0; --i) names[i - 1].~PString();
+    }
 } sharedNamesAtLoad;
 
 }  // namespace

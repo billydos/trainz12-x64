@@ -15,6 +15,7 @@
 
 #include <cstddef>
 #include <cstring>
+#include <new>
 
 #include <jet/PString.h>
 #include <jet/UId.h>
@@ -113,16 +114,6 @@ void CopyVftable(void* table, void* meta, const char* name, std::size_t slots)
     std::memcpy(dst - sizeof(void*), &locator, sizeof locator);
 }
 
-// A PString is one interned node pointer; the exported static keeps the node reference for the module's
-// lifetime, as the retail static does until its destructor runs at unload. The cache interns by text, so the
-// node is the same one the original's initialiser made when both modules are loaded together.
-void SetPStringNode(void* destination, const char* text)
-{
-    Jet::PString made(text);
-    std::memcpy(destination, &made.node, sizeof made.node);
-    made.node = nullptr;
-}
-
 // the results tables of Material and MaterialManager both point at the one "RES_UNKNOWN" literal in retail
 // (0x10070fac); nothing indexes past the text, so the reconstructed table is that same one word
 struct ResultTableText {
@@ -135,9 +126,10 @@ const ResultTableText kMaterialResults = {"RES_UNKNOWN"};
 struct MirrorStatics {
     MirrorStatics()
     {
-        SetPStringNode(RsMatDecoratedTypeToken, "m.");
-        SetPStringNode(RsMatStringNotFound, "StringNotFound");
-        SetPStringNode(RsMatPluginGroupName, "Materials");
+        // Even when the vftables are mirrored, each local PString owns its own cache reference.
+        ::new (RsMatDecoratedTypeToken) Jet::PString("m.");
+        ::new (RsMatStringNotFound) Jet::PString("StringNotFound");
+        ::new (RsMatPluginGroupName) Jet::PString("Materials");
         // Render3DCore registers its material plugins with this group UID; a zero value puts them in another
         // group and every material lookup fails.
         *reinterpret_cast<Jet::UId*>(RsMatPluginGroupUid) = Jet::UId("C58F5BDE-D667-43f9-8ACE-86BF5B3EEA08");
@@ -179,6 +171,13 @@ struct MirrorStatics {
         // 0x37840 and 0x378c0 read this from the stack, just like their __cdecl exports.
         RsMatVftableNullMaterial[0] = reinterpret_cast<void*>(&RsU7NullCreateInstance);
         RsMatVftableNullMaterial[1] = reinterpret_cast<void*>(&RsU7NullEquals);
+    }
+
+    ~MirrorStatics()
+    {
+        reinterpret_cast<Jet::PString*>(RsMatPluginGroupName)->~PString();
+        reinterpret_cast<Jet::PString*>(RsMatStringNotFound)->~PString();
+        reinterpret_cast<Jet::PString*>(RsMatDecoratedTypeToken)->~PString();
     }
 } mirrorStatics;
 
