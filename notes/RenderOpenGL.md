@@ -237,3 +237,12 @@ not change the client size. The white menu area is not `ClearLayer` or
 `Canvas` (neither is called); `LayerManager::Render` runs with 2-4 layers,
 including retail `IView3D`. The next useful trace is the GL call stream from
 `IView3D`/`DisplayOpenGLXTerm`.
+
+## JFP5
+
+The [isolated game comparison](jfp/Game.md) uses the loaded OpenGL DLL,
+not the DXGI presentation label. Compare the same camera **after**
+streaming. The [slow modulation](jfp/Game.md#slow-water-modulation-d061)
+appears with stock and rebuilt graphics; do not confuse it with the older
+whole-scene grey overlay. The game's actual sample and stencil counts
+remain unobserved, distinct from hidden context checks.

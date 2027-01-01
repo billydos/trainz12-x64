@@ -174,3 +174,13 @@ comparisons, 24 processes, no renamed originals. Not a game or GPU check.
   checksums, recorder observer changes, release and reload. Thirteen texture
   quads CRC `c5305df3`. `16ba` uses the pre-release count. Neither the stale
   DebugControl nor sprite address was dereferenced after release (D055/56).
+
+## JFP5
+
+The [historical failure](jfp/Game.md#historical-quick-drive-failure-d059)
+did not recur with the [UI pair on retail or rebuilt dependencies](jfp/Game.md#reciprocal-ui-controls).
+Keep the negative control: the producer of the invalid source in the old
+mixed stack is unknown. A [short release and a longer hold](jfp/Game.md#input-and-briefing-d060)
+produce different offsets. Even two holds with no intervening presentation
+can scroll the text by different amounts. The actual held-update counts
+remain unknown.

@@ -4834,3 +4834,14 @@ These runs do not isolate a particular DLL or implicate the new server library.
   D016 now reproduces global counter loss on both builds with exact node refs.
   D002 remains a known unequal LZSS pair. No open confirmed port defect;
   D014/15/27/59/60 remain unqualified. JFP5 not started.
+
+## Jet Functional Parity — JFP5 game integration (2027-01-02)
+
+- [Game matrix](notes/jfp/Game.md): 12 full paths and two reciprocal UI
+  controls, DX9 and OpenGL, common corrected TNI and stock daemon.
+  All exited 0/0 without a matching exception. Restored the incoming lab.
+- [Water](notes/WaterSystem.md#jfp5): the old DX9 flash did not recur.
+  The coherent five-second WGL brightness pattern is shared (D061).
+- No confirmed new port defect. D059/60 remain open. Higher private memory
+  (D062) and WGL frame tails (D063) are not assigned to a single owner.
+  No unrestricted sign-off or transition to JFP6.

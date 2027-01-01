@@ -320,3 +320,13 @@ manifests: `b0adcda0ffe6`, `594aeb406592`, `94065960ff03` respectively.
 Other views are not interchangeable. `flash46.json` keeps per-frame averages
 and sample hashes privately. These are not new frames of `b2669b091b2e`;
 repeat with the current DLL at the JFP5 Quick Drive gate.
+
+## JFP5
+
+The [current 40-frame series](jfp/Game.md#water-sequences) on both backends
+did not reproduce the archived DX9 flash. A separate [minute-long control](jfp/Game.md#slow-water-modulation-d061)
+found a coherent water brightness cycle on **both** retail and rebuilt
+OpenGL. Its pattern repeats near five seconds while the background stays
+steady. Do not mask this with a large per-pixel tolerance, or change the
+original effect as a parity fix. The short [measurement tool](../tools/jfp_water_frames.py)
+reports neighbouring steps and reversals, not that longer cycle.

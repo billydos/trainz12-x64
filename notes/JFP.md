@@ -457,7 +457,7 @@ incremental build from an unrelated cohort.
   and conversion link **before** replacement; never force the unchecked path.
   D059/60 require a controlled game pair, not more NullRender repetitions.
 
-### Integration matrix — not executed
+### Integration matrix specified at JFP4.9
 
 For each allowed cell use the [isolated runbook](agents/cutover.md#repeatable-game-checks).
 Pin identical stock TNI and daemon, known-good bindings, offline profile and
@@ -474,3 +474,18 @@ between cells after both processes exit. No real profiles or route saves.
 
 No integration, TNI, daemon, x64, fullscreen or physical-device qualification
 is implied. Unresolved high-impact questions remain blockers for JFP6 sign-off.
+
+## JFP5
+
+See the [isolated game matrix](jfp/Game.md) for the controls, replay,
+measurements, exceptions and unexercised cells. Unlike the proposed
+matrix above, both sides use the **same corrected TNI**, checked against
+the archived input, and the stock daemon with periodic writes enabled.
+Only the Jet graph changes inside a pair. This is not a test of pristine
+TNI, an alternative daemon, the installed game or x64.
+
+The [historical failure](jfp/Game.md#historical-quick-drive-failure-d059)
+remains a failed control, not a proven UI fault. Keep the [slow WGL
+water cycle](jfp/Game.md#slow-water-modulation-d061) distinct from the
+repaired DX9 flash. A match in a particular camera, run or frame sequence
+is not a whole-module verdict. JFP6 remains a separate decision.
