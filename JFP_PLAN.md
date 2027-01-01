@@ -2,7 +2,7 @@
 
 **Decision to make:** can the reconstructed Win32 Jet serve as the behavioral reference for the next steps in [PORT_PLAN](PORT_PLAN.md)? Replacing the exports is not sufficient. Do not start the TNI reconstruction or qualify an x64 port on this evidence before JFP6. The [runbook](notes/JFP.md) owns commands and measurements; [MODLOG](MODLOG.md) records changes.
 
-**Position:** JFP0–3 surveys recorded, including JFP2.9. The nine confirmed reconstruction findings from those surveys belong to the JFP3 exit, **before JFP4.1**. See the [register](tools/jfp/differences.tsv) for current decisions and the [observations](tools/jfp/observations.tsv) for the controls behind them. No JFP4 or game sign-off follows from a repair.
+**Position:** JFP0–3 surveys recorded, including JFP2.9. The [JFP3 exit replay](notes/JFP.md#jfp3-fix) covers the nine earlier reconstruction findings and four more found during correction. **Next: JFP4.1**, not yet started. See the [register](tools/jfp/differences.tsv) for current decisions and the [observations](tools/jfp/observations.tsv) for the controls behind them. No JFP4 or game sign-off follows from a repair.
 
 ## Scope and evidence
 

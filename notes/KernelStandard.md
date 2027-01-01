@@ -1198,6 +1198,8 @@ Internal functions of orig can be reached by RVA (`diff_blowfish.cpp`).
 - Test: diff_ks_profile (127 728 results per side, 0 mismatches; 20 of 20 mutations caught).
 
 ## U12c done (2026-10-26): ExceptionHandler.cpp, 25 exports (1337/1762 ours)
+- Historical handoff below. [JFP3-FIX](jfp/Errors.md#jfp3-fix) supersedes the calls into
+  the original: both writers and the guarded Win32 stack formatter now run independently.
 - Ours: the exported ExceptionHandler and HardwareException members and an AssertEx class. Still the original's,
   called by address: the crash report writers (base + 0x1e920 for Main's fault filter, cdecl; base + 0x1ee20 for the
   assertion report, fastcall with the Exception in ecx) and HardwareException::GetCallStack (its export).

@@ -145,6 +145,10 @@ base cohort. Re-scan if any DLL or map changed. Do not mix stale test programs i
 - [Differences](../tools/jfp/differences.tsv): distinguish reconstruction and fixture bugs,
   retail quirks, intentional departures and suspicions. Include decision and reopening criteria. Never count
   ASLR aliases, shared bodies, repeated assertions or multiple comparison modes as new logic.
+  For a resolved bug set `fix_commit` to the verified commit prefix and `verification_run`
+  to the replay ID. Use `-` for both when unresolved or not a repair. Keep the negative
+  observation and add PASS evidence for each failing contract in that replay. The review
+  checks links and verdicts, not the adequacy of the witness or Git history.
 - [Process baseline](../tools/jfp/baseline.tsv): one initial outcome per catalog case, not a
   whitelist. A later control is additional evidence. Invalidate affected verdicts on changes to
   the binary, dependencies, caller, assets, hardware settings or witness. Preserve raw runs locally.
@@ -162,6 +166,47 @@ base cohort. Re-scan if any DLL or map changed. Do not mix stale test programs i
 4. [JFP4–6](../JFP_PLAN.md#jfp4--subsystems) include consolidation gates JFP4.9
    and JFP5.9. Fix confirmed reconstruction defects **before leaving each stage**,
    not at the next consolidation. Preserve the negative controls in all three registers.
+
+## JFP3-FIX
+
+The original JFP0–3 evidence in the module notes predates these fixes.
+The [register](../tools/jfp/differences.tsv) links the selective commits. The private
+cohort `.scratch/jfpfix` uses the JFP0 inputs and early VC80 control. Rebuilt the five
+changed DLLs plus Kernel and 19 consumer programs in Win32 Release. Reused the other
+13 DLLs with their own maps. SHA-256 prefixes: KS `85dd6bfdc1ef`, KR `809f1b379021`,
+RenderSystem `d354f431d80f`, InputDirectX `6de18c29da81`, WaterSystem `b2669b091b2e`.
+
+- `jfp_inventory`, `jfp_map`, `jfp_signatures`, `jfp_layout`, `jfp_rtti` and `jfp_abi`:
+  46 inputs, 19 DLLs, 12,057 export names, no forwarders or renamed-original imports.
+  The three KS CRT jumps remain scanner findings. Static candidate counts are 52/517,
+  76/517 with names and 239/1,438 with RTTI, not behavioral failures or coverage.
+  Ordinary-name live capture joined 29,061 slots, including unpaired entries, and all
+  91 vbtable prefixes agreed. D014–16 are still questions, not resolved by these totals.
+- `jfp_core` run `run-vozqwer9`: all seven traces equal. D009 now observes `used=1`
+  before the permit wait, both releases and restored permits. The ninth distinct claim
+  still blocks eight releases on both sides (D005). Queue, memory, scheduler, bitmap and
+  texture controls also matched. See [reports and frames](jfp/Errors.md#jfp3-fix).
+- `jfp0/runs/20270101T185645287016Z`: 21 recorded modes of 18 programs, all zero exits
+  or equal pairs. Verified the 92-line task pair; KS handler/log/thread, KR system,
+  888 successful bitmap loads, RenderSystem U4/U6d/U7/U11 (including 24 live tables,
+  298 slots), InputSystem device/force, graphics registration and Water U1/U5/U7/U8a/U9.
+  Separately `diff_ks_window . 5` matched 953 checks. The old 500-case timeout stands.
+- [Water draw](jfp/WaterABI.md): 15/38 differing events on the old DLL, 0/38 after
+  correction. [Water matrices](WaterSystem.md): 2,206 checks, no normalization or
+  mismatches. D018: retail `14120/5850` call material slots `+c8/+cc`. Dual recorders
+  saw all four calls on the display in JFP0, all on the material in retail and local,
+  none on pass one. D019: retail `5180` sums terms 1,3,2,0 on row zero but 3,2,0,1
+  on rows 1–3. With the three-axis fixture the old helper returned `-1.600000143`
+  instead of `-1.600000024` at word 12. The corrected helper matched all 16 words
+  against the retail routine. This is not a GPU or in-game submission test.
+- [Input](InputDirectX.md): predicate, capability, command and lifetime witnesses
+  matched. Six [ownership graphs](jfp/Ownership.md) each matched 26 observations.
+  `jfp_live` also verified D012: `ModifierHost` 2/7/8/10 and `Modifier` 8 leave
+  `12345678` untouched and return null in EAX. Never consume that as success.
+- [Detach](jfp/Startup.md): both leaf traces, all 16 intermediate prefixes from
+  Kernel through InterfaceSystem and the full graph ended with the same nine references
+  by text and multiplicity. JFP0 retained 23 on the full graph. Attach counts still
+  differ; active renderer shutdown is not covered.
 
 ## JFP0.5 — measured baseline (2027-01-01)
 

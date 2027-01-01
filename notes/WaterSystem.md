@@ -189,7 +189,9 @@ on stages 0/1, sets/clears depth and render target, and drives RenderSquare exac
 0x10006840/0x10015060. `SetupVertexProgramConstants` follows the full camera-basis/flip/view
 chain and the 0x14/0x2b uploads. **Correction from [JFP1](jfp/WaterSystem.md):** the copy
 at 0x100064b4 is not an uninitialized read. A changed ESP was missed. Both Bump and Ocean
-lose the initialized first word; the historical test normalizes four words at 0x2b.
+lost the initialized first word; the historical test normalized four words at 0x2b.
+[JFP3-FIX](JFP.md#jfp3-fix) restores the full basis, row-specific sums, material
+receivers and draw arguments. The current test compares all twelve words.
 `SetDisplayState`/`ClearDisplayState` match 0x10006070/0x10006160 and
 touch no fog/blend fields (the original touches only display +0x3c and the material's own
 program/texture pointers). Ocean `RenderChunk` gained the missing 0x2f854 frame gate, display

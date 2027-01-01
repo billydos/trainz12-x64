@@ -15,10 +15,9 @@ ForceEffect, ASCIICode, UId) plus KernelStandard/Kernel.
 | `InputDriverDirectX : InputDriver` | 0x20 | OS* +0x0c, `IDirectInput8A*` +0x10 |
 | `PluginFactoryOf<InputDriverDirectX, InputDriver>` | 0x20 | name `DirectX`, id `D2488477-E537-4542-9ED2-554C93E28F3C`, parent `F3117B18-F364-41a1-8993-966236A35B5E` |
 
-`InputDeviceDirectX` is abstract, but its local slot 18 returns false instead of retail
-`_purecall`. The three device classes fill slots 4/5/6/14/18 and joystick also 15/16.
-[JFP2](jfp/ABI.md) found missing joystick overrides 7–11 and a misplaced effect predicate
-(slot 2 instead of 5). The following describes intended behavior, not hardware qualification.
+`InputDeviceDirectX` slot 18 is pure virtual. The three device classes fill slots
+4/5/6/14/18; joystick also fills 7–11 and 15/16. [JFP2](jfp/ABI.md) recorded the
+missing overrides and misplaced predicate before [JFP3-FIX](JFP.md#jfp3-fix).
 
 ## Driver
 - `Init(OS*)`: window must exist and have a handle; `DirectInput8Create(GetModuleHandleA(0), 0x800, IID_IDirectInput8A,
@@ -72,6 +71,15 @@ ForceEffect, ASCIICode, UId) plus KernelStandard/Kernel.
   with the base children. `Start`/`Stop`/`Update`/`Load`/`Unload` forward to the base after the DirectInput call.
 
 ## Verification
+- JFP3-FIX: D010/11, D020/21. Both normal-name graphs resolve abstract slot 18 to
+  their CRT purecall handler (not invoked). Slot 2 inherits validity and slot 5 tests
+  `(flags & 3) == 1`. Invalidating a child changes validity without clearing loaded.
+  `jfp_live` checks nine capabilities plus terminator, the last matching mask on
+  creation (`2ba2`), guarded commands `2,1,4,8,32,16`, and 14 effects across two list
+  blocks. Trigger repeat `500000` gives 0.5 seconds (`1207..1229`); infinite duration
+  sets bit value 4, not the infinite-iteration value 8 (`1351..136e`). Failed STOPALL
+  and first Stop still visit the entire list. Additional witnesses are in `.live.err`.
+  This uses a recording device, not physical feedback or custom sample qualification.
 - Win32 Release builds; 1/1 export is local, no `InputDirectX_7c_orig` import.
 - Game copy: retail `InputDirectX_7c.dll` renamed to `_orig.dll`, ours in place. Main menu reached, clean exit,
   `JetLog` diff against the baseline 0 lines. No joystick/wheel was attached, so `CreateDevice` for a real joystick and

@@ -62,3 +62,36 @@ The diagnostic is evidence for the specific failure branch, not a system-call tr
 No report or dump created, no GUI or child, no real SEH fault, no attempt at the
 private `Main` fault writer `1e920`, successful writing, ignore/re-entry, debugger
 behavior or termination. Those outcomes remain outside this comparison.
+
+## JFP3-FIX
+
+The historical observations above remain negative controls. The current `jfp_errors`
+requires the object header, recovery flag, separate scratch, PE section and offset,
+`BAAS` order and one creation failure diagnostic. Both traces now match. The synthetic
+chain also verifies 50 saved returns after EIP, the `Unknown` fallback, overflow
+preserving an earlier scratch frame and termination at a self-link. D004 retains
+checks on the initial frame and PE headers; unreadable memory is not a parity target.
+
+[jfp_report.cpp](../../tools/jfp_report.cpp) checks successful writing without raising
+an exception. Build `/O2 /MD /EHsc /std:c++17` with the Jet includes and link the
+ordinary KS import library, `@crt.rsp`, `/manifest:embed /subsystem:windows
+/entry:mainCRTStartup` as `jfp_report.exe`. For each side use a fresh, private,
+space-free directory as both the executable directory and working directory.
+Stage only the matching KS, `ijl10.dll` and the VC80 assembly, with a System32-only
+PATH. Verify the input hashes and matching MAP **before** calling the private filter:
+the sole argument is its hex RVA (`1e920` on this retail build; subtract image base
+from `?Filter@CrashReport@Jet@@YAHPAX@Z` in the same-link MAP on local). Do not use
+an installed reporter or an arbitrary address. Dispose of the directory on exit.
+
+The probe refuses to overwrite a sibling. It copies itself as a windowless child,
+uses process-specific events to check the basename and `-assert` distinction, and
+blocks dump creation with a directory. It checks ordered report fields, not private
+machine data, timestamps or a byte-identical module inventory. ESP is StackBase.
+Both returned `assert=0 fault=1 repeat=0 complete`; the second filter call created
+no log. No real fault, external reporter, interactive failure, nonzero child exit,
+debugger, real dump or corrupt-stack recovery was tested.
+
+D022: the replacement passes the exact sibling path to `CreateProcessW`, quotes the
+command, closes returned handles, uses a one-shot atomic guard and separate bounded
+buffers. It does not reproduce ambiguous path lookup, handle leaks or unsafe writes.
+Real reports and dumps may contain private data. Do not retain them as test artifacts.

@@ -4756,3 +4756,14 @@ These runs do not isolate a particular DLL or implicate the new server library.
   diagnostic. Game reachability and a successful crash report remain untested.
 - A real ARGB TGA scaled from 4x4 to 2x2. The old random fixture's null results were
   not a blanket 32-bit format restriction. At 3x4 both sides can succeed without pixels.
+
+## Jet Functional Parity — JFP3 exit (2027-01-01)
+
+- [Approved plan](JFP_PLAN.md): fix confirmed reconstruction defects at each stage exit.
+  JFP4.9 and JFP5.9 consolidate the repairs; keep the register through JFP6.
+- [Win32 replay](notes/JFP.md#jfp3-fix): independent exception reporting and frames,
+  slot reservation, water dispatch and constants, joystick/effect lifetime, modifier
+  results and RenderSystem teardown. Preserved negative controls and linked the fixes
+  in the [register](tools/jfp/differences.tsv), including D018–21 found during repair.
+- D004 and D022 retain safety departures. No retail algorithm changes, game run,
+  hardware qualification, live crash or dump. Next: JFP4.1.

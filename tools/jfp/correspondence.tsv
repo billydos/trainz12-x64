@@ -2,12 +2,12 @@ contract_id	module	original_rva	kind	relationship	source_symbol	caller_or_slot	r
 K.uid.write	Kernel	0x17d0	export	direct	UId.cpp:108 UId::Write	diff_kernel_uid_version.cpp:197	high	local	Export 246; typed 4/2/2 then raw 8; notes/jfp/Kernel.md
 K.lzss.block	Kernel	0x2a10	export	direct	CompressEncrypt.cpp:40 Compress::DecompressBlock	plugin_probe	high	local	MODLOG.md:281
 K.lzss.stream	Kernel	0x7150	virtual	direct	CompressEncrypt.cpp:97 LZSSCompress::DecompressStream	LZSSCompress[1] via Compress::DecompressBlock +0x6f	high	local	notes/jfp/Kernel.md; retail uses read and write cursors
-KS.crash.filter	KernelStandard	0x1e920	private	conditional-delegation	ExceptionHandler.cpp:100 HandlerWork::CrashFilter	Main SEH 0x1d076 at 0x1d07a	critical	conditional-retail	notes/jfp/Core.md:13; absent from map
-KS.crash.filter	KernelStandard	0x1e680	private	missing	ExceptionHandler.cpp:100 basename helper	0x1eb20	high	missing	notes/jfp/Core.md:15
-KS.crash.filter	KernelStandard	0x1e4a0	private	missing	ExceptionHandler.cpp:100 exception text	0x1eb3c	high	missing	notes/jfp/Core.md:15
-KS.crash.filter	KernelStandard	0x1e880	private	missing	ExceptionHandler.cpp:100 register formatter	0x1ebb5	high	missing	notes/jfp/Core.md:15
-KS.crash.report	KernelStandard	0x1ee20	private	conditional-delegation	ExceptionHandler.cpp:107 HandlerWork::Report	ProcessException 0x1d1fd	critical	conditional-retail	notes/jfp/Core.md:21-24
-KS.crash.stack	KernelStandard	0x1cd60	export	direct	ExceptionHandler.cpp:410 HardwareException::GetCallStack	HardwareException	high	partial	export 813; bounded EBP walk
+KS.crash.filter	KernelStandard	0x1e920	private	direct	CrashReport.cpp:377 CrashReport::Filter	Main SEH 0x1d076 at 0x1d07a	critical	local	notes/jfp/Core.md:13; absent from map
+KS.crash.filter	KernelStandard	0x1e680	private	inline	CrashReport.cpp:274 FaultDetails basename	0x1eb20	high	local	notes/jfp/Core.md:15
+KS.crash.filter	KernelStandard	0x1e4a0	private	direct	CrashReport.cpp:243 FaultName	0x1eb3c	high	local	notes/jfp/Core.md:15
+KS.crash.filter	KernelStandard	0x1e880	private	inline	CrashReport.cpp:274 FaultDetails registers	0x1ebb5	high	local	notes/jfp/Core.md:15
+KS.crash.report	KernelStandard	0x1ee20	private	direct	CrashReport.cpp:399 CrashReport::Report	ProcessException 0x1d1fd	critical	local	notes/jfp/Core.md:21-24
+KS.crash.stack	KernelStandard	0x1cd60	export	direct	ExceptionHandler.cpp:415 HardwareException::GetCallStack	HardwareException	high	local	export 813; guarded EBP walk, D004
 KR.slots	KernelResource	0x7530	private	part	System.cpp:424 ResourceSystem::AcquireSlot	Resource load	critical	local	FUN_10007530; inspect ninth distinct claimant
 KR.slots	KernelResource	0x7610	private	part	System.cpp:447 ResourceSystem::ReleaseSlot	Resource load	critical	local	FUN_10007610; signals under slotsLock
 KR.worker	KernelResource	0x7c90	private	direct	System.cpp:211 ResourceLoader::Run	ResourceLoader::Main	critical	local	FUN_10007c90; worker not driven by deterministic queue tests
@@ -15,23 +15,32 @@ KR.worker	KernelResource	0x7e70	callback	direct	System.cpp:83 ResourceLoader::Ma
 KRS.bitmap.load	KernelResources	0x2010	export	direct	BitmapResources.cpp:205 BitmapResource::Load	diff_krs.cpp:382	high	local	Load export; inspect system lookup before trusting totals
 R2D.sprite.text	Render2DCore	0x4010	virtual	direct	Sprites.cpp:79 SpriteResource::LoadTxt	SpriteResource[11]	high	local	vtnames_Render2DCore_7c.dll.tsv; diff_r2d.cpp:721
 R3D.pick	Render3DCore	0x73b40	export	direct	ViewPort.cpp:664 ViewPort::GetElementAt	diff_r3d_u8.cpp:1083	high	local	export 1281; MODLOG.md:4027
-WS.bump.draw	WaterSystem	0x5f60	export	direct	WaterBumpMaterial.cpp:285 WaterBumpMaterial::RenderChunk	WaterBumpMaterial	high	partial	Export 370; notes/jfp/WaterSystem.md
-WS.bump.constants	WaterSystem	0x61d0	export	direct	WaterBumpMaterial.cpp:410 SetupVertexProgramConstants	WaterBumpMaterial	high	partial	Export 439; notes/jfp/WaterSystem.md
-WS.ocean.constants	WaterSystem	0x149e0	export	direct	WaterOceanMaterial.cpp:382 SetupVertexProgramConstants	WaterOceanMaterial	high	partial	Export 441; notes/jfp/WaterSystem.md
-IDX.effect.loaded	InputDirectX	0x1000	virtual	misplaced	InputDirectX.cpp:426 ForceEffectDirectX::IsValid	ForceEffectDirectX[5], not [2]	high	partial	notes/jfp/ABI.md; flags +8c
-IDX.joy.effects	InputDirectX	0x44f0	virtual	missing	InputDirectX.cpp:340 DirectXJoystick	DirectXJoystick[7]	high	missing	notes/jfp/ABI.md; EnumerateEffects
-IDX.joy.effects	InputDirectX	0x45f0	virtual	missing	InputDirectX.cpp:340 DirectXJoystick	DirectXJoystick[8]	high	missing	notes/jfp/ABI.md; StopAllEffects
-IDX.joy.effects	InputDirectX	0x4630	virtual	missing	InputDirectX.cpp:1060 ResetEffects	DirectXJoystick[9]	high	missing	notes/jfp/ABI.md; Init also requests reset
-IDX.joy.effects	InputDirectX	0x4660	virtual	missing	InputDirectX.cpp:340 DirectXJoystick	DirectXJoystick[10]	high	missing	notes/jfp/ABI.md; PauseEffects
-IDX.joy.effects	InputDirectX	0x46a0	virtual	missing	InputDirectX.cpp:1061 MuteEffects	DirectXJoystick[11]	high	missing	notes/jfp/ABI.md; Init also requests unmute
-IDX.driver.owner	InputDirectX	0x1ed0	factory	direct	InputDirectX.cpp:1683 PluginFactoryOf<InputDriverDirectX, InputDriver>	DirectX factory[3]	high	local	notes/jfp/Ownership.md
+WS.bump.draw	WaterSystem	0x5f60	export	direct	WaterBumpMaterial.cpp:264 WaterBumpMaterial::RenderChunk	WaterBumpMaterial	high	local	Export 370; notes/jfp/WaterSystem.md
+WS.bump.constants	WaterSystem	0x61d0	export	direct	WaterBumpMaterial.cpp:350 SetupVertexProgramConstants	WaterBumpMaterial	high	local	Export 439; notes/jfp/WaterSystem.md
+WS.ocean.constants	WaterSystem	0x149e0	export	direct	WaterOceanMaterial.cpp:361 SetupVertexProgramConstants	WaterOceanMaterial	high	local	Export 441; notes/jfp/WaterSystem.md
+WS.state	WaterSystem	0x14120	export	folded	WaterBumpMaterial.cpp:118 Bind	Bump and Ocean slot 12	high	local	Material +c8 on pass 0
+WS.state	WaterSystem	0x5850	export	folded	WaterBumpMaterial.cpp:124 Unbind	Bump and Ocean slot 13	high	local	Material +cc on pass 0
+WS.state	WaterSystem	0x14120	export	folded	WaterOceanMaterial.cpp:126 Bind	Bump and Ocean slot 12	high	local	Material +c8 on pass 0
+WS.state	WaterSystem	0x5850	export	folded	WaterOceanMaterial.cpp:132 Unbind	Bump and Ocean slot 13	high	local	Material +cc on pass 0
+WS.matrix	WaterSystem	0x5180	private	inline	WaterMaterialInternal.h:31 WsMultiplyMatrix	Bump, Ocean and FresWave	medium	local	ADDSS at 5295..5539
+IDX.effect.loaded	InputDirectX	0x1000	virtual	direct	InputDirectX.cpp:467 ForceEffectDirectX::IsLoaded	ForceEffectDirectX[5]	high	local	notes/jfp/ABI.md; flags +8c
+IDX.joy.effects	InputDirectX	0x44f0	virtual	direct	InputDirectX.cpp:1262 EnumerateEffects	DirectXJoystick[7]	high	local	notes/jfp/ABI.md; mask and sentinel
+IDX.joy.effects	InputDirectX	0x45f0	virtual	direct	InputDirectX.cpp:1271 StopAllEffects	DirectXJoystick[8]	high	local	notes/jfp/ABI.md; active list
+IDX.joy.effects	InputDirectX	0x4630	virtual	direct	InputDirectX.cpp:1279 ResetEffects	DirectXJoystick[9]	high	local	notes/jfp/ABI.md; Init also requests reset
+IDX.joy.effects	InputDirectX	0x4660	virtual	direct	InputDirectX.cpp:1284 PauseEffects	DirectXJoystick[10]	high	local	notes/jfp/ABI.md; pause or continue
+IDX.joy.effects	InputDirectX	0x46a0	virtual	direct	InputDirectX.cpp:1289 MuteEffects	DirectXJoystick[11]	high	local	notes/jfp/ABI.md; Init also requests unmute
+IDX.device.init	InputDirectX	0x9a34	data	direct	InputDirectX.cpp:314 InputDeviceDirectX::Init	InputDeviceDirectX[18]	medium	local	Table 99ec + 18*4; CRT purecall
+IDX.effect.active	InputDirectX	0x1180	private	part	InputDirectX.cpp:549 ForceEffectDirectX::Create	DirectXJoystick 46e0	high	local	1207..1229 repeat at +28 to +94
+IDX.effect.active	InputDirectX	0x1340	virtual	part	InputDirectX.cpp:482 ForceEffectDirectX::Start	ForceEffectDirectX[6]	high	local	1351..136e duration and iteration flags
+IDX.effect.active	InputDirectX	0x2b80	private	part	InputDirectX.cpp:1328 CapabilityMask	DirectXJoystick 46e0 and 47d0	high	local	2ba0..2bab last match
+IDX.driver.owner	InputDirectX	0x1ed0	factory	direct	InputDirectX.cpp:1738 PluginFactoryOf<InputDriverDirectX, InputDriver>	DirectX factory[3]	high	local	notes/jfp/Ownership.md
 IS.driver.life	InputSystem	0x2260	export	direct	Devices.cpp:231 InputDriver::InputDriver	InputDirectX 212e	high	local	notes/jfp/Layouts.md; hidden construction flag
 IS.driver.life	InputSystem	0x2300	export	folded	Devices.cpp:232 InputDriver::~InputDriver	Ordinary destructor	high	local	notes/jfp/Ownership.md; distinguish deleting slot
-RS.mod.result	RenderSystem	0x1dec0	virtual	folded	Modifiers.cpp:191 ModifierHost::Add	ModifierHost[2,7,8,10] and Modifier[8]	medium	partial	notes/jfp/ABI.md; base hidden output
-RS.strings	RenderSystem	0x61410	static_teardown	missing	MaterialStatics.cpp:138 DecoratedTypeToken	CRT termination	medium	missing	notes/jfp/Startup.md; b8690
-RS.strings	RenderSystem	0x61440	static_teardown	missing	MaterialStatics.cpp:139 STRING_NOT_FOUND	CRT termination	medium	missing	notes/jfp/Startup.md; b8694
-RS.strings	RenderSystem	0x61780	static_teardown	missing	MaterialStatics.cpp:140 PluginGroupName	CRT termination	medium	missing	notes/jfp/Startup.md; b86d8
-RS.strings	RenderSystem	0x61810	static_teardown	missing	TextureData.cpp:61 EnsureSharedNames	CRT termination	medium	missing	notes/jfp/Startup.md; eleven nodes at b872c
+RS.mod.result	RenderSystem	0x1dec0	virtual	folded	Modifiers.cpp:173 ModifierHost::Add	ModifierHost[2,7,8,10] and Modifier[8]	medium	local	notes/jfp/ABI.md; base hidden output
+RS.strings	RenderSystem	0x61410	static_teardown	part	MaterialStatics.cpp:180 DecoratedTypeToken	CRT termination	medium	local	notes/jfp/Startup.md; b8690
+RS.strings	RenderSystem	0x61440	static_teardown	part	MaterialStatics.cpp:179 STRING_NOT_FOUND	CRT termination	medium	local	notes/jfp/Startup.md; b8694
+RS.strings	RenderSystem	0x61780	static_teardown	part	MaterialStatics.cpp:178 PluginGroupName	CRT termination	medium	local	notes/jfp/Startup.md; b86d8
+RS.strings	RenderSystem	0x61810	static_teardown	direct	TextureData.cpp:85 ~SharedNamesAtLoad	CRT termination	medium	local	notes/jfp/Startup.md; eleven nodes at b872c
 KS.init	KernelStandard	0x2ebb0	export	direct	Memory.cpp:212 KernelStandardInit	Module attach and termination	high	local	notes/jfp/Startup.md
 WS.base.pop	WaterSystem	0x15db0	virtual	folded	WaterManager.cpp:64 WaterManager::Initialize	WaterManager[0,2,4,6] and WaterMaterial[23,24,28]	high	partial	notes/jfp/ABI.md; base bodies only
 RS.base.pop	RenderSystem	0x1dec0	virtual	folded	ShaderLoaders.cpp:409 CGShaderLoader::CreateTechnique	CGShaderLoader[4,5]	high	partial	notes/jfp/ABI.md; GetShader 97d0
@@ -50,7 +59,7 @@ K.frame	Kernel	0xd390	export	direct	Task.cpp:170 TaskManager::Start	Deferred ini
 K.frame	Kernel	0xd3c0	export	direct	Task.cpp:258 TaskManager::Update	Named and deferred mutations	high	local	notes/jfp/Scheduler.md
 K.frame	Kernel	0xd540	export	direct	Task.cpp:211 TaskManager::Stop	Failed initialization and reverse Done	high	local	notes/jfp/Scheduler.md
 K.factory	Kernel	0x7ab0	export	direct	PluginSystem.cpp:536 PluginBase::LookupPluginType	Two compression generations	high	local	notes/jfp/Scheduler.md
-KS.filter	KernelStandard	0x1d330	export	direct	ExceptionHandler.cpp:281 ExceptionHandler::FilterException	Non-prompting shutdown callbacks	high	local	notes/jfp/Errors.md
+KS.filter	KernelStandard	0x1d330	export	direct	ExceptionHandler.cpp:257 ExceptionHandler::FilterException	Non-prompting shutdown callbacks	high	local	notes/jfp/Errors.md
 KR.worker	KernelResource	0x8090	internal	direct	System.cpp:140 ResourceLoader queue insertion	Resource::Cache	high	local	notes/jfp/Loading.md
 KR.worker	KernelResource	0x8140	internal	direct	System.cpp:155 ResourceLoader queue removal	Database destruction and claim	high	local	notes/jfp/Loading.md
 KR.worker	KernelResource	0x8250	internal	direct	System.cpp:176 ResourceLoader priority heap	Worker dispatch	high	local	notes/jfp/Loading.md
