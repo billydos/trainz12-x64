@@ -8,6 +8,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <initializer_list>
+#include <new>
+#include <string>
 
 using namespace Jet;
 static_assert(sizeof(void*) == 4);
@@ -93,6 +95,8 @@ static void display(unsigned id, HMODULE m, const char* name, unsigned count)
     factory->ReleaseReference();
     require(counted->ReleaseReference(), "display release");
 }
+
+#include "jfp_direct.inl"
 
 // Only these DirectInput calls leave Jet. Give each real Jet effect a distinct recorder.
 struct JoystickRecorder;
@@ -292,9 +296,10 @@ static void modifiers()
     sample(&modifier, 8, 0.25f);
 }
 
-int main()
+int main(int argc, char** argv)
 {
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+    const bool local = argc == 2 && !std::strcmp(argv[1], "solo");
     char name[256], action[64], path[MAX_PATH], expected[MAX_PATH];
     unsigned id, offset, count;
     while (scanf_s("%255s", name, unsigned(sizeof name)) == 1 && std::strcmp(name, "end")) {
@@ -319,7 +324,11 @@ int main()
         } else if (!std::strcmp(action, "slots")) {
             dump(id, m, reinterpret_cast<const Byte* const*>(p), count);
         } else if (!std::strcmp(action, "effect")) effect(p);
-        else if (!std::strcmp(action, "joystick")) joystick(p);
+        else if (!std::strcmp(action, "joystick")) {
+            packets(p, DEVICE_JOYSTICK, local);
+            joystick(p);
+        } else if (!std::strcmp(action, "mouseData")) packets(p, DEVICE_MOUSE, local);
+        else if (!std::strcmp(action, "keyData")) packets(p, DEVICE_KEYBOARD, local);
         else display(id, m, action, count);
     }
     std::puts("complete");

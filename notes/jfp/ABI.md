@@ -19,7 +19,7 @@ python -B tools/jfp_signatures.py
 python -B tools/jfp_layout.py
 python -B tools/jfp_rtti.py
 cl /nologo /std:c++17 /EHsc /O2 /MD /W4 /I src\jet\include /Fo.scratch\jfp2\jfp_live.obj /c tools\jfp_live.cpp
-link /nologo /manifest:embed .scratch\jfp2\jfp_live.obj /libpath:.scratch\jfp0\build KernelStandard_7c.lib Kernel_7c.lib RenderSystem_7c.lib @.scratch\jfp0\crt.rsp /out:.scratch\jfp2\jfp_live.exe
+link /nologo /manifest:embed .scratch\jfp2\jfp_live.obj /libpath:.scratch\jfp0\build KernelStandard_7c.lib Kernel_7c.lib InputSystem_7c.lib RenderSystem_7c.lib @.scratch\jfp0\crt.rsp /out:.scratch\jfp2\jfp_live.exe
 python -B tools/jfp_abi.py
 ```
 

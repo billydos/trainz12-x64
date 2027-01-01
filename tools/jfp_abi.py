@@ -16,7 +16,8 @@ from jfp_run import stage
 OUT = LAB.parent / 'jfp2'
 DISPLAYS = {'.?AVDisplayDirectX9@Jet@@@0': 'DirectX9', '.?AVDisplayOpenGL@Jet@@@0': 'StdOpenGL',
             '.?AVDisplayOpenGLXTerm@Jet@@@0': 'XTermOpenGL'}
-INPUTS = {'.?AVForceEffectDirectX@Jet@@@0': 'effect', '.?AVDirectXJoystick@Jet@@@0': 'joystick'}
+INPUTS = {'.?AVForceEffectDirectX@Jet@@@0': 'effect', '.?AVDirectXJoystick@Jet@@@0': 'joystick',
+          '.?AVDirectXMouse@Jet@@@0': 'mouseData', '.?AVDirectXKeyboard@Jet@@@0': 'keyData'}
 
 
 def images(root, hashes):
@@ -80,7 +81,7 @@ def capture(mode, queries, hashes):
         exe = shutil.copy(OUT / 'jfp_live.exe', folder)
         env = {k: os.environ[k] for k in ('SystemRoot', 'WINDIR', 'COMSPEC')}
         env.update(PATH=env['SystemRoot'] + '\\System32', TEMP=tmp, TMP=tmp)
-        run = subprocess.run([exe], cwd=folder, env=env, input=('\n'.join(commands) + '\n').encode(),
+        run = subprocess.run([exe, mode], cwd=folder, env=env, input=('\n'.join(commands) + '\n').encode(),
                              capture_output=True, timeout=30, creationflags=subprocess.CREATE_NO_WINDOW)
         (OUT / f'{mode}.live.log').write_bytes(run.stdout)
         (OUT / f'{mode}.live.err').write_bytes(run.stderr)

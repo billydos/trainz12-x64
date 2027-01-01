@@ -399,7 +399,7 @@ private:
 
     Window* window;                  // +0x23c
     int threshold[8];                // +0x240
-    int unknown260[8];               // +0x260
+    int bufferedPosition[8];         // +0x260
     InputDeviceCaps cachedCaps;      // +0x280 (type..unknown34)
     unsigned long capCount;          // +0x2b8
     unsigned long capCapacity;       // +0x2bc
@@ -714,17 +714,7 @@ void DirectXKeyboard::Update(float)  // 0x10005000
     unsigned char buffer[0x100];
     std::memset(buffer, 0, sizeof(buffer));
     hr = device->GetDeviceState(sizeof(buffer), buffer);
-    if (hr < 0) {
-        if (!lost) {
-            InputLostEvent(now);
-            lost = 1;
-        }
-        return;
-    }
-    if (lost || justAcquired) {
-        InputGetEvent(now);
-        lost = 0;
-    }
+    if (hr < 0) return;
     for (unsigned long i = 0; i < 0x100; ++i) {
         const unsigned char key = g_scanToKey[i];
         if (key) state.keyboard.keys[key] = (buffer[i] & 0x80) ? 1 : 0;
@@ -943,13 +933,7 @@ void DirectXMouse::Update(float)  // 0x10005c50
     DIMOUSESTATE2 ms;
     std::memset(&ms, 0, sizeof(ms));
     hr = device->GetDeviceState(sizeof(ms), &ms);
-    if (hr < 0) {
-        if (!lost) {
-            InputLostEvent(now);
-            lost = 1;
-        }
-        return;
-    }
+    if (hr < 0) return;
     std::memcpy(state.mouse.buttons, ms.rgbButtons, 8);
     for (int i = 0; i < 3; ++i) {
         int d = (&ms.lX)[i];
@@ -980,15 +964,15 @@ void DirectXMouse::Update(float)  // 0x10005c50
             const int axis = static_cast<int>(ofs / 4);
             const int d = static_cast<int>(data[i].dwData);
             if (d && std::abs(d) >= Threshold(axis)) {
-                const int pos = state.mouse.position[axis] + d;
-                const int clamped = pos <= range[axis].min ? range[axis].min
-                                    : (pos > range[axis].max ? range[axis].max : pos);
-                state.mouse.position[axis] = clamped;
-                AxisEvent(axis, clamped, d, now);
+                // Retail advances the range per record (5fa6). Never read past the three ranges.
+                const auto& bounds = range[i < 3 ? i : axis];
+                const int pos = eventDelta[axis] + d;
+                eventDelta[axis] = pos <= bounds.min ? bounds.min : (pos > bounds.max ? bounds.max : pos);
+                AxisEvent(axis, eventDelta[axis], d, data[i].dwTimeStamp);
             }
         } else if (ofs >= DIMOFS_BUTTON0 && ofs <= DIMOFS_BUTTON7) {
             const int button = static_cast<int>(ofs - DIMOFS_BUTTON0);
-            ButtonEvent(button, (data[i].dwData & 0x80) ? INPUT_DOWN : INPUT_UP, now);
+            ButtonEvent(button, (data[i].dwData & 0x80) ? INPUT_DOWN : INPUT_UP, data[i].dwTimeStamp);
         }
     }
 }
@@ -999,7 +983,7 @@ DirectXJoystick::DirectXJoystick(InputDriver* driver) : InputDeviceDirectX(drive
 {
     window = nullptr;
     std::memset(threshold, 0, sizeof(threshold));
-    std::memset(unknown260, 0, sizeof(unknown260));
+    std::memset(bufferedPosition, 0, sizeof(bufferedPosition));
     capCount = capCapacity = 0;
     caps = nullptr;
     flags = 0xf2;
@@ -1468,36 +1452,36 @@ void DirectXJoystick::Update(float dt)
     DWORD count = 0x200;
     HRESULT hr = device->GetDeviceData(sizeof(DIDEVICEOBJECTDATA), data, &count, 0);
     if (hr < 0) {
-        if (!(flags & 4)) {
-            InputLostEvent(Time::Ms());
-            flags |= 4;
-        }
+        InputLostEvent(Time::Ms());
+        flags |= 4;
         return;
     }
     if (flags & 4) {
         InputGetEvent(Time::Ms());
         flags &= ~4;
     }
-    const unsigned long now = Time::Ms();
     for (DWORD i = 0; i < count; ++i) {
         const DWORD ofs = data[i].dwOfs;
         const int value = static_cast<int>(data[i].dwData);
+        const DWORD time = data[i].dwTimeStamp;
+        if (ofs < 0x30 && (ofs & 3)) continue;
         if (ofs < 0x20) {
             const int axis = static_cast<int>(ofs / 4);
-            if (value && std::abs(value) >= threshold[axis]) {
-                const int pos = state.joystick.position[axis] + value;
-                state.joystick.position[axis] = pos;
-                AxisEvent(axis, pos, value, now);
+            // Retail advances the threshold per record (3f27), not per axis. Bound long batches.
+            const int delta = static_cast<int>(data[i].dwData - static_cast<DWORD>(bufferedPosition[axis]));
+            const int magnitude = delta < 0 ? static_cast<int>(0u - static_cast<unsigned>(delta)) : delta;
+            if (magnitude > threshold[i < 8 ? i : axis]) {
+                AxisEvent(axis, value, delta, time);
+                bufferedPosition[axis] = value;
             }
         } else if (ofs < 0x30) {
             const int pov = static_cast<int>((ofs - 0x20) / 4);
             const unsigned long v = static_cast<unsigned long>(value) > 0xfffe ? 0xffffffff
                                                                                : static_cast<unsigned long>(value);
-            state.joystick.pov[pov] = static_cast<int>(v);
-            PovEvent(pov, static_cast<int>(v), now);
+            PovEvent(pov, static_cast<int>(v), time);
         } else if (ofs < 0x50) {
             const int button = static_cast<int>(ofs - 0x30);
-            ButtonEvent(button, (value & 0x80) ? INPUT_DOWN : INPUT_UP, now);
+            ButtonEvent(button, (value & 0x80) ? INPUT_DOWN : INPUT_UP, time);
         }
     }
     UpdateEffects(dt);
