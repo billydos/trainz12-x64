@@ -1,6 +1,7 @@
 """Validate the 61388 reference set and one isolated Ninja Win32 Release cohort."""
 import csv
 import hashlib
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -11,8 +12,12 @@ import progress
 
 TOOLS = Path(__file__).resolve().parent
 DATA = TOOLS / 'jfp'
-LAB = progress.ROOT / '.scratch/jfp0'
-RETAIL = LAB / 'originals/Trainz Simulator 2012/bin'
+SCRATCH = progress.ROOT / '.scratch'
+RETAIL = SCRATCH / 'jfp0/originals/Trainz Simulator 2012/bin'
+cohort = os.environ.get('JFP_COHORT', '')
+if cohort and not re.fullmatch(r'[A-Za-z0-9_-]+', cohort):
+    raise ValueError('JFP_COHORT must be a directory name under .scratch')
+LAB = SCRATCH / cohort / 'jfp0'
 BUILD = LAB / 'build'
 MODULES = {m for m in progress.JET if progress.FOLDER[m] != 'not_loaded'}
 

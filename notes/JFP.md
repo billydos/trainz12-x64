@@ -1,6 +1,7 @@
 # Jet Functional Parity — Win32 Release 61388
 
 JFP qualifies the reconstructed Jet as a reference **before** TNI or x64 work.
+The [approved plan](../JFP_PLAN.md) owns scope, stage exits and the correction cycle.
 Replacement, absence of an import, initialized ABI, instruction review, a witnessed
 contract and a game result are independent claims. The [replacement progress](../README.md)
 is not a parity percentage. The early Jet SDK is a vocabulary reference, never a 61388 ABI.
@@ -49,6 +50,16 @@ cmake --build "$j/build"
 python -B tools/jfp_inventory.py
 python -B tools/jfp_review.py
 ```
+
+For a correction run, set `$env:JFP_COHORT = 'jfpfix'` (use a new name for each
+cohort). JFP tools then write under `.scratch/jfpfix/jfp0` through `jfp3`. Keep
+`$b` pointing at the verified JFP0 originals; set `$j` to the new `jfp0`, copy
+`exports` there, set `$e` accordingly and repeat the configure and VC80 steps.
+Reuse only unchanged DLL/MAP/DEF sets and unchanged test programs from the frozen
+cohort; rebuild modified targets and callers. Re-run inventory, JFP1 maps and
+JFP2 signatures before live dispatch. Never pair an old local RVA with a new DLL.
+Use the corresponding private paths for manually compiled probes. Unset the variable
+with `Remove-Item Env:JFP_COHORT` before using the baseline or Ghidra workflows.
 
 The audit checks retail hashes, Ghidra function-map hashes, TSV ordinals/RVAs/names, owned
 symbols, x86 binaries and same-link DLL/MAP timestamps. In `scans/abi.tsv` check IAT jumps and
@@ -138,7 +149,7 @@ base cohort. Re-scan if any DLL or map changed. Do not mix stale test programs i
   whitelist. A later control is additional evidence. Invalidate affected verdicts on changes to
   the binary, dependencies, caller, assets, hardware settings or witness. Preserve raw runs locally.
 
-## Remaining gates
+## Stage evidence
 
 1. **[JFP1](jfp/Correspondence.md):** address and evidence inventory complete. Unlinked
    private bodies and candidate-only matches remain open; the inventory is not qualification.
@@ -148,15 +159,9 @@ base cohort. Re-scan if any DLL or map changed. Do not mix stale test programs i
 3. **[JFP3](jfp/Loading.md):** core survey with ordinary-name allocator, string, file,
    plugin/task, resource worker, contention, bitmap, texture and exception probes. Matching
    lock cycles are not evidence of safety. Keep D002–5, D008–9, D013 and D016–17 visible.
-4. **JFP4:** require positive assets and geometry picks, LOD and bone state, both renderers,
-   water, input, UI and debug. Prove test sensitivity before accepting critical paths.
-5. **JFP5:** follow the [isolated game runbook](agents/cutover.md#repeatable-game-checks).
-   Keep TNI/daemon fixed per pair; start with retail variance, then matched and safe mixed
-   boundaries. Capture actual loaded paths, frames, memory, load and exit. Trainz only in
-   the isolated game; no saves, Moscow stationary, driving only on Elevated Railroad.
-   Long-consist pop-in was also observed in stock and is not an established regression.
-6. **JFP6:** independently resample positive matches, inspect critical unknowns and issue
-   a scoped Win32 qualification, not an absolute equivalence claim.
+4. [JFP4–6](../JFP_PLAN.md#jfp4--subsystems) include consolidation gates JFP4.9
+   and JFP5.9. Fix confirmed reconstruction defects **before leaving each stage**,
+   not at the next consolidation. Preserve the negative controls in all three registers.
 
 ## JFP0.5 — measured baseline (2027-01-01)
 

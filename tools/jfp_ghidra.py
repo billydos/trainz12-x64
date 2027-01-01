@@ -6,10 +6,10 @@ import re
 import shutil
 import subprocess
 
-from jfp_inventory import DATA, LAB, MODULES, RETAIL, originals, require, rows
+from jfp_inventory import DATA, LAB, MODULES, RETAIL, originals, progress, require, rows
 from jfp_map import OUT as MAP
 
-ROOT = LAB.parent.parent
+ROOT = progress.ROOT
 PROJECT = ROOT / 'build32-jfp29'
 OUT = LAB.parent / 'jfp29'
 HASHES = {Path(r['path']).stem: r['sha256'] for r in rows(DATA / 'originals.tsv') if r['map_sha256']}

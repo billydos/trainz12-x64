@@ -3,9 +3,9 @@ import csv
 from collections import Counter
 import re
 
-from jfp_inventory import LAB, MODULES, require
+from jfp_inventory import LAB, MODULES, progress, require
 
-JET = LAB.parents[1] / 'src/jet'
+JET = progress.ROOT / 'src/jet'
 OUT = LAB.parent / 'jfp2'
 
 # Public headers grouped by ABI family, not by every DLL that includes them.

@@ -10,9 +10,9 @@ import sys
 import tempfile
 import time
 
-from jfp_inventory import BUILD, LAB, MODULES, RETAIL, catalog, digest, originals, require, rows
+from jfp_inventory import BUILD, LAB, MODULES, RETAIL, SCRATCH, catalog, digest, originals, require, rows
 
-ASSETS = LAB.parent / 'game61388/game'
+ASSETS = SCRATCH / 'game61388/game'
 PAIR = {'InterfaceSystem', 'InterfaceResources'}
 DEBUG = {'DebugSupport', 'DebugInterface'}
 VARIANTS = {

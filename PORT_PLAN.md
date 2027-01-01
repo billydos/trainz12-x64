@@ -7,7 +7,7 @@ Content Manager as a client. Rebuilding Content Manager itself is out of scope.
 
 | Component | Win32 (build 61388) | x64 |
 |---|---|---|
-| Jet | 19 main modules replaced; [functional parity audit](notes/JFP.md) in progress | Kernel tested in isolation; full engine pending |
+| Jet | 19 main modules replaced; [functional parity plan](JFP_PLAN.md) in progress | Kernel tested in isolation; full engine pending |
 | [TADDaemon](notes/TADDaemon.md) | Standalone offline service; [comparison complete through FP6](#taddaemon-functional-parity) with documented exceptions | [Storage tests](notes/TADDaemon.md#u12-compatibility-and-recovery) only |
 | [TrainzNativeInterface](#11-rebuild-trainznativeinterface) | After JFP6; shutdown patch is a test control | Plugin bridge planned |
 | `trainz.exe` | [RPC client](src/trainz/RpcClient.cpp) tested separately; the game still uses its own client | Game port pending |
@@ -32,7 +32,7 @@ each process against build 61388 before moving it to x64.
 ## Phase 2: replace module by module (still 32-bit, still playable)
 - Order: smallest, best-named Jet modules first (Kernel, Lexer, KernelResources, Render2DCore, Input*),
   then Render*, Interface, Water, then the trainz.exe asset client and TADDaemon together,
-  followed by [Jet functional parity](notes/JFP.md), [TrainzNativeInterface](#11-rebuild-trainznativeinterface), the GS compiler/VM,
+  followed by [Jet functional parity](JFP_PLAN.md), [TrainzNativeInterface](#11-rebuild-trainznativeinterface), the GS compiler/VM,
   train physics and world.
 - Each rebuilt Jet module is a drop-in DLL with the **same exports**, so the original exe loads it unchanged.
 - trainz.exe functions are replaced in place through a loader DLL that patches calls to the new code.
@@ -313,7 +313,7 @@ When export ownership changes, also pass `--exports DIR` with the full set of Je
     [U12](notes/TADDaemon.md#u12-periodic-persistence) separates snapshot capture,
     durable publication and SQLite qualification. Keep the 3.7.10 control reproducible.
     [U13](#u13-standalone-release-qualification) passed on disposable offline profiles.
-11. Complete [JFP0–JFP6](notes/JFP.md) before rebuilding [TrainzNativeInterface](#11-rebuild-trainznativeinterface) as a standalone
+11. Complete [JFP0–JFP6](JFP_PLAN.md) before rebuilding [TrainzNativeInterface](#11-rebuild-trainznativeinterface) as a standalone
     Win32 DLL. Qualify the x64 bridge separately in Phase 3.
 12. Integrate the [RPC client](src/trainz/RpcClient.cpp) into `trainz.exe` through the
     loader DLL. Continue with the GS compiler/VM, physics and world.

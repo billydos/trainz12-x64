@@ -17,7 +17,7 @@ def build(name, folder):
     source = Path(__file__).with_name(f'jfp_{name}.cpp').resolve()
     exe = folder / (source.stem + '.exe')
     subprocess.run(['cl', '/nologo', '/std:c++17', '/EHsc', '/MD', '/O2', '/W4', '/c',
-                    '/I' + str(LAB.parent.parent / 'src/jet/include'), source], cwd=folder, check=True)
+                    '/I' + str(source.parents[1] / 'src/jet/include'), source], cwd=folder, check=True)
     subprocess.run(['link', '/nologo', '/manifest:embed', exe.with_suffix('.obj'), '/out:' + str(exe),
                     '/libpath:' + str(BUILD), 'KernelStandard_7c.lib', 'Kernel_7c.lib', 'KernelResource_7c.lib',
                     'KernelResources_7c.lib', 'RenderSystem_7c.lib', 'advapi32.lib', 'user32.lib',

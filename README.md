@@ -185,7 +185,7 @@ For **differential tests**, use an isolated copy of `bin` with both the renamed 
 (`Render3DCore_7c_orig.dll`) and the replacement. Run the matching test there, for example
 `diff_r3d_u9b_rem.exe . 1000`. For [in-game checks](notes/agents/cutover.md#in-game-checks-build-61388),
 use a separate copy of the complete game and its data, **without** the renamed DLL.
-See [Jet Functional Parity](notes/JFP.md) for the frozen reference set, test catalog,
+See the [Jet parity plan and gates](JFP_PLAN.md) and [technical runbook](notes/JFP.md) for the frozen reference set, test catalog,
 isolated Win32 runner and the distinction between replacement and functional coverage.
 
 For a combined Win32 build configure `cmake -S src -B build32-all -A Win32` with the same
