@@ -50,7 +50,7 @@ private:
     bool Validate(Pending& job, Jet::DynamicBuffer& output);
     std::optional<bool> CheckPackage(unsigned caller, const std::string& package, const std::string& path,
                                      Jet::DynamicBuffer& result, uint8_t& flags);
-    bool HostCall(unsigned caller, Jet::DynamicBuffer& request, Jet::DynamicBuffer& reply);
+    bool HostCall(unsigned caller, Jet::DynamicBuffer& request, Jet::DynamicBuffer& reply, unsigned attempts);
     struct Tasks;
     std::shared_ptr<Tasks> tasks;
     bool stop = false, draining = false;

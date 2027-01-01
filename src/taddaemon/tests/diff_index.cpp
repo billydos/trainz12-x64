@@ -6,12 +6,51 @@
 #include "Stream.h"
 
 #include <algorithm>
+#include <barrier>
+#include <chrono>
 #include <cstdio>
 #include <fstream>
 
 namespace {
 using namespace Trainz;
 namespace fs = std::filesystem;
+
+void Latency(Lab& lab, RpcServer& server, Connection& first, const Frame& request, const std::vector<uint8_t>& expected)
+{
+    using Clock = std::chrono::steady_clock;
+    constexpr unsigned samples = 1000;
+    std::barrier start(2);
+    auto measure = [&](Connection& client, bool paired) {
+        Frame tx = request, reply;
+        std::vector<double> times;
+        times.reserve(samples);
+        for (unsigned i = 0; i < samples + 16; ++i) {
+            ++tx.id;
+            if (paired) start.arrive_and_wait();
+            const auto begin = Clock::now();
+            assert(client.SendRequest(tx) && client.ReadReply(reply));
+            const auto end = Clock::now();
+            assert(reply.command == ReplyType && reply.id == tx.id && reply.payload == expected);
+            if (i >= 16) times.push_back(std::chrono::duration<double, std::micro>(end - begin).count());
+        }
+        return times;
+    };
+    auto report = [](unsigned clients, std::vector<double> times) {
+        std::sort(times.begin(), times.end());
+        const auto percentile = [&](unsigned p) { return times[times.size() * p / 100 - 1]; };
+        std::printf("RPC 22 clients=%u n=%zu us p50=%.2f p95=%.2f p99=%.2f max=%.2f\n",
+                    clients, times.size(), percentile(50), percentile(95), percentile(99), times.back());
+    };
+    report(1, measure(first, false));
+    auto [second, peer] = lab.Pair();
+    auto serving = std::async(std::launch::async, &RpcServer::Serve, &server, std::move(peer));
+    auto concurrent = std::async(std::launch::async, measure, std::ref(second), true);
+    auto times = measure(first, true);
+    auto other = concurrent.get();
+    times.insert(times.end(), other.begin(), other.end());
+    report(2, std::move(times));
+    assert(second.Disconnect() && !serving.get());
+}
 
 void ReplaySession(Lab& lab, RpcServer& server, const fs::path& capture, unsigned flag)
 {
@@ -20,6 +59,7 @@ void ReplaySession(Lab& lab, RpcServer& server, const fs::path& capture, unsigne
     auto worker = std::async(std::launch::async, [&] { return server.Serve(std::move(peer)); });
     std::ifstream file(capture, std::ios::binary);
     unsigned id = 0, failed = 0;
+    bool measured = false;
     while (file.peek() != EOF) {
         unsigned header[3];
         assert(file.read(reinterpret_cast<char*>(header), sizeof(header)));
@@ -31,6 +71,10 @@ void ReplaySession(Lab& lab, RpcServer& server, const fs::path& capture, unsigne
         assert(file.read(reinterpret_cast<char*>(expected.data()), header[2]));
         assert(client.SendRequest(request) && client.ReadReply(reply));
         assert(reply.id == id && reply.command == ReplyType);
+        if (flag && !measured && request.command == 22) {
+            Latency(lab, server, client, request, expected);
+            measured = true;
+        }
         const auto& actual = reply.payload;
         const auto diff = std::mismatch(expected.begin(), expected.end(), actual.begin(), actual.end());
         if (diff.first == expected.end() && diff.second == actual.end()) continue;

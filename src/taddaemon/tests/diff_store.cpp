@@ -231,7 +231,9 @@ void BackgroundValidation(const fs::path& root, const fs::path& base)
             auto background = std::async(std::launch::async, &RpcServer::RunValidation, &timer);
             assert(peer.ReadReply(frame) && frame.command == NoticeType && frame.id == 1);
             assert(frame.payload == Wire([](TStream& s) { s.Write32(0); s.WriteString("local"); s.WriteString("zulu"); }));
+            std::lock_guard capture(store.EditGate());
             timer.Shutdown();
+            assert(background.wait_for(std::chrono::seconds(2)) == std::future_status::ready);
             background.get();
             assert(!done.get() && store.Index().Find(child)->flags[5] == 1 && !store.Dirty());
         }
@@ -402,6 +404,29 @@ void RemoteNotices(AssetStore& store, const fs::path& primary)
     const auto selection = Wire([](TStream& s) { s.Write32(1); s.WriteKUID(asset); });
     hosted(195, 12, selection, selection, selection);
     hosted(195, 0, selection, {}, {});
+    // A lost acknowledgement does not mean that the host didn't touch the archive.
+    for (unsigned cmd : {195, 211}) {
+        auto [standby, done] = ConnectClient(store, server, primary, 1);
+        assert(standby.SendRequest({140, 14, {}}));
+        ack(standby, 14);
+        Body request = archive;
+        const auto args = cmd == 195 ? selection : Wire([](TStream& s) { s.WriteString("lost.cmpa"); });
+        request.insert(request.end(), args.begin(), args.end());
+        assert(client.SendRequest({cmd, 15, request}) && host.ReadReply(reply));
+        assert(reply.command == NoticeType && reply.id == 1 && !reply.payload.empty());
+        assert(reply.payload.front() == (cmd == 195 ? 3 : 2));
+        // Another connection can use the index while the archive operation is outstanding.
+        auto [reader, read] = ConnectClient(store, server, primary, 0);
+        assert(reader.SendRequest({190, 16, {}}));
+        ack(reader, 16, Wire([&](TStream& s) { s.Write32(1); s.Write(archive.data(), 4); }));
+        assert(reader.Disconnect() && !read.get());
+        assert(host.Disconnect() && !b.get());
+        ack(client, 15, cmd == 195 ? selection : Body{0});
+        assert(standby.SendRequest({141, 17, {}}));
+        ack(standby, 17);
+        host = std::move(standby);
+        b = std::move(done);
+    }
     assert(client.SendRequest({196, 13, archive}));
     ack(client, 13);
     assert(client.Disconnect() && host.Disconnect() && !a.get() && !b.get());
@@ -438,15 +463,49 @@ void QueuedRead(AssetStore& store, const fs::path& primary)
     assert(editor.Disconnect() && reader.Disconnect() && !a.get() && !b.get());
 }
 
+void CancelEdit(AssetStore& store, const fs::path& primary, bool shutdown)
+{
+    using namespace std::chrono_literals;
+    RpcServer server(store);
+    auto [editor, a] = ConnectClient(store, server, primary, 1);
+    auto [reader, b] = ConnectClient(store, server, primary, 1);
+    const auto name = Wire([](TStream& s) { s.WriteKUID(asset); s.WriteString("Cancelled"); });
+    const Body missing(8, 255);
+    Frame reply;
+    // Reader-side 141 fences admission. The editor's own read must stay behind its edit.
+    assert(editor.SendRequest({53, 1, name}) && editor.SendRequest({22, 2, missing}));
+    assert(editor.SendRequest({141, 3, {}}) && editor.ReadReply(reply) && reply.id == 3);
+    std::lock_guard capture(store.EditGate());
+    std::stop_source stop;
+    auto worker = std::async(std::launch::async, &RpcServer::RunWorker, &server, stop.get_token());
+    assert(reader.SendRequest({22, 4, missing}) && reader.ReadReply(reply));
+    assert(reply.id == 4 && reply.payload == missing);
+    if (shutdown) server.Shutdown();
+    else {
+        assert(editor.Disconnect() && reader.Disconnect());
+        stop.request_stop();
+    }
+    assert(a.wait_for(2s) == std::future_status::ready && a.get() == 1);
+    assert(b.wait_for(2s) == std::future_status::ready && !b.get());
+    assert(worker.wait_for(2s) == std::future_status::ready);
+    worker.get();
+    assert(!server.HasClients() && store.Index().Find(asset)->text54.empty());
+}
+
 void Sessions(AssetStore& store, const fs::path& primary)
 {
-    RpcServer server(store);
+    RpcServer server(store, [](const fs::path&, bool) -> bool { std::abort(); }); // No launch expected.
     auto [helper, a] = ConnectClient(store, server, primary, 0);
     Frame reply;
     assert(helper.SendRequest({102, 1, std::vector<uint8_t>(8)}) && helper.ReadReply(reply));
     assert(!server.HasClients());
     auto [host, b] = ConnectClient(store, server, primary, 1);
-    assert(host.SendRequest({140, 2, {}}) && host.ReadReply(reply) && server.HasClients());
+    // The compiler can read its language before Ready, even on a counted connection.
+    assert(host.SendRequest({102, 5, Body(8)}) && host.ReadReply(reply));
+    assert(reply.id == 5 && reply.payload == Body({1, 0, 0, 0, 0}) && server.HasClients());
+    assert(host.SendRequest({140, 2, {}}));
+    server.Ready();
+    assert(host.ReadReply(reply) && reply.id == 2 && server.HasClients());
     assert(helper.SendRequest({220, 3, {1}}) && helper.ReadReply(reply) && reply.id == 3);
     assert(!host.ReadReply(reply) && !b.get() && !server.HasClients());
     assert(helper.SendRequest({220, 4, {0, 0}}) && !helper.ReadReply(reply) && !a.get());
@@ -915,6 +974,8 @@ void Exercise(const fs::path& root, const fs::path& base)
         assert(store.Open(base) && store.Source() == IndexSource::Primary);
         Sessions(store, primary);
         QueuedRead(store, primary);
+        CancelEdit(store, primary, false);
+        CancelEdit(store, primary, true);
         RequestBoundaries(store, primary);
         RemoteNotices(store, primary);
         assert(store.Index().Find(asset)->text50 == "Rescue" && store.Close());

@@ -560,6 +560,94 @@ restore SQL from BKU. A process exit is not a power-loss test. Keep copies
 of the entire closed profile; testing full-volume failure remains a separate
 opt-in [disposable volume check](#u12-periodic-persistence).
 
+### FP5 — concurrency
+
+**Dispatch and ownership.** Addresses below refer to 61388, not to the
+replacement. [Main](../src/taddaemon/Main.cpp) starts the listener before
+cold validation. A compiler can read setting 102 before `Ready`, under the
+settings mutex alone. Other production requests wait for readiness or stop.
+Stock waits at `472828` before `47283F`; `467638` opens that gate.
+
+| Boundary | Original | Standalone |
+|---|---|---|
+| Admission | `47272F/47286B` count nonzero flags. `47342B/473430` dispatch directly for zero. `47348A–473520` enqueue with `0x0C` for 0/140/141 and `0x1C` otherwise. | Zero runs on its reader. Counted sessions share one ordinary worker. The main pump skips class bit `0x10` (`57BEE9`). Registration and results run on readers so a blocked worker does not need to service its own host. Tests with two workers are stress cases, not the production schedule. |
+| Claim and cancel | `473295/47329F` remove the job and unlock before `4732AA`. `4728AA/4728B4` remove the peer and unlock before `4728D0`; `47333A/473392` match and remove pending work by connection. | The registry mutex protects sessions, queue bytes and host slots. Disconnect drops unclaimed jobs before taking the store mutex for owner cleanup. A claimed job retains its session. Shutdown wakes queue, readiness and host waits and prevents further claims. Drain tests one counted client, not zero (`465D6B`). |
+| Replies and notices | `47211D/4721BE` hold registry and connection writer through the send until `4722A1/4722AF`. Notices use the same writer (`471C80–471DA7`). | Copy recipient references under the registry lock, then serialize each frame under its session writer. No index or registry lock during the send. Broadcast still visits peers serially. A notice may precede the registration acknowledgement. |
+| Snapshot | `44B29F–44B393` spans open, write and close, recursively entering at `44AC61`; 22 contends at `44E3DD`. | [Capture](../src/taddaemon/IndexWriter.cpp) copies batches under the index mutex and encodes them outside it. Settlement takes the edit gate; on contention drop the index before waiting and recheck invalidations. Keep the gate while encoding the maps, not during disk I/O. |
+| Publication | `447047/447056` and `46ACC5/46ACCC` release before forwarding notices. `46B93C/46B941` start and wait; `46C288` writes directly. | [Scheduler](../src/taddaemon/SaveScheduler.cpp) serializes joins under its control mutex, not the index. Same-bit edits survive a save. Retry the actual dirty bits, without generating a new bit-1 notice as on the `46B632/46B7D7` failure paths. Active stock worker checks at `46B9A5–46B9D6` are not a client count; local open is synchronous and the main loop does not use connected clients as a busy signal. |
+
+**Command-host lifetime.** Registration (`45A600–45A64E`) initializes the
+per-connection counter at `628EC4` only for a new host. After a successful
+handoff `45AC1A` calls `45A850`; `45A928–45A937` increments the count and
+returns the host to the pool through 100 calls, then closes it on call 101.
+This counts delivery, not validation success. [RpcServer](../src/taddaemon/RpcServer.cpp)
+marks the slot unavailable under the registry lock and sends any RPC 141
+acknowledgement before closing the socket. A busy peer can release a slot
+even without a launcher; absence of a launcher only prevents starting a host.
+
+[HostLifetime](../src/taddaemon/tests/diff_rpc.cpp) checks the boundary with
+alternating results, a stray reply and repeated registration. Two callers
+then overlap: a new host takes the second request while the first is outstanding.
+Disconnecting the first caller retires its occupied socket, not the other
+caller's slot. The test uses loopback sockets, not a live TrainzUtil process.
+
+**Long operations and cancellation.** The host lock is released at `45AB63`
+before notice 1 (`45AB7C`) and reacquired at `45ABB4`. Disconnect removes
+the slot and signals at `45A761/45A778`. Validation permits two attempts
+(`476794/47690E/4769F7`); archive install and export branch out on failure
+(`464CE8/464CFF`, `465330/465341`). Never send those operations to a standby
+after a lost reply: the first host may already have changed files. Return
+the outstanding selection for 195 or a clear success byte for 211. The
+archive request owns a snapshot, not an iterator across that wait.
+
+- [Store tests](../src/taddaemon/tests/diff_store.cpp) hold the edit gate,
+  let a different connection read, then disconnect the editor or stop the
+  server. Exactly one later read of the editor is cancelled as unclaimed;
+  the claimed rename exits without changing the row or waiting for the
+  gate to open. Background validation drops both locks for the host, checks
+  generation and row state before applying results, and needs no edit gate
+  to abandon an unanswered check. The socket tests also lose each archive
+  host with a standby registered and read the index during its wait.
+- [Archive reentry](../src/taddaemon/tests/diff_archives.cpp) covers rollback
+  on editor disconnect and reuse of a handle before an export returns.
+  [Writer](../src/taddaemon/tests/diff_writer.cpp) and
+  [scheduler](../src/taddaemon/tests/diff_scheduler.cpp) check gate handoff,
+  continuous invalidation, a second publication on close and one coalesced notice.
+- [Client](../src/trainz/RpcClient.cpp) destruction skips the final word if
+  the receiver callback is writing. [Transport](../src/common/Transport.cpp)
+  records local shutdown before interrupting I/O: a pending send can otherwise
+  report success while closing. This does not undo bytes already delivered.
+  [Transport tests](../src/common/tests/diff_transport.cpp) interrupt a read
+  and a 16 MiB send together; `diff_rpc` covers a blocked callback, reverse
+  reply order, two pending callers losing the peer and a stalled server reply.
+
+Cancellation is cooperative. A synchronous reader cannot observe peer EOF
+until its handler returns. A host wait can occupy the sole ordinary worker;
+independent read bypass applies to edit-gate contention, not every long call.
+Disconnect does not roll back an already executing filesystem or SQL operation.
+
+**RPC measurements, not frames.** Run Win32 Release
+`diff_index <tdx> <closed-sql> <capture>` alone. During counted replay the
+[probe](../src/taddaemon/tests/diff_index.cpp) repeats the first recorded
+22 against the 784,709-row read-only index with one queue worker. Time from
+before `SendRequest` through `ReadReply` on loopback; verify type, ID and
+all eight reply bytes against the capture. Discard 16 warmups per client
+per series. Pair starts use a barrier outside the timed interval. Pool both
+clients for nearest-rank percentiles. One run, no latency pass threshold.
+
+| Counted clients | Samples | p50 (µs) | p95 (µs) | p99 (µs) | Max (µs) |
+|---:|---:|---:|---:|---:|---:|
+| 1 | 1,000 | 20.60 | 27.80 | 39.60 | 64.30 |
+| 2 | 2,000 | 22.80 | 30.10 | 36.50 | 171.80 |
+
+This isolates transport and dispatch, without a mutable store, saves or
+rendering. Both original 52-response replays still match. Separately, the
+[U12 Driver measurements](#u12-driver-measurements) were checked against
+the saved RPC 23 traces and D3D9 `MsBetweenPresents`: 5,238 lookups and
+6,701 frames for stock, 8,176 and 8,258 for post-audit U12. Those historical
+runs include rating changes and saves. They are not FP5 timings or evidence
+of an FPS change.
+
 ### Class and dispatch map
 
 Read 32-bit MSVC complete object locators immediately before the address points. Walk the

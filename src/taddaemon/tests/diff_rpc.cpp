@@ -56,18 +56,21 @@ void Validation(Lab& lab, RpcServer& server)
             return server.Serve(std::move(socket));
         });
     };
-    auto a = serve(std::move(first)), b = serve(std::move(second)), c = serve(std::move(third));
+    auto a = serve(std::move(first)), b = serve(std::move(second));
     const auto request = Encode([](TStream& s) { s.WriteString("local"); s.WriteString("hash-00\\kuid 1 2"); });
     Bytes notification(4, 0);
     notification.insert(notification.end(), request.begin(), request.end());
     Frame reply;
     assert(caller.SendRequest({38, 1, request}) && caller.ReadReply(reply) && reply.payload == Bytes{0});
-    for (auto* connection : {&host, &other}) {
-        assert(connection->SendRequest({140, 2, {}}) && connection->ReadReply(reply));
+    const auto registerHost = [&](Connection& connection) {
+        assert(connection.SendRequest({140, 2, {}}) && connection.ReadReply(reply));
         assert(reply.id == 2 && reply.payload.empty());
-    }
+    };
+    registerHost(host);
     assert(caller.SendRequest({38, 3, request}) && host.ReadReply(reply));
     assert(reply.command == NoticeType && reply.id == 1 && reply.payload == notification);
+    auto c = serve(std::move(third));
+    registerHost(other);
     // A reply from a different registered host must not complete the first call.
     const Bytes failed(9, 0);
     assert(other.SendRequest({141, 4, failed}) && other.ReadReply(reply) && reply.id == 4);
@@ -97,6 +100,73 @@ void Validation(Lab& lab, RpcServer& server)
     server.Tick(63);
     assert(!other.ReadReply(reply) && caller.Disconnect());
     assert(!a.get() && !b.get() && !c.get());
+}
+
+void HostLifetime(Lab& lab)
+{
+    AssetIndex index;
+    RpcServer server(index);
+    std::jthread one([&](std::stop_token stop) { server.RunWorker(stop); });
+    std::jthread two([&](std::stop_token stop) { server.RunWorker(stop); });
+    auto connect = [&] {
+        auto [client, peer] = lab.Pair();
+        return std::pair{std::move(client), std::async(std::launch::async, &RpcServer::Serve, &server, std::move(peer))};
+    };
+    auto [first, a] = connect();
+    auto [second, b] = connect();
+    auto [host, c] = connect();
+    Frame frame;
+    auto ack = [&](Connection& peer, Frame tx) {
+        assert(peer.SendRequest(tx) && peer.ReadReply(frame));
+        assert(frame.command == ReplyType && frame.id == tx.id && frame.payload.empty());
+    };
+    auto validate = [&](Connection& caller, unsigned id) {
+        assert(caller.SendRequest({38, id, Encode([&](TStream& s) {
+            s.WriteString("local"); s.WriteString(std::to_string(id));
+        })}));
+    };
+    auto assigned = [&](Connection& peer, unsigned id) {
+        assert(peer.ReadReply(frame) && frame.command == NoticeType && frame.id == 1);
+        assert(frame.payload == Encode([&](TStream& s) {
+            s.Write32(0); s.WriteString("local"); s.WriteString(std::to_string(id));
+        }));
+    };
+    auto finish = [&](Connection& peer, Connection& caller, unsigned id) {
+        Bytes result(9, 0);
+        result.back() = uint8_t(id & 1);
+        ack(peer, {141, id, result});
+        assert(caller.ReadReply(frame) && frame.command == NoticeType && frame.id == 3);
+        assert(frame.payload == Encode([&](TStream& s) { s.Write32(id); s.Write32(0); s.Write32(0); }));
+        assert(caller.ReadReply(frame) && frame.command == ReplyType && frame.id == id);
+        assert(frame.payload == Bytes{result.back()});
+    };
+    ack(host, {140, 1, {}});
+    ack(host, {141, 2, {}});  // No pending call: must not count.
+    for (unsigned id = 1; id <= 101; ++id) {
+        validate(first, id);
+        assigned(host, id);
+        if (id == 100) ack(host, {140, 100, {}}); // Re-registration cannot reset the counter.
+        finish(host, first, id);
+    }
+    assert(c.wait_for(2s) == std::future_status::ready && !c.get());
+    assert(!host.ReadReply(frame));
+
+    auto [busy, d] = connect();
+    ack(busy, {140, 3, {}});
+    validate(first, 102);
+    assigned(busy, 102);
+    validate(second, 103);
+    // Reader-side 141 fences admission of the second job without using a worker.
+    ack(second, {141, 4, {}});
+    auto [replacement, e] = connect();
+    assert(replacement.SendRequest({140, 0, {}})); // Notice 1 may race a registration acknowledgement.
+    assigned(replacement, 103);
+    assert(first.Disconnect() && !a.get());
+    assert(d.wait_for(2s) == std::future_status::ready && !d.get());
+    // The abandoned slot is retired. Its late response cannot satisfy the surviving client.
+    assert(!busy.ReadReply(frame));
+    finish(replacement, second, 103);
+    assert(second.Disconnect() && replacement.Disconnect() && !b.get() && !e.get());
 }
 
 // Read-only stock requests, captured with both session flags on the same closed-copy baseline.
@@ -280,6 +350,27 @@ void StalledReply(Lab& lab)
     assert(serving.wait_for(2s) == std::future_status::ready && !serving.get());
 }
 
+void InterruptedCallback(Lab& lab)
+{
+    auto [socket, peer] = lab.Pair();
+    std::promise<bool> sent;
+    auto result = sent.get_future();
+    std::promise<RpcClient*> sender;
+    auto client = std::make_unique<RpcClient>(std::move(socket), [&](Frame) {
+        Frame frame{ReplyType, 0, Bytes(16 * 1024 * 1024)};
+        sent.set_value(sender.get_future().get()->SendOneWay(frame));
+    });
+    sender.set_value(client.get());
+    assert(peer.SendNotice(1, {}));
+    uint32_t type, id;
+    assert(peer.ReadReplyHeader(type, id) && type == ReplyType && !id);
+    assert(result.wait_for(0s) == std::future_status::timeout);
+    auto closing = std::async(std::launch::async, [&] { client.reset(); });
+    assert(closing.wait_for(2s) == std::future_status::ready);
+    closing.get();
+    assert(!result.get());
+}
+
 void ReplyGate(Lab& lab)
 {
     auto [socket, peer] = lab.Pair();
@@ -343,9 +434,11 @@ int main(int argc, char** argv)
     Transactions(lab, server);
     Archives(lab, server);
     Validation(lab, server);
+    HostLifetime(lab);
     Failures(lab, server);
     ShutdownRequest(lab);
     ReplyGate(lab);
+    InterruptedCallback(lab);
     StalledReply(lab);
     std::puts("RPC replay, interleaved clients, cancellation and pending replies passed");
 }

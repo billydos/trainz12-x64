@@ -4641,3 +4641,16 @@ These runs do not isolate a particular DLL or implicate the new server library.
   from incompatible schemas. Stage prebuilt SQL from closed snapshots only.
 - Restore the deadline based on the last completed temporary write. Join a
   dirty shutdown save before the final inline retry.
+
+## TADDaemon — FP5 concurrency comparison
+
+- [Retire a command host](notes/TADDaemon.md#fp5--concurrency) after its
+  101st completed request. Do not lose the last reply or reuse the socket
+  after caller cancellation. Wait for a busy host even without a launcher.
+- Release the index before waiting for a snapshot gate. Let cancelled
+  editors and background checks finish without waiting for capture to end.
+- Do not repeat archive installs or exports after losing the host reply.
+  Interrupt blocked client writes without inserting a disconnect word into a frame.
+- Compare one and two loopback clients on a recorded lookup, separately from
+  historical Driver frame times. Cover shutdown, archive reentry, writer
+  handoff and overlapping requests on isolated fixtures.

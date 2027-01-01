@@ -9,7 +9,9 @@ RpcClient::RpcClient(Connection s, std::function<void(Frame)> handler)
 
 RpcClient::~RpcClient()
 {
-    socket.Disconnect();
+    // A notification callback may be blocked in SendOneWay. Abort rather than interleave the final word.
+    std::unique_lock send(writes, std::try_to_lock);
+    if (send) socket.Disconnect();
     Shutdown();
 }
 

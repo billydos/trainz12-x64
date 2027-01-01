@@ -370,12 +370,6 @@ bool IndexSnapshot::Capture(const AssetIndex& index, std::recursive_mutex& mutex
         const auto size = index.records.size();
         if (!size || size > INT_MAX / 102) return false;
         const size_t blocks = (size + batch - 1) / batch;
-        // A stream of structural mutations can otherwise restart the scan forever.
-        // After two passes defer edits for one capture, but never stop readers.
-        if (!settle) {
-            if (!remaining) remaining = 2 * blocks + 1;
-            if (!--remaining) settle.lock();
-        }
         if (count != size) {
             records.resize(blocks);
             stale.resize(blocks);
@@ -386,12 +380,21 @@ bool IndexSnapshot::Capture(const AssetIndex& index, std::recursive_mutex& mutex
             stale[previous] = 0;
         }
         while (next < blocks && !stale[next]) ++next;
+        if (!settle) {
+            // After two passes defer edits for one capture, but never stop readers.
+            if (!remaining) remaining = 2 * blocks + 1;
+            if ((!--remaining || next == blocks) && !settle.try_lock()) {
+                // The gate owner may need the index. Recheck all invalidations after waiting.
+                lock.unlock();
+                settle.lock();
+                continue;
+            }
+        }
         if (next == blocks) {
             // All batches represent this instant. Protect the two replacement maps
             // until encoded, without holding the index lock or blocking queued reads.
             Body tail(metadata);
             if (!Metadata(tail, index)) return false;
-            if (!settle) settle.lock();
             lock.unlock();
             Body aliases(maps);
             complete = Maps(aliases, index);

@@ -190,7 +190,7 @@ void TestShutdown(Listener& listener, const char* path)
     auto client = std::async(std::launch::async, [path] { return Connect(path); });
     auto peer = listener.Accept(5000);
     auto source = client.get();
-    assert(peer && source && peer.SessionFlag() == 1);
+    assert(peer && source && peer.SessionFlag() == 1 && source.SetTimeout(5000));
     std::promise<void> reading;
     auto blocked = std::async(std::launch::async, [&] {
         Frame frame;
@@ -198,8 +198,16 @@ void TestShutdown(Listener& listener, const char* path)
         return peer.ReadRequest(frame);
     });
     reading.get_future().wait();
+    // Seeing the header proves the writer is inside the send. Leave the body unread.
+    auto writing = std::async(std::launch::async, [&] {
+        return peer.SendReply(17, std::vector<uint8_t>(16 * 1024 * 1024));
+    });
+    uint32_t type, id;
+    assert(source.ReadReplyHeader(type, id) && type == ReplyType && id == 17);
+    assert(writing.wait_for(0s) == std::future_status::timeout);
     peer.Shutdown();
     assert(blocked.wait_for(2s) == std::future_status::ready && !blocked.get());
+    assert(writing.wait_for(2s) == std::future_status::ready && !writing.get());
 }
 
 }  // namespace

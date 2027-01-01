@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <span>
@@ -50,6 +51,7 @@ private:
 
     uintptr_t socket_ = UINTPTR_MAX;
     uint32_t flag_ = 0;
+    std::atomic<bool> shutdown_{false};
 };
 
 // The original uses the same full path to UserData/assets.tdx for both IPC

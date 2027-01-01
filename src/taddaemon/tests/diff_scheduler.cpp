@@ -3,6 +3,7 @@
 
 #include <barrier>
 #include <cassert>
+#include <chrono>
 #include <cmath>
 #include <stdexcept>
 #include <thread>
@@ -172,6 +173,29 @@ void Contention()
     assert(writes == 2 && !saves.Dirty());
 }
 
+void CloseDuringCapture()
+{
+    std::barrier phase(2);
+    int writes = 0, publications = 0;
+    SaveScheduler saves([&] {
+        if (++writes == 1) {
+            phase.arrive_and_wait();
+            phase.arrive_and_wait();
+        }
+        return true;
+    }, Ok, [&] { ++publications; return true; });
+    assert(saves.MarkDirty(2, 0) && saves.Tick(6, 6));
+    phase.arrive_and_wait();
+    assert(saves.TakeChanges() == 2);
+    assert(saves.MarkDirty(2, 7) && saves.MarkDirty(0x40, 8) && saves.MarkDirty(0, 9));
+    auto closing = std::async(std::launch::async, [&] { return saves.Close(); });
+    phase.arrive_and_wait();
+    assert(closing.wait_for(std::chrono::seconds(5)) == std::future_status::ready);
+    assert(closing.get() && writes == 2 && publications == 2 && !saves.Dirty());
+    // Joining and draining two saves must not consume or duplicate the pending change notice.
+    assert(saves.TakeChanges() == 0x42 && !saves.TakeChanges());
+}
+
 void Shutdown()
 {
     const auto caller = std::this_thread::get_id();
@@ -218,5 +242,6 @@ int main()
     SilentMetadata();
     RetryGeneration();
     Contention();
+    CloseDuringCapture();
     Shutdown();
 }

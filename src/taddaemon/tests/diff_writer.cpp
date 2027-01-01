@@ -194,6 +194,34 @@ void Selection(const fs::path& root, const std::string& image)
     }
 }
 
+void GateHandoff(const fs::path& path, IndexSnapshot& snapshot, AssetIndex& index, std::recursive_mutex& mutex)
+{
+    // The editor owns the gate before capture starts but still needs the index.
+    std::promise<void> gated, capturing;
+    auto ready = gated.get_future(), started = capturing.get_future();
+    auto editor = std::async(std::launch::async, [&] {
+        std::lock_guard gate(snapshot.EditGate());
+        gated.set_value();
+        started.wait();
+        std::lock_guard lock(mutex);
+        index.records.front().word10 = index.records.back().word10 = index.tables.state = 150;
+        index.mappings.emplace(KUID{42, 17, 0}, c);
+        snapshot.Invalidate(0);
+        snapshot.Invalidate(index.records.size() - 1);
+    });
+    ready.wait();
+    auto writer = std::async(std::launch::async, [&] {
+        capturing.set_value();
+        return snapshot.Capture(index, mutex);
+    });
+    assert(editor.wait_for(std::chrono::seconds(5)) == std::future_status::ready);
+    editor.get();
+    AssetIndex read;
+    assert(writer.get() && snapshot.Write(path) && ReadIndex(path, read));
+    assert(read.records.front().word10 == 150 && read.records.back().word10 == 150);
+    assert(read.tables.state == 150 && read.mappings == index.mappings);
+}
+
 void Check(const fs::path& root)
 {
     auto index = Fixture();
@@ -274,6 +302,7 @@ void Check(const fs::path& root)
     }
     assert(capturing.get() && snapshot.Write(root / "continuous.tdx"));
     assert(ReadIndex(root / "continuous.tdx", read) && read.records.front().word10 == read.records.back().word10);
+    GateHandoff(root / "handoff.tdx", snapshot, wide, mutex);
     index.tables.sections["z"] += Tag("extra", 1, std::string("\x2a\0\0\0", 4));
     index.tables.sections["new"] = Tag("nest", 0, Tag("opaque", 89, "body"));
     assert(!WriteIndex(path, index) && ReadIndex(path, read) && !read.settings.contains({"z", "extra"}));

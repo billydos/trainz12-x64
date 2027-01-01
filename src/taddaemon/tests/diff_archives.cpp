@@ -179,6 +179,48 @@ void Replay(const fs::path& root, const fs::path& base, const fs::path& cmpa, co
     std::puts("CMPA: registration, coverage, host install, metadata, payload, restart and reimport passed");
 }
 
+void HostReentry(ArchiveTasks& tasks, AssetStore& store, unsigned handle)
+{
+    Client editor{tasks, store, 3}, other{tasks, store, 4}, writer{tasks, store, 5};
+    const auto& rows = store.Index().tables.archives;
+
+    // Disconnect while 195 is outstanding. Another editor can immediately take the restored row.
+    assert(editor.Byte(208, handle) && editor.Request(199, handle, 1, "legacy.cmpa"));
+    tasks.host = [&](unsigned conn, unsigned tx, Jet::DynamicBuffer& request, Jet::DynamicBuffer&) {
+        assert(conn == editor.connection && tx == editor.transaction);
+        assert(!other.Byte(211, handle, "blocked.cmpa"));
+        tasks.Disconnect(conn);
+        assert(rows.at(0).path == "written.cmpa" && other.Byte(208, handle));
+        assert(other.Request(197, handle, "Updated"));
+        TBuffer in(request);
+        assert(in.Read32() == 3 && in.Read32() == handle && fs::path(in.ReadString()) == store.Root() / "legacy.cmpa");
+        assert(in.Read32() == 2 && in.ReadKUID() == c && in.ReadKUID() == a && in.AtEnd());
+        return false;
+    };
+    assert(editor.Word(195, handle, 2, c, a) == 2 && editor.result.ReadKUID() == c && editor.result.ReadKUID() == a);
+    assert(!writer.Byte(208, handle) && other.Request(209, handle) && rows.at(0).label == "Updated");
+
+    // A delayed 211 completion belongs to the exported image, not a new row with the same ID.
+    tasks.host = [&](unsigned conn, unsigned tx, Jet::DynamicBuffer& request, Jet::DynamicBuffer& response) {
+        assert(conn == writer.connection && tx == writer.transaction && rows.at(0).path == "late.cmpa");
+        assert(other.Request(196, handle) && other.Word(193, "written.cmpa") == handle);
+        assert(other.Byte(208, handle) && other.Request(203, handle, c));
+        TBuffer in(request), out(response);
+        assert(in.Read32() == 2 && in.Read32() == handle);
+        const fs::path path(in.ReadString());
+        assert(path == store.Root() / "late.cmpa" && in.Read32() == 2);
+        assert(in.ReadKUID() == a && in.ReadKUID() == c && in.AtEnd());
+        File(path, 1, handle);
+        const uint8_t saved = other.Byte(210, handle, "late.cmpa");
+        return out.Write(&saved, 1) == 1;
+    };
+    assert(writer.Byte(211, handle, "late.cmpa"));
+    assert(rows.at(0).path == "written.cmpa" && !writer.Byte(208, handle) && writer.Word(205, handle) == 1);
+    tasks.Disconnect(other.connection);
+    assert(writer.Word(205, handle) == 2 && rows.at(0).path == "written.cmpa");
+    tasks.host = {};
+}
+
 unsigned Exercise(const fs::path& root, const fs::path& base)
 {
     Seed(root);
@@ -296,6 +338,7 @@ unsigned Exercise(const fs::path& root, const fs::path& base)
     assert(!one.Byte(202, handle, a) && !one.Request(195, handle, 0));
     for (unsigned cmd : {196, 208, 209, 210, 211}) assert(one.Request(cmd, handle) && one.result.AtEnd());
     for (unsigned cmd : {210, 211}) assert(one.Request(cmd, handle, "gone.cmpa") && one.result.AtEnd());
+    HostReentry(tasks, store, imported);
     assert(store.Close());
     return imported;
 }

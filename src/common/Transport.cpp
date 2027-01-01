@@ -274,7 +274,7 @@ Connection Connect(const char* assetsPath, const char* root, uint32_t flag)
 }
 
 Connection::Connection(Connection&& other) noexcept
-    : socket_(std::exchange(other.socket_, UINTPTR_MAX)), flag_(other.flag_) {}
+    : socket_(std::exchange(other.socket_, UINTPTR_MAX)), flag_(other.flag_), shutdown_(other.shutdown_.load()) {}
 
 Connection& Connection::operator=(Connection&& other) noexcept
 {
@@ -282,6 +282,7 @@ Connection& Connection::operator=(Connection&& other) noexcept
         if (*this) closesocket(socket_);
         socket_ = std::exchange(other.socket_, UINTPTR_MAX);
         flag_ = other.flag_;
+        shutdown_ = other.shutdown_.load();
     }
     return *this;
 }
@@ -298,7 +299,7 @@ bool Connection::SetTimeout(uint32_t milliseconds)
 
 void Connection::Shutdown()
 {
-    if (!*this) return;
+    if (!*this || shutdown_.exchange(true)) return;
     shutdown(socket_, SD_BOTH);
     // shutdown alone does not wake a recv already blocked on another Win32 thread.
     CancelIoEx(reinterpret_cast<HANDLE>(socket_), nullptr);
@@ -358,7 +359,7 @@ bool Connection::ReadReply(Frame& reply)
 
 bool Connection::SendFrame(uint32_t command, uint32_t id, std::span<const uint8_t> body)
 {
-    if (body.size() > MaxPayload) return false;
+    if (shutdown_ || body.size() > MaxPayload) return false;
     // One blocking send gives the entire frame one SO_SNDTIMEO budget, even on partial progress.
     uint32_t header[]{command, id, static_cast<uint32_t>(body.size())};
     WSABUF parts[]{
@@ -368,7 +369,8 @@ bool Connection::SendFrame(uint32_t command, uint32_t id, std::span<const uint8_
     DWORD sent;
     if (WSASend(socket_, parts, body.empty() ? 1 : 2, &sent, 0, nullptr, nullptr) ||
         sent != sizeof(header) + body.size()) return Fail();
-    return true;
+    // Winsock can complete a pending send normally during shutdown. Cancellation wins locally.
+    return !shutdown_;
 }
 
 bool Connection::SendRequest(const Frame& request)

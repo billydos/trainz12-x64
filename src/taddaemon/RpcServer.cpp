@@ -184,13 +184,13 @@ RpcServer::RpcServer(AssetStore& db, HostLauncher launch)
     : tasks(std::make_shared<Tasks>()), launchHost(launch), index(db.Index()), store(&db)
 {
     tasks->archives.host = [this](unsigned caller, unsigned transaction, auto& request, auto& reply) {
-        // The archive code rechecks the handle after the host returns.
+        // The request owns its snapshot. Never replay a possibly completed install or export.
         struct Relock {
             std::recursive_mutex& lock;
             ~Relock() { lock.lock(); }
         } restore{store->Mutex()};
         store->Mutex().unlock();
-        if (!HostCall(caller, request, reply)) return false;
+        if (!HostCall(caller, request, reply, 1)) return false;
         // 464D68 / 4653A6 read the log from the empty RPC output, not the host response.
         const uint32_t empty[]{transaction, 0, 0};
         return Notify(caller, 3, {reinterpret_cast<const uint8_t*>(empty), sizeof(empty)});
@@ -202,6 +202,7 @@ struct RpcServer::Session {
     uint32_t id;
     std::mutex writes;
     bool host = false, waiting = false, retired = false;
+    unsigned completed = 0;
     float idleSince = -1;
     std::atomic<bool> disconnected = false;
     std::optional<std::vector<uint8_t>> result;
@@ -237,7 +238,7 @@ std::optional<bool> RpcServer::CheckPackage(unsigned caller, const std::string& 
     Jet::DynamicBuffer data;
     TBuffer body(data);
     if (body.Write32(0) != 4 || !body.WriteString(package) || !body.WriteString(path) ||
-        !HostCall(caller, data, result)) return std::nullopt;
+        !HostCall(caller, data, result, 2)) return std::nullopt;
     TBuffer report(result);
     report.Seek(start);
     if (!HostResult(report, flags) || report.Position() + 1 != result.size) return std::nullopt;
@@ -308,7 +309,7 @@ bool RpcServer::Validate(Pending& job, Jet::DynamicBuffer& output)
     return reply.Write(&status, 1) == 1;
 }
 
-bool RpcServer::HostCall(unsigned caller, Jet::DynamicBuffer& data, Jet::DynamicBuffer& reply)
+bool RpcServer::HostCall(unsigned caller, Jet::DynamicBuffer& data, Jet::DynamicBuffer& reply, unsigned attempts)
 {
     std::unique_lock lock(mutex);
     auto active = [&] {
@@ -320,18 +321,20 @@ bool RpcServer::HostCall(unsigned caller, Jet::DynamicBuffer& data, Jet::Dynamic
             return peer->host && peer->id != caller && !peer->waiting && !peer->retired;
         });
     };
-    for (int attempt = 0; attempt < 2 && active(); ++attempt) {
+    for (unsigned attempt = 0; attempt < attempts && active(); ++attempt) {
         auto it = available();
         if (starting || it == sessions.end()) {
-            if (!launchHost) break;
             // Only the launching caller claims the newly registered host.
             if (!hostReply.wait_for(lock, std::chrono::seconds(600), [&] {
                 return !active() || (!starting && (available() != sessions.end() ||
-                    std::none_of(sessions.begin(), sessions.end(), [](const auto& peer) { return peer->waiting; })));
+                    std::none_of(sessions.begin(), sessions.end(), [&](const auto& peer) {
+                        return peer->waiting && !peer->retired && peer->id != caller;
+                    })));
             }) || !active()) break;
             it = available();
         }
         if (it == sessions.end()) {
+            if (!launchHost) break;
             // 459E70 / 45A040: let the utility connect and register while CreateProcess runs.
             starting = true;
             const bool minimized = hostMinimized;
@@ -435,7 +438,8 @@ bool RpcServer::ValidateNext()
             gate.unlock();
             lock.unlock();
             const auto passed = CheckPackage(0, package, path, result, flags);
-            std::lock(lock, gate);
+            if (passed) std::lock(lock, gate);
+            else lock.lock(); // A cancelled check only updates the scan cursor.
             if (tasks->packages.Repairing() || store->PackageGeneration() != generation) return false;
             if (!passed) {
                 validationEnd = retryBefore;
@@ -459,6 +463,7 @@ bool RpcServer::ValidateNext()
 bool RpcServer::ServeIndependentRead(const Session& editor)
 {
     std::unique_lock lock(mutex);
+    if (stop || editor.disconnected) return false;
     std::unordered_set<const Session*> blocked;
     auto it = std::find_if(pending.begin(), pending.end(), [&](const Pending& p) {
         return p.session.get() != &editor && blocked.insert(p.session.get()).second &&
@@ -484,6 +489,7 @@ void RpcServer::Process(Pending& job)
         std::fprintf(stderr, "TADServerTransaction::Process> unknown commandID=%u\n", tx.command);
         return;
     }
+    bool retireHost = false;
     const auto process = [&] {
         if (tx.command == 38 || (tx.command == 37 && store)) return Validate(job, tx.output);
         if (tx.command == 140) {
@@ -498,6 +504,8 @@ void RpcServer::Process(Pending& job)
             std::lock_guard lock(mutex);
             if (session.waiting && !session.result) {
                 session.result.emplace(std::move(body));
+                // 45A928–45A937: count completed handoffs, not registrations or idle replies.
+                if (++session.completed > 100) session.retired = retireHost = true;
                 hostReply.notify_all();
             }
             return true;
@@ -528,9 +536,10 @@ void RpcServer::Process(Pending& job)
             std::unique_lock gate(store->EditGate(), std::defer_lock);
             while (!gate.try_lock()) {
                 lock.unlock();
-                if (!tx.queued) gate.lock();
-                else while (!gate.try_lock()) {
-                    if (!ServeIndependentRead(session) && gate.try_lock_for(std::chrono::milliseconds(1))) break;
+                while (!gate.try_lock()) {
+                    if (session.disconnected) return false;
+                    if (tx.queued && ServeIndependentRead(session)) continue;
+                    if (gate.try_lock_for(std::chrono::milliseconds(1))) break;
                 }
                 gate.unlock();
                 lock.lock();
@@ -569,11 +578,16 @@ void RpcServer::Process(Pending& job)
         std::lock_guard lock(session.writes);
         if (!session.socket.SendReply(tx.id, {tx.output.data, tx.output.size})) session.socket.Shutdown();
     }
+    if (retireHost) session.socket.Shutdown();
     if (tx.command == 270) {
         // Publish after the send so the main loop cannot close the requester mid-reply.
         std::lock_guard lock(mutex);
         if (body[0]) draining = true;
-        else stop = true;
+        else {
+            stop = true;
+            work.notify_all();
+        }
+        hostReply.notify_all();
     }
 }
 
@@ -613,6 +627,7 @@ size_t RpcServer::Serve(Connection socket)
         }
         {
             std::lock_guard lock(mutex);
+            if (stop) break;
             // Bound queued memory even when many individually valid frames arrive before a worker.
             if (pending.size() >= 4096 || job.request.payload.size() > 64 * 1024 * 1024 - pendingBytes) break;
             pendingBytes += job.request.payload.size();
@@ -659,7 +674,11 @@ void RpcServer::Shutdown()
     std::lock_guard lock(mutex);
     stop = true;
     hostReply.notify_all();
-    for (auto& session : sessions) session->socket.Shutdown();
+    work.notify_all();
+    for (auto& session : sessions) {
+        session->disconnected = true;
+        session->socket.Shutdown();
+    }
 }
 
 bool RpcServer::Tick(float now, bool busy)
@@ -730,7 +749,8 @@ void RpcServer::RunWorker(std::stop_token token)
 {
     for (;;) {
         std::unique_lock lock(mutex);
-        if (!work.wait(lock, token, [&] { return !pending.empty(); }) || token.stop_requested()) return;
+        work.wait(lock, token, [&] { return stop || !pending.empty(); });
+        if (stop || token.stop_requested()) return;
         Pending job = std::move(pending.front());
         pending.pop_front();
         pendingBytes -= job.request.payload.size();
@@ -743,6 +763,7 @@ bool RpcServer::PumpMain()
 {
     // 57BEE0: skip jobs whose exclusion bits intersect the current thread mask.
     std::unique_lock lock(mutex);
+    if (stop) return false;
     const auto it = std::find_if(pending.begin(), pending.end(), [](const Pending& job) {
         return !(QueueClass(job.request.command) & 0x10);
     });
