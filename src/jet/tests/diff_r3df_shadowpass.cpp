@@ -129,14 +129,19 @@ std::vector<int> CheckCache(HMODULE dll, Fixture& f)
     return trace;
 }
 
+auto* Builtins(Fixture& f)
+{
+    return Proc<Array<VertexProgramManager::ProgramItem, 128>*>(f.render,
+        "?builtInProgramList@VertexProgramManager@Jet@@1V?$Array@UProgramItem@VertexProgramManager@Jet@@$0IA@@2@A");
+}
+
 void CheckRegistration(HMODULE dll, HMODULE retail, Fixture& f)
 {
     const auto get = Proc<Store*(__cdecl*)()>(dll, "?Get@ShadowProgramStore@Jet@@SAPAV12@XZ");
     const auto add = Proc<void(__cdecl*)()>(dll, "?Reference@ShadowProgramStore@Jet@@SAXXZ");
     const auto release = Proc<void(__cdecl*)()>(dll, "?UnReference@ShadowProgramStore@Jet@@SAXXZ");
     auto& store = *Proc<Store**>(dll, "?singleton@ShadowProgramStore@Jet@@1PAV12@A");
-    auto* all = Proc<Array<VertexProgramManager::ProgramItem, 128>*>(f.render,
-        "?builtInProgramList@VertexProgramManager@Jet@@1V?$Array@UProgramItem@VertexProgramManager@Jet@@$0IA@@2@A");
+    auto* all = Builtins(f);
     const unsigned start = all->Count();
     auto* first = get();
     Check(first && first == get() && first->GetReferenceCount() == 1, "Get lazily creates one store");
@@ -190,6 +195,14 @@ void CheckPrograms(HMODULE dll, Fixture& f, ShadowHWChunk* chunk, Store* store, 
     const int oldLimit = limit;
     limit = 59;
     Check(!fixed(store, nullptr, 0, false) && !fixed(store, nullptr, 3, true), "unknown fixed program");
+    if (local) {
+        // Retail dereferences the failed lookup. Restore the list before testing a retry.
+        auto* all = Builtins(f);
+        const auto count = all->count;
+        all->count = 0;
+        Check(!fixed(store, f.kernel, 1, false), "missing fixed program");
+        all->count = count;
+    }
     const char* keys[] = {"triangleExtrude", "triangleExtrudeCol", "quadExtrudePoint", "quadExtrudePointCol"};
     for (int i = 0; i < 4; ++i) {
         Check(names[i].Text() && !std::strcmp(names[i].Text(), keys[i]), "program name map");
@@ -219,6 +232,17 @@ void CheckPrograms(HMODULE dll, Fixture& f, ShadowHWChunk* chunk, Store* store, 
         auto* four = Register(f, manager, ":animParallel4Extrude:%MAXCONST:20");
         Check(animated(store, f.kernel, false, 4, 2) == four && animated(store, nullptr, false, 4, 2) == four,
               "four-weight program and cache hit");
+        auto* fourColor = Register(f, manager, ":animParallel4ExtrudeCol:%MAXCONST:20");
+        Check(animated(store, f.kernel, true, 4, 2) == fourColor && fourColor->GetReferenceCount() == 4,
+              "four-weight color program");
+        for (int invalid : {-1, 0, 5})
+            Check(!animated(store, f.kernel, false, invalid, 2), "reject invalid weight count");
+        Check(animated(store, nullptr, false, 2, 2) == entries[2] &&
+              animated(store, nullptr, true, 2, 2) == debug, "two-weight cache survives four weights");
+        entries[2]->ReleaseReference();
+        debug->ReleaseReference();
+        fourColor->ReleaseReference();
+        fourColor->ReleaseReference();
         four->ReleaseReference();
         four->ReleaseReference();
         four->ReleaseReference();

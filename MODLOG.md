@@ -4793,3 +4793,10 @@ These runs do not isolate a particular DLL or implicate the new server library.
   operand order. U3, U3b and U8 now fail on differing NaN payloads.
 - Verified positive and negative picks, volume output, portal and primitive
   controls, mip and LOD transitions, and direct clients. No device or game run.
+
+## Jet Functional Parity — JFP4.4 Foundation and Extension (2027-01-02)
+
+- [Playback, skinning, shadows and extension lifetimes](notes/jfp/Foundation.md):
+  added ordinary-name playback, skin and haze pairs and strengthened four paired
+  probes. D033–42 distinguish local bounds and lifetime guards from stock quirks.
+  No DLL change, codec playback, GPU shadow comparison or game run.

@@ -11,7 +11,8 @@ from jfp_inventory import BUILD, LAB, MODULES, RETAIL, digest, originals, requir
 
 SHADER_MODULES = ('RenderDirectX9_7c', 'RenderOpenGL_7c')
 PROBES = ('memory', 'scheduler', 'queue', 'slots', 'bitmap', 'texture', 'errors')
-RENDER = ('material', 'shader', 'stream', 'tex_bitmap', 'sprite', 'pick', 'volume', 'dirty')
+RENDER = ('material', 'shader', 'stream', 'tex_bitmap', 'sprite', 'pick', 'volume', 'dirty',
+          'skin', 'play', 'haze')
 
 
 def build(name, folder):
@@ -23,6 +24,7 @@ def build(name, folder):
                     '/libpath:' + str(BUILD), 'KernelStandard_7c.lib', 'Kernel_7c.lib', 'KernelResource_7c.lib',
                     'KernelResources_7c.lib', 'RenderSystem_7c.lib', 'advapi32.lib', 'user32.lib',
                     'Render2DCore_7c.lib', 'Render3DCore_7c.lib', 'Render3DFoundation_7c.lib',
+                    'Render3DExtension_7c.lib',
                     '@' + str(LAB / 'crt.rsp')], cwd=folder, check=True)
     return exe
 
@@ -42,12 +44,14 @@ def run(exe, side, base, log):
         if exe.stem == 'jfp_queue':
             with (folder / 'plugins.ini').open('ab') as stream:
                 stream.write(b'\r\n+Plugin=*:jfp:7ED69040-18B1-4727-981F-E9BC85B190CE:4C414E80-BBDA-11d4-9AD7-0001025364B8\r\n')
-        command = shutil.copyfile(exe, folder / exe.name)
+        command = [shutil.copyfile(exe, folder / exe.name)]
+        if exe.stem == 'jfp_haze' and side == 'local':
+            command.append('local')
         env = {k: os.environ[k] for k in ('SystemRoot', 'WINDIR', 'COMSPEC')}
         env.update(PATH=str(Path(env['SystemRoot']) / 'System32'), TEMP=tmp, TMP=tmp)
         out = log / f'{side}.out'
         with out.open('wb') as stdout, (log / f'{side}.err').open('wb') as stderr:
-            child = subprocess.run([command], cwd=folder, env=env, stdin=subprocess.DEVNULL, stdout=stdout,
+            child = subprocess.run(command, cwd=folder, env=env, stdin=subprocess.DEVNULL, stdout=stdout,
                                    stderr=stderr, timeout=30, creationflags=subprocess.CREATE_NO_WINDOW)
         data = out.read_bytes().splitlines(keepends=True)
         require(child.returncode == 0 and len(data) > 1 and data[-1].strip() == b'complete',

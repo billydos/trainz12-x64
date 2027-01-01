@@ -1,4 +1,5 @@
 #include "../graphics/Render3DFoundation_7c/VolumeMesh.h"
+#include "../graphics/Render3DFoundation_7c/ShadowPass.h"
 
 #include <jet/Render3DCoreCamera.h>
 #include <jet/VertexFormats.h>
@@ -80,6 +81,7 @@ struct Api {
     Calc calc = Proc<Calc>(module, "?CalcShadowVolume@ShadowVolumeGeom@Jet@@QAAXAAVVolumeMesh@2@ABVSphere@2@ABVVector3@2@2MM_N3@Z");
 
     int* count = Proc<int*>(module, "?numberVolumeMeshes@VolumeMesh@Jet@@0HA");
+    ShadowProgramStore** store = Proc<decltype(store)>(module, "?singleton@ShadowProgramStore@Jet@@1PAV12@A");
     int* numVerts = Proc<int*>(module, "?numClippedVerts@VolumeMesh@Jet@@0HA");
     int* numFaces = Proc<int*>(module, "?numClippedFaces@VolumeMesh@Jet@@0HA");
     StaticShadowArray<Vector3>* vertices = Proc<decltype(vertices)>(module, "?clippedVerts@VolumeMesh@Jet@@0V?$StaticShadowArray@VVector3@Jet@@@2@A");
@@ -278,9 +280,16 @@ void Copies(const Probe& a, const Probe& b, RenderKernel* kernel)
     CompareMesh(*first.mesh, *second.mesh);
 
     // Retail does not acquire a store or mesh reference on copy. Balance its destructor explicitly.
+    auto checkOwners = [&] {
+        for (const Api* api : {&a.api, &b.api})
+            Check(*api->count == 2 && *api->store && (*api->store)->GetReferenceCount() == 2,
+                  "only the two constructed meshes own the program store");
+    };
+    checkOwners();
     alignas(Mesh) unsigned char storage[2][sizeof(Mesh)]{};
     Mesh* left = a.api.copy(storage[0], *a.mesh);
     Mesh* right = b.api.copy(storage[1], *b.mesh);
+    checkOwners();
     Check(left->vertices.data == nullptr && right->vertices.data == nullptr && !left->faces.data && !right->faces.data,
           "copy leaves software descriptors alone");
     Check(left->faceCount == right->faceCount && left->vertexCount == right->vertexCount, "copy retains counts");
@@ -293,6 +302,7 @@ void Copies(const Probe& a, const Probe& b, RenderKernel* kernel)
     }
     a.api.destroy(left);
     b.api.destroy(right);
+    checkOwners();
 }
 
 }
@@ -318,6 +328,7 @@ int main(int argc, char** argv)
         Geometry(a, b, fixture.kernel, port);
         Copies(a, b, fixture.kernel);
     }
+    Check(!*retail.store && !*local.store, "last mesh releases the program store");
     Check(!*retail.count && !*local.count && !*retail.pool && !*local.pool && !*retail.poolSize && !*local.poolSize,
           "last mesh releases scratch vertices");
     std::printf("VolumeMesh: %u checks, 0 mismatches\n", checks);

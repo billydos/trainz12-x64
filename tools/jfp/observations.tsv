@@ -134,3 +134,19 @@ R3D.pick	concrete primitives	Paired two RenderSystem builds	ABI	diff_r3d_primiti
 R3D.lod	hysteresis and projection	Ordinary names supplied projection scale	differential	-	Mip rounding and ObjectLOD consumer	4 then 5 below and at 9, stateful pop threshold	Mips matched, 0110320, projected 2231320	PASS	JFP4.3	notes/Render3DCore.md#jfp43 jfp_volume	-
 R3D.shape	particle hierarchy	Paired scene calls	differential	diff_r3d_u9a	Attachment, reference frames and bounds	Paired state and calls	Matched 2000 rounds; no screen pixels	PASS	JFP4.3	notes/Render3DCore.md#jfp43	-
 R3D.portal	private factory and warp	Paired and ordinary local	differential	diff_r3d_u9b_rem	Factory closure and transforms	Matched paired traces and independent startup	2107 paired and 22 standalone checks	PASS	JFP4.3	notes/Render3DCore.md#jfp43	-
+RF.play	KIN timing and events	Ordinary names	differential	-	Zero rate and eleven poses	BadTiming, seek and detach	5 at 40, events 3 10 3 9 11, unlocked on next update	PASS	JFP4.4	notes/jfp/Foundation.md jfp_play	-
+RF.skin	two weighted bones	Ordinary names	independence	-	Mutate, repeat and clone	21 cached, 22 refresh, zero uncached	Shared X 4 4 8 8 10 4, clone retains weights	PASS	JFP4.4	notes/jfp/Foundation.md jfp_skin	-
+RF.shadow	shadow target	Paired NullRender	differential	diff_r3df_shadowscene	Caster, blob and visibility cache	Matched draw records	157 checks, 1514 bytes; not pixels	PASS	JFP4.4	notes/jfp/Foundation.md	-
+RF.shadow	four weights	Local only	differential	diff_r3df_shadowpass	Two rows and both colors	No alias, invalid rejected	Independent programs, rejected -1 0 5	PARTIAL	JFP4.4	notes/jfp/Foundation.md	D034
+RF.shadow	fixed refusal	Local only	differential	diff_r3df_shadowpass	Empty built-in list	Null then successful retry	Matched; hardware constructor not tested	PARTIAL	JFP4.4	notes/jfp/Foundation.md	D035
+RF.shadow	flush	Paired NullRender	static	diff_r3df_shadowpass	Release at final teardown	No second use	Fixed fields not cleared; no unsafe repeat	PARTIAL	JFP4.4	notes/jfp/Foundation.md	D041
+RF.copy	store references	Paired NullRender	differential	diff_r3df_volume	Before, after copy and compensated destruction	Two real owners	2 throughout then singleton cleared	PASS	JFP4.4	notes/jfp/Foundation.md	D039
+RF.movie	player lock	Local only	differential	diff_r3df_movie	Four tiles	1 to 5 to 1 references	Matched; codec not invoked	PARTIAL	JFP4.4	notes/jfp/Foundation.md	D036
+RF.uv	UV overrun	Local only	differential	diff_r3df_geometryconfig	Last id 4 or 7 for four pairs	No mesh	No vertices or chunks	PARTIAL	JFP4.4	notes/jfp/Foundation.md	D037
+RF.uv	populated copy	Win32	static	-	Owned blocks	Shared	No independent destruction exercised	PARTIAL	JFP4.4	notes/jfp/Foundation.md	D042
+RE.fly	negative indices	Local only	differential	diff_r3de_fly	Current and invalid	Single live update, invalid ignored	Both paths retained	PARTIAL	JFP4.4	notes/jfp/Foundation.md	D033
+RE.fly	shallow copies	Paired NullRender	differential	diff_r3de_fly	Pointer identity	Separate arrays, same paths	Copy and assignment matched	PASS	JFP4.4	notes/jfp/Foundation.md	D040
+RE.haze	empty track	Guarded retail helper and local public	differential	-	Initialized output	91 -92 preserved	Matched, positive control 6 4	PARTIAL	JFP4.4	notes/jfp/Foundation.md jfp_haze	D038
+RE.haze	keys and detach	Ordinary names	independence	-	Duplicates, wrap and texture release	Detached scroll stops, no owner leak	2.5 and zero final delta	PASS	JFP4.4	notes/jfp/Foundation.md jfp_haze	-
+RE.decal	geometry	Paired two dependency orders	differential	diff_r3de_decals	Geometry bytes	Exact	876 bytes matched	PASS	JFP4.4	notes/jfp/Foundation.md	-
+RE.haze	Elevated	Not launched	game	-	Module loaded	Actual calls	No game evidence	UNTESTED	JFP4.4	notes/jfp/Foundation.md	-

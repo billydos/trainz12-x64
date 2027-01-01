@@ -51,7 +51,7 @@ struct Object {
     }
 };
 
-void BuildScene(ConfigData& data, bool invalid, bool badFace)
+void BuildScene(ConfigData& data, bool invalid, bool badFace, int lastUV = 2)
 {
     ConfigData& scene = data(PString("Scenes"))(PString("Scene"));
     scene(PString("Units"))(PString("Meters")) << 0.5f;
@@ -128,6 +128,7 @@ void BuildScene(ConfigData& data, bool invalid, bool badFace)
     faces(PString("Position")).SetIntArray(indices, 12);
     faces(PString("Material")).SetIntArray(ids, 4);
     faces(PString("Diffuse")).SetIntArray(indices, 12);
+    if (!badFace) indices[11] = lastUV;
     faces(PString("Texture")).SetIntArray(indices, 12);
     faces(PString("FaceNormal")).SetFloatArray(normals, 12);
     ConfigData& influence = mesh(PString("Influences"))(PString("Influence"));
@@ -221,6 +222,14 @@ int main(int argc, char** argv)
             continue;
         }
         Compare(*a.config, *b.config, expected);
+    }
+    // Retail compares against eight floats, then reads an eight-byte pair at that index.
+    for (int index : {4, 7}) {
+        ConfigData data;
+        BuildScene(data, false, false, index);
+        Object b(local);
+        Check(!b.Load(data, false) && !b.config->GetMaxVertices() && !b.config->GetNumChunks(),
+              "invalid UV pair rolls back entire mesh");
     }
     std::printf("GeometryConfigData: %u checks, 0 mismatches\n", checks);
 }

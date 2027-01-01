@@ -294,6 +294,16 @@ struct Flight {
             const auto prior = current;
             setSpeed(self, 3.0f, -1);
             Check(current == 3.0f && speed(self, -1) == current, "current path and live speed");
+            const auto index = self->current;
+            const float first = speed(self, 0), second = speed(self, 1);
+            for (int invalid : {-2, INT_MIN, 2}) {
+                setSpeed(self, 9.0f, invalid);
+                self->current = invalid;
+                setSpeed(self, 8.0f, -1);
+                self->current = index;
+                Check(speed(self, 0) == first && speed(self, 1) == second && speed(self, -1) == 3.0f,
+                      "invalid explicit and current indices preserve both paths and live speed");
+            }
             current = prior;
             self->speed = saved;
         }

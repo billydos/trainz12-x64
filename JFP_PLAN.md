@@ -2,7 +2,7 @@
 
 **Decision to make:** can the reconstructed Win32 Jet serve as the behavioral reference for the next steps in [PORT_PLAN](PORT_PLAN.md)? Replacing the exports is not sufficient. Do not start the TNI reconstruction or qualify an x64 port on this evidence before JFP6. The [runbook](notes/JFP.md) owns commands and measurements; [MODLOG](MODLOG.md) records changes.
 
-**Position:** JFP0–3 surveys and the [JFP3 exit replay](notes/JFP.md#jfp3-fix) recorded. [JFP4.1](notes/jfp/RenderSystem.md), [JFP4.2](notes/JFP.md#jfp42--render2dcore) and [JFP4.3](notes/Render3DCore.md#jfp43) completed their scoped controls. **Next: JFP4.4**, Foundation and Extension. See the [register](tools/jfp/differences.tsv) and [observations](tools/jfp/observations.tsv). No game or hardware sign-off follows from a NullRender match.
+**Position:** JFP0–3 and [JFP3 exit replay](notes/JFP.md#jfp3-fix) recorded. JFP4.1–[4.4](notes/jfp/Foundation.md) scoped controls complete; next JFP4.5. See the [register](tools/jfp/differences.tsv) and [observations](tools/jfp/observations.tsv). No game or hardware sign-off follows from a NullRender match.
 
 ## Scope and evidence
 
@@ -51,9 +51,9 @@ Use the existing probes first. At each row require a positive and a rejection wi
 | Order | Contracts and discriminating cases |
 | --- | --- |
 | 4.1 [RenderSystem](notes/jfp/RenderSystem.md) | `diff_rs_u6`, `u6d`, `u9`, `u11 . live`, `u13`. Separate mirrors and retail factory slots from standalone execution. Exercise material and shader state, compressed cube, streaming, cancellation, rebind, modifiers and teardown. Check null bitmap consumers. |
-| 4.2 Render2DCore | `diff_r2d`: beyond rejection, load a valid `.sprite.txt` through file and texture factories. Check UVs, draw, Canvas selection, clipping and release. |
-| 4.3 Render3DCore | `diff_r3d_u5b_final`, `u7`, `u8`, `u10`, `primitiveabi`, standalone `u9b_rem`/`u11`. Require successful pick/intersection and misses, zero-near guard, volume writes, portals, LOD transitions, x87 branch and bone state. |
-| 4.4 Foundation and Extension | `diff_r3df_bone`, `mesh`, `shadow`, `movie`, `diff_r3de_*`, `graphics_plugins`. Real skinned scenes, LOD, animation, frame-zero cache, copy lifetime, shadow targets, codec boundary, haze and decal lifecycle. Track FlyThrough and empty-track bounds. Extension not loaded on Elevated is not a pass. |
+| 4.2 [Render2DCore](notes/JFP.md#jfp42--render2dcore) | `diff_r2d`: beyond rejection, load a valid `.sprite.txt` through file and texture factories. Check UVs, draw, Canvas selection, clipping and release. |
+| 4.3 [Render3DCore](notes/Render3DCore.md#jfp43) | `diff_r3d_u5b_final`, `u7`, `u8`, `u10`, `primitiveabi`, standalone `u9b_rem`/`u11`. Require successful pick/intersection and misses, zero-near guard, volume writes, portals, LOD transitions, x87 branch and bone state. |
+| 4.4 [Foundation and Extension](notes/jfp/Foundation.md) | `diff_r3df_bone`, `mesh`, `shadow`, `movie`, `diff_r3de_*`, `graphics_plugins`. Real skinned scenes, LOD, animation, frame-zero cache, copy lifetime, shadow targets, codec boundary, haze and decal lifecycle. Track FlyThrough and empty-track bounds. Extension not loaded on Elevated is not a pass. |
 | 4.5 DirectX9 and OpenGL | `diff_rdx9_*`, `rdx9_texture_smoke`, `rogl_texture_smoke`, settings pairs, WGL and Driver. Compare reset/loss, modes, fullscreen, effective MSAA/stencil, shared contexts, PBuffer, offscreen restoration, distant lighting and image settings. Record capability skips. |
 | 4.6 WaterSystem | `diff_ws_u7`, `u8a`, `u9`, [draw recorder](notes/jfp/WaterABI.md) and 40-frame flash case. Verify real Bump submission, lights, camera, unmasked Bump/Ocean constants and resulting frames. Keep indeterminate retail values distinct from zero. |
 | 4.7 Input | `diff_is_*`, `diff_iw32`, live DirectInput. Parse real bindings through File and ConfigParser. Observe observer removal, repeat/update order, focus, capture, acquisition/loss, axes, POV and effect lifetime. Separate recording-device evidence from physical hardware. No input to unverified windows. |

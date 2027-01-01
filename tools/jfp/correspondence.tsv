@@ -136,3 +136,18 @@ RS.stream	RenderSystem	0x46a10	virtual	direct	TextureObject.cpp:229 TextureRes::
 RS.null.format	RenderSystem	0x1dec0	virtual	folded	DisplayTexture.cpp:629 DisplayTextureNull::GetJetFormat	ChangeMipCount format source	high	local	Zero result
 RS.null.format	RenderSystem	0x20030	export	direct	DisplayTexture.cpp:391 DisplayTextureNull::CheckFormat	Conversion check	high	local	2005a null link check
 RS.null.format	RenderSystem	0x1f8c0	virtual	direct	DisplayTexture.cpp:328 DisplayTextureNull::Create	ChangeMipCount replacement	high	local	1f9e8..1f9eb unchecked link
+RF.play	Render3DFoundation	0x3230	virtual	direct	AnimationCoreTiming.cpp:Update	Skeleton update	high	local	3400 frame, 3790 bone
+RF.play	Render3DFoundation	0xc3e0	export	direct	Animator.cpp:Remove	Next skeleton update	high	local	28c0 releases instance
+RF.skin	Render3DFoundation	0x19610	export	direct	InfluenceMesh.cpp:UpdateInfluences	Two bones	high	local	18630 software, 19320 instance
+RF.shadow	Render3DFoundation	0x248c0	export	direct	ShadowPass.cpp:GetAnimatedProgram	ShadowHWChunk	high	local	248f0 indexes 6 + 2 * weights + color
+RF.shadow	Render3DFoundation	0x24770	export	direct	ShadowPass.cpp:GetNonAnimatedProgram	VolumeMesh	high	local	2486d clear then 24875 dereference
+RF.shadow	Render3DFoundation	0x24650	export	direct	ShadowPass.cpp:FlushProgramStore	Store teardown	high	local	Fixed and ring release
+RF.shadow	Render3DFoundation	0x22970	virtual	direct	ShadowPassCache.cpp:End	ShadowCache	medium	local	Target and pass order
+RF.copy	Render3DFoundation	0x24f60	export	direct	VolumeMesh.cpp:VolumeMesh	Copy into zeroed storage	high	local	Two index copies; no counter increments
+RF.movie	Render3DFoundation	0x1c420	export	direct	MoviePlaybackCanvas.cpp:Open	External MoviePlayer	high	local	1c53f to 1c58d without retention
+RF.uv	Render3DFoundation	0xe600	virtual	direct	GeometryConfigData.cpp:LoadGeometry	LoadConfigData	high	local	108da..10974 count at +214 vs stride 8
+RF.uv	Render3DFoundation	0x6bd0	export	direct	GeometryConfigData.cpp:GeometryConfigData	Geometry copy	high	local	Shared owned blocks
+RE.fly	Render3DExtension	0x3980	export	direct	FlyThrough.cpp:SetSpeed	Current path	high	local	39a9 paths[-1]
+RE.fly	Render3DExtension	0x36d0	export	direct	FlyThrough.cpp:FlyThrough	Path copy	high	local	3db0 destroys shared paths
+RE.haze	Render3DExtension	0x6b70	private	inline	HazeCache.cpp:170 SetScaleTime	SetOffsetScaling and SetScaleTime	high	local	6bcc to 6cf5 skips output
+RE.decal	Render3DExtension	0x1380	export	direct	Decal.cpp:Decal	Geometry lifecycle	medium	local	14f0 destructor
