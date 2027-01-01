@@ -290,6 +290,7 @@ static void MakeList(std::vector<Node>& nodes, RectList& list, int n)
 
 using CanvasCtor = void*(__fastcall*)(void*, void*, void* group, const PString* name, int priority, bool flag);
 using CanvasCreate = void(__cdecl*)(void*, const Size*, const Rect*);
+using CanvasActive = void(__cdecl*)(void*, const RectList*);
 using CanvasUpdate = void(__cdecl*)(void*, const RectList*, const RectList*, unsigned long*, int);
 using Void0 = void(__cdecl*)(void*);
 using VoidII = void(__cdecl*)(void*, int, int);
@@ -313,6 +314,33 @@ static void TestCanvas(int cases)
     std::vector<unsigned long> pixels(1200 * 900);
     pixelBase = reinterpret_cast<const unsigned char*>(pixels.data());
     for (int c = 0; c < cases; ++c) {
+        // Pin the exact clipping threshold without changing the random scenarios.
+        if (c == 0) {
+            const Pair<CanvasActive> select("?FindActiveList@Canvas@Jet@@IAAXABVRectList@2@@Z");
+            const Size size{32, 32};
+            const Rect area{0, 0, 24, 20}, clipped{0, 18, 5, 2};
+            Node nodes[17]{};
+            for (int i = 0; i < 17; ++i) {
+                nodes[i].r = {-1, 18, 6, 6};
+                if (i) nodes[i].link = &nodes[i - 1].link;
+            }
+            for (int side = 0; side < 2; ++side) {
+                alignas(8) unsigned char canvas[kCanvasSize]{};
+                ctor[side](canvas, nullptr, groupMem, &name, 5, true);
+                *reinterpret_cast<void**>(canvas + 0x18) = kernelMem;
+                create[side](canvas, &size, &area);
+                for (int n : {16, 17}) {
+                    RectList active{nodes + n - 1};
+                    select[side](canvas, &active);
+                    const int count = *reinterpret_cast<const int*>(canvas + 0x23c8);
+                    Check(count == (n == 16 ? 16 : 1), "Canvas clip count", n);
+                    const auto* first = reinterpret_cast<const Rect*>(canvas + 0xc8);
+                    Check(!std::memcmp(first, n == 16 ? &clipped : &area, sizeof area), "Canvas clip bounds", n);
+                }
+                destroy[side](canvas);
+            }
+            callLog.clear();
+        }
         static unsigned char obj[2][kCanvasSize];
         for (int side = 0; side < 2; ++side) {
             std::memset(obj[side], 0xcd, kCanvasSize);
@@ -647,32 +675,35 @@ static PString* __cdecl DbGetFileName(void*, PString* r, const PString*)
     return r;
 }
 
-static void WriteSpriteFile(const char* path)
+static void WriteSpriteFile(const char* path, int scenario)
 {
     static const char* textures[] = {"tex.tga", "sub/tex.tga", "/abs/tex.tga", "\\abs\\tex.tga", ""};
     static const char* functions[] = {"always", "never", "less", "lessequal", "greater", "notequal", "bogus"};
     static const char* factors[] = {"one", "zero", "srcalpha", "invsrcalpha", "srccolor", "destalpha", "bogus"};
     FILE* f = std::fopen(path, "wb");
-    if (Pick(0, 15) == 0) {
-        std::fprintf(f, "Other\n{\n  Texture \"x.tga\"\n}\n");
+    if (!f) std::exit(2);
+    std::fprintf(f, "version 1.00\r\n");
+    if (scenario == 1 || (scenario > 1 && Pick(0, 15) == 0)) {
+        std::fprintf(f, "Other\n{\n  Texture = \"x.tga\";\n}\n");
         std::fclose(f);
         return;
     }
     std::fprintf(f, "Sprite\n{\n");
-    if (Pick(0, 9)) std::fprintf(f, "  Texture \"%s\"\n", textures[Pick(0, 4)]);
-    if (Pick(0, 1)) std::fprintf(f, "  UV %.3f,%.3f,%.3f,%.3f\n", FPick(0, 1), FPick(0, 1), FPick(0, 1), FPick(0, 1));
-    if (Pick(0, 1)) std::fprintf(f, "  UVI %d,%d,%d,%d\n", Pick(-1, 30), Pick(-1, 30), Pick(1, 60), Pick(1, 60));
-    if (Pick(0, 1)) std::fprintf(f, "  Color %.3f,%.3f,%.3f,%.3f\n", FPick(0, 1), FPick(0, 1), FPick(0, 1), FPick(0, 1));
-    if (Pick(0, 1)) std::fprintf(f, "  Size %.3f,%.3f\n", FPick(0, 2), FPick(0, 2));
-    if (Pick(0, 1)) std::fprintf(f, "  Position %.3f,%.3f,%.3f\n", FPick(-1, 1), FPick(-1, 1), FPick(-1, 1));
-    if (Pick(0, 1)) std::fprintf(f, "  Rotation %.3f\n", FPick(-3, 3));
-    if (Pick(0, 1)) std::fprintf(f, "  Scale %.3f\n", FPick(0, 3));
-    if (Pick(0, 1)) std::fprintf(f, "  AlphaBlendMode %d\n", Pick(0, 1));
-    if (Pick(0, 1)) std::fprintf(f, "  AlphaTestMode %d\n", Pick(0, 1));
-    if (Pick(0, 1)) std::fprintf(f, "  AlphaTestFunction \"%s\"\n", functions[Pick(0, 6)]);
-    if (Pick(0, 1)) std::fprintf(f, "  AlphaRef %.3f\n", FPick(0, 1));
-    if (Pick(0, 1)) std::fprintf(f, "  SrcFactor \"%s\"\n", factors[Pick(0, 6)]);
-    if (Pick(0, 1)) std::fprintf(f, "  DstFactor \"%s\"\n", factors[Pick(0, 6)]);
+    if (!scenario) std::fprintf(f, "  Texture = \"tex.tga\";\n");
+    else if (Pick(0, 9)) std::fprintf(f, "  Texture = \"%s\";\n", textures[Pick(0, 4)]);
+    if (Pick(0, 1)) std::fprintf(f, "  UV = %.3f,%.3f,%.3f,%.3f;\n", FPick(0, 1), FPick(0, 1), FPick(0, 1), FPick(0, 1));
+    if (Pick(0, 1)) std::fprintf(f, "  UVI = %d,%d,%d,%d;\n", Pick(-1, 30), Pick(-1, 30), Pick(1, 60), Pick(1, 60));
+    if (Pick(0, 1)) std::fprintf(f, "  Color = %.3f,%.3f,%.3f,%.3f;\n", FPick(0, 1), FPick(0, 1), FPick(0, 1), FPick(0, 1));
+    if (Pick(0, 1)) std::fprintf(f, "  Size = %.3f,%.3f;\n", FPick(0, 2), FPick(0, 2));
+    if (Pick(0, 1)) std::fprintf(f, "  Position = %.3f,%.3f,%.3f;\n", FPick(-1, 1), FPick(-1, 1), FPick(-1, 1));
+    if (Pick(0, 1)) std::fprintf(f, "  Rotation = %.3f;\n", FPick(-3, 3));
+    if (Pick(0, 1)) std::fprintf(f, "  Scale = %.3f;\n", FPick(0, 3));
+    if (Pick(0, 1)) std::fprintf(f, "  AlphaBlendMode = %d;\n", Pick(0, 1));
+    if (Pick(0, 1)) std::fprintf(f, "  AlphaTestMode = %d;\n", Pick(0, 1));
+    if (Pick(0, 1)) std::fprintf(f, "  AlphaTestFunction = \"%s\";\n", functions[Pick(0, 6)]);
+    if (Pick(0, 1)) std::fprintf(f, "  AlphaRef = %.3f;\n", FPick(0, 1));
+    if (Pick(0, 1)) std::fprintf(f, "  SrcFactor = \"%s\";\n", factors[Pick(0, 6)]);
+    if (Pick(0, 1)) std::fprintf(f, "  DstFactor = \"%s\";\n", factors[Pick(0, 6)]);
     std::fprintf(f, "}\n");
     std::fclose(f);
 }
@@ -702,8 +733,8 @@ static void TestSpriteResource(int cases)
     int loaded = 0;
     using LoadTxt = int*(__cdecl*)(void*, int*, const char*);
     using LoadBin = int*(__cdecl*)(void*, int*, const char*);
-    for (int c = 0; c < cases; ++c) {
-        WriteSpriteFile(spritePath.c_str());
+    for (int c = 0; c < cases + 2; ++c) {
+        WriteSpriteFile(spritePath.c_str(), c);
         alignas(8) unsigned char obj[2][0xc8];
         int result[2], binary[2];
         for (int s = 0; s < 2; ++s) {
@@ -722,6 +753,7 @@ static void TestSpriteResource(int cases)
             reinterpret_cast<LoadBin>(vt[s][10])(obj[s], &binary[s], "x");
         }
         loaded += result[0] == 0;
+        if (c < 2) Check(result[0] == c, "SpriteResource control", c);
         Check(result[0] == result[1] && binary[0] == binary[1], "SpriteResource load result", c);
         Check(std::memcmp(obj[0] + 0x60, obj[1] + 0x60, 0x50) == 0 && std::memcmp(obj[0] + 0xb4, obj[1] + 0xb4, 0x14) == 0,
               "SpriteResource attributes", c);
@@ -732,9 +764,7 @@ static void TestSpriteResource(int cases)
         Check(reinterpret_cast<CalcSize>(vt[0][15])(obj[0]) == reinterpret_cast<CalcSize>(vt[1][15])(obj[1]),
               "SpriteResource CalculateSize", c);
     }
-    std::printf("SpriteResource: %d files, %d loaded\n", cases, loaded);
-    // Outside the game ConfigParser cannot read files (it opens them, but MemoryFile::Open fails: result 3, also for
-    // the game's own driverdefaults.txt), so both modules return 1 here and only the failure path is compared.
+    std::printf("SpriteResource: %d files (including two controls), %d loaded\n", cases + 2, loaded);
     DeleteFileA(spritePath.c_str());
 }
 
