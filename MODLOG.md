@@ -4566,3 +4566,13 @@ These runs do not isolate a particular DLL or implicate the new server library.
   Manager and an Elevated Railroad drive without saving the session. Both
   processes exited zero after two database rotations. This does not resolve
   the intermittent stock TNI shutdown fault.
+
+## TADDaemon — FP0 functional parity inventory
+
+- [FP0](notes/TADDaemon.md#fp0--functional-parity-inventory) reproduced the
+  original 61388 map without the U0 seed file. Recovered startup and exit
+  registrations, address-taken candidates and a separate runtime dispatch listing.
+  All 148 RPC registrations and 1,261 virtual slots agree with U0.
+- The [parity plan](PORT_PLAN.md#taddaemon-functional-parity) now tracks 5,691
+  candidate entries. 489 bodies have warnings; three have instruction flows
+  instead of C. No change to the standalone daemon or the Win32 replacement count.

@@ -44,8 +44,9 @@ handlers now have bodies. The old 13,599 non-thunk entries retained their sizes.
 | Remaining application, shared code and unclassified helpers | 4,987 | 1,209,768 |
 | **All non-thunks** | **13,648** | **1,650,767** |
 
-The bands are triage, not source ownership. The SQLite block has ten distinct targets of
-incoming resolved calls from outside the block. The version getters at `4EE6B0/C0/D0` return
+The bands are triage, not source ownership. The SQLite block has **11** targets of
+incoming resolved calls from outside: ten bodies plus the `528D90` open_v2 thunk to
+`5289A0` (20 call sites, 17 pairs, ten callers). The version getters at `4EE6B0/C0/D0` return
 3.7.10, the matching source ID and 3007010. `4E27F0` indexes `TEMP_STORE=1`, `THREADSAFE=1`;
 this is not a complete compiler command. The CRT area includes `__alloca_probe`, arithmetic,
 exception helpers, startup and imports, not a second application. Keep `CXSQLiteDatabase`
@@ -56,6 +57,88 @@ The expanded graph has 31,200 call rows, 14,155 external-call rows and 13 tail r
 21,251 distinct ordered pairs ending at local non-thunk bodies. These are resolved static
 references, not observed traffic or all possible virtual targets. In particular a callback
 pointer is not a direct call edge. The original IAT-only census counts a different subset.
+
+### FP0 — functional parity inventory
+
+The [parity plan](../PORT_PLAN.md#taddaemon-functional-parity) starts with the stock
+image, not the patched lab EXE. This is a static work list, **not** a count of features
+implemented in C++. The clean import and the expanded U0 project agreed on every entry,
+size, thunk flag, registration, slot and resolved call row. All 13,948 U0 entries retain
+their sizes. The clean project is authoritative for types; do not overlay earlier drafts.
+
+| FP0 group (exclusive, thunks first) | Entries |
+|---|---:|
+| Thunks | 305 |
+| Exception handlers | 7,557 |
+| SQLite band, including the three getters | 1,074 |
+| CRT/compiler band | 39 |
+| Application, shared and unclassified candidates | 5,691 |
+| Total | 14,666 |
+
+- `542D07/542D3C` pass `[5CB584,5CB590)` and `[5CABEC,5CB580)` to CRT startup.
+  Of 614 non-null targets, 611 were absent in U0. The 640 direct `_atexit` registrations
+  at `5425E7` identify 614 targets, 14 new. Roles can overlap; initialization and cleanup
+  wrappers are not necessarily daemon logic. `568060–56806D` calls a table indexed with
+  a 12-byte stride. Aligned MOV/PUSH code addresses are **candidates**, not call edges.
+- `430043–4303EC` populates a runtime jump table used at `430413/430429/43043F`.
+  The 117 stores select 114 distinct destinations, not 114 functions. Keep the separate
+  `dispatch.asm` and `roots.tsv` alongside the ordinary function graph. A `jump-call`
+  is a Ghidra call flow from that listing, not a proven C++ call. Computed targets,
+  EH continuations and unreferenced code are not exhaustively recovered. In SQLite,
+  `5194A7` branches to `5194AD` with EDI saved by `5194A0`: retain the raw split,
+  not two independent APIs. Compiler helpers also occur outside the CRT band.
+- 220 working names, 170 explicit prototypes. RTTI at `62320C` and the call at
+  `4677DF` support bool cdecl handlers with three references, modeled as pointers.
+  `47316E` copies **two IDs** into the parameter, not a connection pointer. The
+  `0x44` transaction holds two `0x18` dynamic buffers. The `0x1018` TBuffer cache
+  starts at `+0C`. Do not infer the custom register arguments of `471BE0/471C10`
+  from a standard thiscall prototype. Command and field labels are descriptive.
+- All 4,987 U0 candidates plus 704 additions were requested. **5,199** bodies had
+  no reported warning, **489** had warnings and **three** failed. All 148 handlers
+  yielded C; inspect IDs 30, 32, 100, 122, 195 and 211 against instructions. Include
+  the log-only read diagnostic for `41F940` at `03020100`. No warning is not proof
+  of a complete control-flow graph.
+
+| No structured C | Diagnostic | `failed-flow.tsv` instructions |
+|---|---|---:|
+| `4A29A0` (called by repair slot 5 at `475C9B`) | Block structure did not collapse | 1,584 |
+| `4A4E50` | Block structure did not collapse | 58 |
+| `583BF0` | Memory range exceeded address space | 519 |
+
+#### Repeat FP0
+
+Use Ghidra 12.2 with default PE analysis, an empty project directory **outside**
+hidden paths and a fresh ignored export directory. From the repository root in
+`cmd.exe`, set `HEADLESS` to `analyzeHeadless.bat` and `STOCK` to the unmodified
+`TADDaemon.exe` above. No previous project, seed file or U0 export is needed.
+Stop on script errors even if headless returns zero.
+
+```bat
+set "P=%CD%\build32-tad-fp0-clean"
+set "D=%CD%\.scratch\tad-fp0\proof"
+set "S=%CD%\.scratch\tad-fp0\scripts"
+mkdir "%P%" "%D%" "%S%"
+for %f in (TadInventory ExportFunctionStats DumpAllAsm DecompileAll) do copy /y ghidra_scripts\%f.java "%S%\"
+copy /y notes\ghidra\ClassGraph.java "%S%\"
+call "%HEADLESS%" "%P%" FP0 -import "%STOCK%"
+call "%HEADLESS%" "%P%" FP0 -process TADDaemon.exe -noanalysis -scriptPath "%S%" ^
+  -postScript TadInventory.java "%CD%\src\common\Commands.h" "%D%" ^
+  -postScript ExportFunctionStats.java "%D%" -postScript ClassGraph.java "%D%" ^
+  -postScript DumpAllAsm.java "%D%\tad_asm.txt"
+call "%HEADLESS%" "%P%" FP0 -process TADDaemon.exe -noanalysis -readOnly -scriptPath "%S%" ^
+  -postScript DecompileAll.java "%D%" "%D%\candidates.txt" > "%D%\decomp.log" 2>&1
+python -I tools\tad_inventory.py "%D%" "%D%\decomp.log"
+```
+
+[TadInventory](../ghidra_scripts/TadInventory.java) checks the original SHA-256,
+image base, pointer size and [commands](../src/common/Commands.h). The
+[join](../tools/tad_inventory.py) validates map and registration fingerprints,
+joins diagnostics to VAs and writes `inventory.jsonl`. `asm_line` and `c_line` are
+one-based headers in `tad_asm.txt` and `TADDaemon.exe.c`. `callees` are distinct
+kind/target pairs; retain `calls.tsv` for multiplicity, `roots.tsv` for sites and
+`slots.tsv` for secondary tables. Optional `--shared` takes U0 `SharedCode/triple.tsv`
+as comparison hints only. Keep all generated data local. FP1 starts with these VAs,
+including failed and warning-bearing bodies, not just the clean subset.
 
 ### Class and dispatch map
 

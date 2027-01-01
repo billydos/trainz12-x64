@@ -8,7 +8,7 @@ Content Manager as a client. Rebuilding Content Manager itself is out of scope.
 | Component | Win32 (build 61388) | x64 |
 |---|---|---|
 | Jet | 19 main modules replaced; see [test limits](#status-2026-12-31) | Kernel tested in isolation; full engine pending |
-| [TADDaemon](notes/TADDaemon.md) | Standalone offline service through U13 | [Storage tests](notes/TADDaemon.md#u12-compatibility-and-recovery) only |
+| [TADDaemon](notes/TADDaemon.md) | Standalone offline service through U13; [functional parity](#taddaemon-functional-parity) tracked separately | [Storage tests](notes/TADDaemon.md#u12-compatibility-and-recovery) only |
 | [TrainzNativeInterface](#11-rebuild-trainznativeinterface) | Next replacement; shutdown patch is a test control | Plugin bridge planned |
 | `trainz.exe` | [RPC client](src/trainz/RpcClient.cpp) tested separately; the game still uses its own client | Game port pending |
 | Content Manager | Original 32-bit client | Keep the Win32 client and test it against the x64 daemon |
@@ -423,6 +423,31 @@ Do not change the v50 file format or the recovery contract for this experiment.
    Release executable and separate Russian and English instructions. Verify
    the extracted files and run the extracted executable. This does not authorize
    production profiles or certify untested Windows locales and user content.
+
+### TADDaemon functional parity
+
+Use `3fefa7e136` as the first standalone comparison build and the
+[unmodified 61388 EXE](MODLOG.md#taddaemon-build-61388-inventory) as the
+reference. This is a separate workstream, not a change to the Win32 replacement
+percentage or a prerequisite for starting TNI. Compare independent processes
+on disposable offline profiles. Do not call back into the original daemon.
+
+| Stage | Work and exit evidence |
+|---|---|
+| FP0 — inventory (complete) | [Reproducible stock map and limitations](notes/TADDaemon.md#fp0--functional-parity-inventory): 5,691 candidates, 5,688 C bodies (489 with warnings), three instruction-flow fallbacks. Keep the project, listings and pseudocode local. |
+| FP1 — correspondence | Map each candidate VA to C++ symbols and tests, allowing many-to-many links. Record unknown, decompiled, identified, partial, matched, differentially verified, divergent or intentionally different. Keep unclassified helpers visible. |
+| FP2 — RPC | Trace all 148 registrations through their callees. Compare payloads, result logs, notification recipients and ordering, state changes, errors, queues, cancellation and disconnects. Mark operations outside offline scope explicitly. |
+| FP3 — asset lifecycle | Compare state transitions for builtins, edits, overrides, versions, faulty and missing dependencies, validation, import, clone, commit, revert, removal and repair. Check both the displayed state and the underlying records. |
+| FP4 — persistence | Compare warm and cold starts, TDX/SQL updates, schema changes, temporary and backup selection, periodic saves, shutdown and reopen. Exercise failed writes and interrupted recovery on copies. |
+| FP5 — concurrency | Check lock ownership and release, scheduling, client and host lifetimes, simultaneous clients and cancellation during long operations. Compare request latency separately from frame times. |
+| FP6 — independent review | At each block boundary, independently compare instructions, implementation and differential evidence. Close findings with a regression case or a documented, measured exception. Reconcile all outstanding entries at the final review. |
+
+Automate address and graph checks, replay identical requests and compare both
+responses **and side effects**. Keep separate counts for identified bodies,
+matched logic and tested scenarios. Track deliberate changes (snapshot locking,
+SQLite version, path and transport restrictions, diagnostics) against the same
+contracts. Use warm startup, an open builtin edit and validation notices as
+the first regression cases. A decompiler success is not a match.
 
 ## 11. Rebuild TrainzNativeInterface
 
