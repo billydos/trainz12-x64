@@ -35,7 +35,11 @@ Matrix4 DebugView(const Camera& cam, bool addTranslation)
         view.m[i] = row[0];
         view.m[i + 4] = row[1];
         view.m[i + 8] = row[2];
-        const float t = AddSS(AddSS(MulSS(row[2], z), MulSS(row[1], y)), MulSS(row[0], x));
+        // Update multiplies matrix-first; Render (0x22f4b) puts position first except for X in rows 1 and 2.
+        // MULSS keeps the first operand's payload when both are NaNs.
+        const float zy = addTranslation ? AddSS(MulSS(row[2], z), MulSS(row[1], y))
+                                        : AddSS(MulSS(z, row[2]), MulSS(y, row[1]));
+        const float t = AddSS(zy, addTranslation || i != 0 ? MulSS(row[0], x) : MulSS(x, row[0]));
         view.m[i + 12] = addTranslation ? AddSS(t, 0.0f) : t;
     }
     view.m[15] = 1.0f;

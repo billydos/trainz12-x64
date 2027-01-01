@@ -875,9 +875,10 @@ void __cdecl Camera::Orbit(const Vector3& target, float deltaYaw, float deltaPit
     turn.y = AddSS(MulSS(u.y, deltaPitch), MulSS(r.y, deltaYaw));
     turn.z = AddSS(MulSS(u.z, deltaPitch), MulSS(r.z, deltaYaw));
     Vector3 v;
-    v.x = AddSS(MulSS(turn.x, tangentScale), SubSS(PosRef().x, target.x));
-    v.y = AddSS(MulSS(turn.y, tangentScale), SubSS(PosRef().y, target.y));
-    v.z = AddSS(MulSS(turn.z, tangentScale), SubSS(PosRef().z, target.z));
+    // At 0x158be/0x158e4/0x158fc only X adds the tangent first; operand order selects the NaN payload.
+    v.x = AddSS(MulSS(turn.x, tangentScale), delta.x);
+    v.y = AddSS(delta.y, MulSS(turn.y, tangentScale));
+    v.z = AddSS(delta.z, MulSS(turn.z, tangentScale));
     NormalizeFast(v);
     Vector3 next;
     next.x = AddSS(target.x, MulSS(v.x, len));

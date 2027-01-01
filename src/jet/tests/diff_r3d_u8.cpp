@@ -66,7 +66,7 @@ static void* __cdecl GetManagerKernelStub(const void*)
 {
     return g_fakeKernel;
 }
-static unsigned long long checks, bad, nanPayload;
+static unsigned long long checks, bad;
 static std::mt19937 rng(0x5eed);
 
 static int Pick(int lo, int hi)
@@ -172,30 +172,15 @@ static bool SameFloats(const float* a, const float* b, int n)
 static void CheckFloats(const float* a, const float* b, int n, const char* what, int round)
 {
     ++checks;
-    bool ok = true;
-    for (int i = 0; i < n; ++i) {
-        const uint32_t u = FBits(a[i]), v = FBits(b[i]);
-        if (u == v) continue;
-        const bool un = (u & 0x7f800000u) == 0x7f800000u && (u & 0x007fffffu) != 0;
-        const bool vn = (v & 0x7f800000u) == 0x7f800000u && (v & 0x007fffffu) != 0;
-        if (un && vn) {
-            ++nanPayload;
-            continue;
+    if (SameFloats(a, b, n)) return;
+    if (++bad < 25) {
+        std::printf("MISMATCH %s (round %d):", what, round);
+        for (int i = 0; i < n; ++i) {
+            const uint32_t u = FBits(a[i]), v = FBits(b[i]);
+            if (u != v) std::printf(" [%d] ours %08x orig %08x", i, u, v);
         }
-        ok = false;
-        if (bad < 25) {
-            std::printf("MISMATCH %s (round %d):", what, round);
-            for (int j = i; j < n; ++j)
-                if (FBits(a[j]) != FBits(b[j]) && !((FBits(a[j]) & 0x7f800000u) == 0x7f800000u &&
-                                                    (FBits(a[j]) & 0x007fffffu) &&
-                                                    (FBits(b[j]) & 0x7f800000u) == 0x7f800000u &&
-                                                    (FBits(b[j]) & 0x007fffffu)))
-                    std::printf(" [%d] ours %08x orig %08x", j, FBits(a[j]), FBits(b[j]));
-            std::printf("\n");
-        }
-        break;
+        std::printf("\n");
     }
-    if (!ok) ++bad;
 }
 
 struct CameraObj {
@@ -379,12 +364,6 @@ static void CompareBoundingVolume(const CameraObj* a, const CameraObj* b, const 
         std::memcpy(&u, x + off, 4);
         std::memcpy(&v, y + off, 4);
         if (u == v) continue;
-        const bool un = (u & 0x7f800000u) == 0x7f800000u && (u & 0x007fffffu) != 0;
-        const bool vn = (v & 0x7f800000u) == 0x7f800000u && (v & 0x007fffffu) != 0;
-        if (un && vn) {
-            ++nanPayload;
-            continue;
-        }
         if (bad < 25)
             std::printf("MISMATCH %s (round %d) volume +0x%x ours %08x orig %08x\n", what, round, off, u, v);
         ok = false;
@@ -1846,6 +1825,6 @@ int main(int argc, char** argv)
 
     *static_cast<void**>(sharedLayerManagerSlot) = oldManager;
 
-    std::printf("%llu checks, %llu mismatches, %llu NaN-payload-only differences\n", checks, bad, nanPayload);
+    std::printf("%llu checks, %llu mismatches\n", checks, bad);
     return bad ? 1 : 0;
 }
