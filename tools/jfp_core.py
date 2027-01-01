@@ -11,8 +11,8 @@ from jfp_inventory import BUILD, LAB, MODULES, RETAIL, digest, originals, requir
 
 SHADER_MODULES = ('RenderDirectX9_7c', 'RenderOpenGL_7c')
 PROBES = ('memory', 'scheduler', 'queue', 'slots', 'bitmap', 'texture', 'errors')
-RENDER = ('material', 'shader', 'stream', 'tex_bitmap', 'sprite', 'pick', 'volume', 'dirty',
-          'skin', 'play', 'haze')
+SUBSYSTEMS = ('bind', 'observe', 'material', 'shader', 'stream', 'tex_bitmap', 'sprite', 'pick', 'volume', 'dirty',
+              'skin', 'play', 'haze')
 
 
 def build(name, folder):
@@ -24,7 +24,7 @@ def build(name, folder):
                     '/libpath:' + str(BUILD), 'KernelStandard_7c.lib', 'Kernel_7c.lib', 'KernelResource_7c.lib',
                     'KernelResources_7c.lib', 'RenderSystem_7c.lib', 'advapi32.lib', 'user32.lib',
                     'Render2DCore_7c.lib', 'Render3DCore_7c.lib', 'Render3DFoundation_7c.lib',
-                    'Render3DExtension_7c.lib',
+                    'Render3DExtension_7c.lib', 'InputSystem_7c.lib',
                     '@' + str(LAB / 'crt.rsp')], cwd=folder, check=True)
     return exe
 
@@ -61,10 +61,10 @@ def run(exe, side, base, log):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('probes', nargs='*', metavar='PROBE', help=', '.join(PROBES + RENDER))
+    parser.add_argument('probes', nargs='*', metavar='PROBE', help=', '.join(PROBES + SUBSYSTEMS))
     args = parser.parse_args()
     names = args.probes or PROBES
-    require(set(names) <= set(PROBES + RENDER) and len(names) == len(set(names)), names)
+    require(set(names) <= set(PROBES + SUBSYSTEMS) and len(names) == len(set(names)), names)
     originals()
     scans = {r['module']: r for r in rows(LAB / 'scans/abi.tsv')}
     require(scans.keys() == MODULES, 'Missing DLL hashes')
@@ -72,7 +72,7 @@ def main():
         require(digest(BUILD / (module + '.dll')) == scan['dll_sha256'], module)
         if 'shader' in names and module in SHADER_MODULES:
             require(digest(BUILD / (module + '.map')) == scan['link_map_sha256'], module)
-    out = LAB.parent / ('jfp4' if any(name in RENDER for name in names) else 'jfp3')
+    out = LAB.parent / ('jfp4' if any(name in SUBSYSTEMS for name in names) else 'jfp3')
     out.mkdir(exist_ok=True)
     logs = Path(tempfile.mkdtemp(dir=out, prefix='run-'))
     print(logs, flush=True)

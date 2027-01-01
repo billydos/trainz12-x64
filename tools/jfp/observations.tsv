@@ -166,3 +166,17 @@ WS.ocean.constants	full upload	Two dependency sets	differential	diff_ws_u8a	Thre
 WS.fres	interpolation cycle	Paired recorder	differential	diff_ws_u8a	40 frames plus ten stage pairs	Ordered binds, delta and draw	3246 total checks matched twice	PASS	JFP4.6	notes/WaterSystem.md#jfp46	-
 WS.fres	Quick Drive flash	Historical DX9 captures	game	-	40 frames, 66 green samples per frame	Stock-like step after fix	46.4848 before, 0.2273 stock Water, 0.2424 historical fix	PARTIAL	JFP4.6	notes/WaterSystem.md#jfp46	-
 WS.fres	fresh Quick Drive	Current Water b2669b091b2e	game	-	Matched live frame sequence	Current game capture	No launch	UNTESTED	JFP4.6	notes/WaterSystem.md#jfp46	-
+IDX.keys	snapshot and buffered failure	Pre-fix ordinary	ABI	-	Two failed acquires, failed snapshot, failed buffer, success, failed snapshot	LG	LGLGL	FAIL	JFP4.7-BEFORE	notes/InputDirectX.md#jfp47	D044
+IDX.mouse	snapshot and buffered position	Pre-fix ordinary	ABI	-	Y=6 then record 12 and button	Y=9 at 71, button 72, no extra loss	Y=18, poll timestamp, extra loss	FAIL	JFP4.7-BEFORE	notes/InputDirectX.md#jfp47	D045
+IDX.stick	retry, repeated loss, eight records	Pre-fix ordinary	ABI	-	Snapshot X=50 preserved	LLG, two axis events	LG, four axis events, snapshot 126	FAIL	JFP4.7-BEFORE	notes/InputDirectX.md#jfp47	D046
+IDX.keys	snapshot and buffered failure	Ordinary two graphs	ABI	-	Original sequence then extra loss and recovery	LG then LG	LGLG	PASS	JFP4.7	notes/InputDirectX.md#jfp47 jfp_live	D044
+IDX.mouse	snapshot and buffered position	Ordinary two graphs	ABI	-	Recorded state, data and button	LG then Y=9 at 71 and button at 72	Matched; snapshot Y=6	PASS	JFP4.7	notes/InputDirectX.md#jfp47 jfp_live	D045
+IDX.stick	retry, repeated loss, eight records	Ordinary two graphs	ABI	-	Poll retry, thresholds, POV and last button	LLG, 12 then 0, snapshot 50	Matched; POV 35999 and -1, button 31	PASS	JFP4.7	notes/InputDirectX.md#jfp47 jfp_live	D046
+IDX.mouse	long batch	Local ordinary	ABI	-	512 records	Last Y bounded to 20	20 at 99	PARTIAL	JFP4.7	notes/InputDirectX.md#jfp47	D047
+IDX.stick	long batch	Local ordinary	ABI	-	512 records	Last axis 60	60 at 99	PARTIAL	JFP4.7	notes/InputDirectX.md#jfp47	D047
+IDX.joy.effects	child invalidation	Ordinary two graphs	ABI	-	Capabilities, commands, restart, release	All calls match	14 effects stopped and released	PASS	JFP4.7	notes/InputDirectX.md#jfp47	D021
+IS.bind	valid and partial files	Ordinary two graphs	independence	-	Actual parser and emulator	6 partial, 7 complete, reject POV 36000	Matched speeds 288 and 375	PASS	JFP4.7	notes/InputDirectX.md#jfp47 jfp_bind	D049
+IS.bind	unknown axis with speed	Both implementations	static	-	Invalid id ff	Unsafe index	Writes beyond 360 hex; no execution	PARTIAL	JFP4.7	notes/InputDirectX.md#jfp47	D048
+IS.notify	remove during repeat	Ordinary two graphs	differential	-	Five frames, STOP and nested changes	Trace including destruction	3 3 3 2 1 remaining raw observers	PASS	JFP4.7	notes/InputDirectX.md#jfp47 jfp_observe	-
+IW.events	window messages	Hooked Windows APIs	differential	diff_iw32	Capture and focus transitions	Matched calls	292176 checks matched	PASS	JFP4.7	notes/InputDirectX.md#jfp47	-
+IDX.stick	hardware acquisition	No physical input	game	-	Real device	Driver updates	No device accessed	UNTESTED	JFP4.7	notes/InputDirectX.md#jfp47	-

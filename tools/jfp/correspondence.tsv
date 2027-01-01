@@ -158,6 +158,16 @@ GL.mode	RenderOpenGL	0xb5c0	virtual	direct	DisplayModes.cpp:SampleCount	Display 
 GL.mode	RenderSystem	0x1f1c0	virtual	direct	DisplaySelection.cpp:RsSelectVideoFormat	WGL selector	high	local	1f2ea sample limit
 GL.target	RenderOpenGL	0xc550	export	direct	DisplayTextureOpenGL.cpp:CreateRenderContext	Offscreen target	high	local	cc10 context getter
 WS.fres	WaterSystem	0x10f10	export	direct	WaterMaterialFresWave.cpp:CalculateDetailTexture	RenderNumChunks efb0	high	local	11010 wrap, 1103c and 11046 binds
-WS.fres	WaterSystem	0x12b20	export	direct	WaterMaterialFresWave.cpp:CreatePluginResources	Factory stages	high	local	1a992 and 1aa64 argument order
+WS.fres	WaterSystem	0x12b20	export	direct	WaterMaterialFresWavePlugin.cpp:CreatePluginResources	Factory stages	high	local	1a992 and 1aa64 argument order
 WS.tile	WaterSystem	0x173e0	export	direct	WaterTiled.cpp:~WaterTiled	WaterTiled teardown	high	local	17426 release then 17432 particle
 WS.tile	Render3DCore	0x51f60	virtual	direct	ParticleVisibleBoundingBox.cpp:~ParticleVisibleBoundingBox	WaterTiled adopted volume	high	local	83a3c table; observe Alloc::Delete
+IS.bind	InputSystem	0x3c50	export	direct	Emu.cpp:Load	File and ConfigParser	high	local	3d93 to KernelStandard 19cf0
+IS.bind	InputSystem	0x2ca0	virtual	direct	Emu.cpp:GetCaps	Binding masks	medium	local	5390 nonstandard bit count
+IS.notify	InputSystem	0x72e0	export	direct	Input.cpp:Update	Driver, device, extension	high	local	One tick
+IS.notify	InputSystem	0x1c40	export	direct	Devices.cpp:NotifyObservers	Event delivery	high	local	Removal in flight
+IS.notify	InputSystem	0x118c0	virtual	direct	UIExtension.cpp:OnInputEvent	Focus and repeat	high	local	Simulated keyboard
+IW.events	InputWin32	0x1920	export	direct	InputWin32.cpp:JetGetPluginsInputWin32	Factory and driver	high	local	Window hook, capture and shutdown
+IDX.keys	InputDirectX	0x5000	virtual	direct	InputDirectX.cpp:DirectXKeyboard::Update	InputDevice slot 14	high	local	5086 snapshot, 5181 data failure
+IDX.mouse	InputDirectX	0x5c50	virtual	direct	InputDirectX.cpp:DirectXMouse::Update	InputDevice slot 14	high	local	5f6c range, 5f8a time, 5fa6 stride
+IDX.stick	InputDirectX	0x3ad0	virtual	direct	InputDirectX.cpp:DirectXJoystick::Update	InputDevice slot 14	high	local	3d5a recovery, 3ed2 buffered history, 3f09 idle POV
+IDX.stick	InputDirectX	0x3a50	private	direct	InputDirectX.cpp:AcquireDevice	Joystick polling	high	local	Retry and flags

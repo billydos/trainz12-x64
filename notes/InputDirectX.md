@@ -86,3 +86,40 @@ missing overrides and misplaced predicate before [JFP3-FIX](JFP.md#jfp3-fix).
   force feedback are not exercised yet; the Logitech G27 in the device list is not currently connected.
 - Static initializer table and all GUIDs/offsets were read from the shipped image (`0x100053c0`, GUIDs at
   0x100092bc..0x1000936c, effect GUIDs at 0x1000929c..).
+
+## JFP4.7
+
+Win32 Release `jfp47`: only InputDirectX changed from `jfp43b`, SHA-256 prefix
+`039463e52122`, map `e3bac28f2972`. Inventory, maps, signatures, initialized ABI,
+layouts and RTTI checked; one local thunk, 14 static table candidates. The
+[packet control](../tools/jfp_direct.inl) installs real loaded driver tables on
+initialized InputDevice storage with a recording DirectInput endpoint. No Init,
+hardware, user input, window focus or physical effects. Pre-fix logs in `before`,
+post-fix `jfp2/{retail,solo}.live.err`. The ABI pair also replays effect creation,
+commands, 14 active children, deferred load and destructive invalidation.
+
+- D044. Repeated acquire failures, failed snapshot, failed data, success, failed
+  snapshot: retail `LG`, old local `LGLGL`. `5086` copies previous state, failure
+  returns silently. Get follows successful buffered read, not Acquire. Both now
+  give `LGLG` with an additional loss/recovery cycle.
+- D045. Old mouse reported 18 from snapshot 6 plus record 12 and sent another
+  loss. `5f6f` uses the independent buffer, `5f8a` the record timestamp. Y now
+  clamps to 9 at 71, button down at 72; snapshot stays 6.
+- D046. Old joystick produced `LG`, four additions and snapshot 126. Now `LLG`
+  after retry, snapshot 50. `3ed2` subtracts previous accepted absolute value,
+  `3ee9` rejects equality, `3efe` updates after dispatch. Only 12 then 0 emit;
+  offset 1 ignored. POV 35999 and -1, button 31, times 12–16.
+- D047. `5fa6` advances the mouse range per record; `3f23` advances the joystick
+  threshold. Use the actual axis outside the respective arrays. Local-only
+  512-record probes clamp the final Y to 20 and return axis 60. No stock overrun.
+
+`jfp4/run-ij456ba2`: [binding files](../tools/jfp_bind.cpp) through File and
+ConfigParser distinguish retained partial data from success (6/7 bindings).
+D048: invalid axis plus speed maps to ff at `437c`, writes at offsets
+`165c/164c/1654/1658` outside the 360-byte hex object on **both** sides;
+static only. Never use untrusted mappings. D049: `5390` compares rather than
+shifts; preserve the nonstandard capability count. [Observer trace](../tools/jfp_observe.cpp)
+checks removal, reentry, repeat, STOP and release on a seeded software driver.
+`20270101T201746514755Z` matched all ten InputSystem probes, Win32 hooks and
+the desktop pair. The force-file probe cut 22 loader loops; neither those tails
+nor physical focus, capture or controller behavior are established.

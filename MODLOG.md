@@ -4812,3 +4812,10 @@ These runs do not isolate a particular DLL or implicate the new server library.
 - [Water controls](notes/WaterSystem.md#jfp46): follow visible-box destruction
   into Core instead of masking the free (D043). Verified 40 interpolation
   calls, direct and cached submission and remeasured the archived flash case.
+
+## Jet Functional Parity — JFP4.7 input (2027-01-02)
+
+- [DirectInput](notes/InputDirectX.md#jfp47): fixed D044–46 (loss notifications,
+  packet times, separate mouse and absolute joystick history); bounded long
+  record walks. Verified software acquisition, effects, real mapping files,
+  observer removal, hooked focus and desktop shutdown. No physical input.
