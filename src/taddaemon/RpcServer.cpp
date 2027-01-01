@@ -405,25 +405,50 @@ void RpcServer::RunValidation()
 bool RpcServer::ValidateNext()
 {
     if (!store) return false;
-    std::unique_lock lock(store->Mutex(), std::defer_lock);
-    std::unique_lock gate(store->EditGate(), std::defer_lock);
-    std::lock(lock, gate);
-    if (tasks->packages.Repairing()) return false;
+    std::unique_lock lock(store->Mutex());
+    const auto revision = store->ValidationRevision();
+    if (revision == exhaustedRevision || tasks->packages.Repairing()) return false;
     // 44B723 scans the display permutation, retaining the last matching KUID.
     const auto& order = index.displayOrder;
     const auto stale = [&](const auto* row) {
         return (row->flags[5] & 0xc4) != 0xc4 && IsLocal(index, *row);
     };
     // A missing archive or unavailable host must not starve the rest of the index.
-    const auto start = order.rend() - std::min(validationEnd, order.size());
-    auto it = std::find_if(start, order.rend(), stale);
-    if (it == order.rend()) {
-        it = std::find_if(order.rbegin(), start, stale);
-        if (it == start) return false;
+    size_t end = std::min(validationEnd, order.size());
+    size_t remaining = order.size();
+    while (remaining) {
+        if (!end) end = order.size();
+        const auto count = std::min({remaining, end, size_t{2048}});
+        const auto first = order.rend() - end;
+        const auto it = std::find_if(first, first + count, stale);
+        if (it != first + count) {
+            end = size_t(order.rend() - it);
+            break;
+        }
+        end -= count;
+        remaining -= count;
+        if (remaining) {
+            // Only offsets survive a yield. A changed order or new invalidation needs a fresh pass.
+            lock.unlock();
+            // An immediate relock can beat a queued RPC on every batch, even with yield().
+            if (const auto waiting = indexWaiters.load()) indexWaiters.wait(waiting);
+            lock.lock();
+            if (store->ValidationRevision() != revision || tasks->packages.Repairing()) return false;
+        }
     }
-    const size_t retryBefore = size_t(order.rend() - it - 1);
+    if (!remaining) {
+        exhaustedRevision = revision;
+        return false;
+    }
+    std::unique_lock gate(store->EditGate(), std::try_to_lock);
+    if (!gate) {
+        lock.unlock();
+        std::lock(lock, gate);
+        if (store->ValidationRevision() != revision || tasks->packages.Repairing()) return false;
+    }
+    const size_t retryBefore = end - 1;
     validationEnd = SIZE_MAX;
-    const auto& row = **it;
+    const auto& row = *order[retryBefore];
     const auto id = row.id;
     const auto missing = HasMissingDependencies(index, row);
     const auto faulty = HasFaultyDependencies(index, row);
@@ -541,7 +566,13 @@ void RpcServer::Process(Pending& job)
             std::lock_guard settings(store->SettingsMutex());
             return Dispatch(index, store, tx);
         }
-        std::unique_lock lock(store->Mutex());
+        std::unique_lock lock(store->Mutex(), std::try_to_lock);
+        if (!lock) {
+            ++indexWaiters;
+            lock.lock();
+            --indexWaiters;
+            indexWaiters.notify_one();
+        }
         if (!SnapshotReader(tx.command)) {
             std::unique_lock gate(store->EditGate(), std::defer_lock);
             while (!gate.try_lock()) {

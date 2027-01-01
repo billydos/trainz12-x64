@@ -127,7 +127,10 @@ bool AssetStore::Update(unsigned command, TStream& input, TStream& output)
                              (text.empty() ? row->text50 : text);
         row->text54 = std::move(text);
         row->BuildSearchText();
-        if (reorder) index.RefreshDisplayOrder();
+        if (reorder) {
+            index.RefreshDisplayOrder();
+            ++validationRevision; // A background search may have yielded between batches.
+        }
         break;
     }
     case 54: row->text4c = std::move(text); row->BuildSearchText(); break;

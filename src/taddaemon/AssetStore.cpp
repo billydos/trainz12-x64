@@ -305,7 +305,10 @@ bool AssetStore::MarkDirty(unsigned mask)
 {
     std::lock_guard lock(Mutex());
     if (!active) return false;
-    if (mask & 3) snapshot.Invalidate();
+    if (mask & 3) {
+        snapshot.Invalidate();
+        ++validationRevision;
+    }
     return scheduler.MarkDirty(mask, clock);
 }
 
@@ -321,6 +324,7 @@ bool AssetStore::MarkRowDirty(const AssetRecord& row, unsigned mask)
     std::lock_guard lock(Mutex());
     if (!active) return false;
     snapshot.Invalidate(&row - index.records.data());
+    ++validationRevision;
     return scheduler.MarkDirty(mask, clock);
 }
 

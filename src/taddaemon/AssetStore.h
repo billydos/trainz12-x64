@@ -37,6 +37,7 @@ public:
     bool SetKUID(std::string_view section, std::string_view key, KUID id);
     std::filesystem::path Directory(KUID id) const { return packages.Directory(id); }
     uint64_t PackageGeneration() const { return packages.Generation(); }
+    uint64_t ValidationRevision() const { return validationRevision; }
     bool MarkDirty(unsigned mask);
     bool MarkTablesDirty(unsigned noticeMask = 0);
     bool MarkRowDirty(const AssetRecord& row, unsigned mask);
@@ -80,6 +81,7 @@ private:
     bool havePrimary = false;
     bool packagePending = false;
     uint64_t capturedGeneration = 0;
+    uint64_t validationRevision = 1;
     IndexSnapshot snapshot;
     SaveScheduler scheduler;
 };

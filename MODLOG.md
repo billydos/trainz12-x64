@@ -4687,3 +4687,13 @@ These runs do not isolate a particular DLL or implicate the new server library.
   build. The frame and request timings measure different things.
 - Refresh the English and Russian test instructions, including rollback,
   built-in drafts, validation messages and how to report a stalled open.
+
+## TADDaemon — RPC 23 after FP6
+
+- [Isolate the lookup delay](notes/TADDaemon.md#rpc-23-and-idle-validation)
+  on the 784,709-row index. All 20 paced FP6 lookups over 10 ms waited
+  for the background search. With validation enabled, paced p99 fell from
+  10.933 to 0.131 ms on loopback, not in a new game run.
+- Skip repeated empty searches until invalidation and give waiting RPCs
+  access between batches. Keep retries for unavailable installed packages.
+  The previously measured FP6 ZIP is unchanged.

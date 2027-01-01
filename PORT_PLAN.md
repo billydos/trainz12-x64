@@ -435,6 +435,8 @@ apply only to the builds tested at U13. A separate [three-way Driver check](note
 compares stock, the three-fix build and the extracted FP6 Release on the same
 DX9 stack. It does not requalify every U13 client combination or change the
 Win32 replacement percentage or the TNI plan.
+The [post-FP6 RPC 23 comparison](notes/TADDaemon.md#rpc-23-and-idle-validation)
+isolates background validation on loopback, separately from Driver timings.
 
 | Stage | Work and exit evidence |
 |---|---|

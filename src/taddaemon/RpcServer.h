@@ -63,6 +63,8 @@ private:
     std::condition_variable hostReply;
     double lastNotice = 0;
     size_t validationEnd = SIZE_MAX;
+    uint64_t exhaustedRevision = 0;
+    std::atomic<unsigned> indexWaiters{0};
     const AssetIndex& index;
     AssetStore* store = nullptr;
     std::mutex mutex;

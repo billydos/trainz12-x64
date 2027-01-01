@@ -349,6 +349,49 @@ void BackgroundValidation(const fs::path& root, const fs::path& base)
     assert(reopened.Close());
 }
 
+void IdleValidation(const fs::path& root, const fs::path& base)
+{
+    assert(fs::create_directories(root));
+    AssetIndex index;
+    index.tables.build = 61388;
+    auto& builtin = index.records.emplace_back();
+    builtin.id = asset;
+    builtin.text50 = "Alpha";
+    builtin.text64 = "builtin\\idle";
+    builtin.text60 = "hash-14\\kuid 1 21";
+    builtin.flags[5] = 0xc5;
+    for (int i = 0; i < 5000; ++i) {
+        auto& row = index.records.emplace_back();
+        row.id = {2, i + 1, 0};
+        row.text50 = "Zulu";
+    }
+    assert(WriteIndex(root / "assets.tdx", index));
+    DependencyDatabase db;
+    assert(db.Open((root / "assets.sql").string().c_str()));
+    db.Close();
+    AssetStore store(root);
+    assert(store.Open(base));
+    RpcServer server(store);
+    assert(!server.ValidateNext());
+    Rating(store, true);
+    {
+        std::lock_guard capture(store.EditGate());
+        auto idle = std::async(std::launch::async, &RpcServer::ValidateNext, &server);
+        assert(idle.wait_for(std::chrono::seconds(2)) == std::future_status::ready && !idle.get());
+    }
+    // A stale row behind several batches must wake the worker even with a save already pending.
+    auto& row = store.MutableIndex().records.front();
+    assert(row.id == asset);
+    row.flags[5] &= 0x7f;
+    assert(store.MarkRowDirty(row, 2));
+    assert(!server.ValidateNext()); // No archive yet. A failed check is not an empty pass.
+    WriteRepairArchive(base.parent_path() / "builtin/idle.ja", row.text60, asset);
+    assert(server.ValidateNext() && row.flags[5] == 0xc5 && !server.ValidateNext());
+    assert(store.FinishRepair(150, true) && row.flags[5] == 0x81);
+    assert(server.ValidateNext() && row.flags[5] == 0xc5 && !server.ValidateNext());
+    assert(store.Close());
+}
+
 void ValidationOrder(const fs::path& root, const fs::path& base)
 {
     const auto primary = root / "assets.tdx";
@@ -1227,6 +1270,7 @@ int main(int argc, char** argv)
     InterruptedInstall();
     BackgroundValidation(dir / "background", dir / "base");
     ValidationOrder(dir / "order", dir / "base");
+    IdleValidation(dir / "idle", dir / "base");
     Exercise(dir / "private", dir / "base");
     if (argc >= 2) Scan(fs::absolute(argv[1]), dir, argc == 3 ? fs::absolute(argv[2]) : fs::path{});
     fs::remove_all(dir);

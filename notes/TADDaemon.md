@@ -1393,6 +1393,39 @@ Do not infer a guaranteed FPS improvement or a Content Manager startup time
 from one run per version. The runs used the same starting database, not
 identical live catalogues or a reset OS file cache.
 
+### RPC 23 and idle validation
+
+Isolated Win32 component test, not a Driver rerun. Open the same 784,709-row
+TDX and SQL with no edits or saves. Send RPC 23 (`fe03000020d3060001`) over
+flag-zero loopback, checking each 47-byte reply against the capture. After 64
+warmups, sample for 32 s with a 20 ms pause after each reply, then for 4.3 s
+without pauses. Time the round trip at the client and the index lock wait and
+handler separately at the server. Nearest-rank results for the paced sample:
+
+| Variant | Requests | RTT p95 / p99 / max (ms) | Max lock wait (ms) | Handler p99 (ms) | RTT >10 ms |
+|---|---:|---|---:|---:|---:|
+| A: FP6 | 1,016 | 0.1158 / 10.9325 / 11.2193 | 11.1264 | 0.0093 | 20 |
+| B: skip the scan | 1,022 | 0.1059 / 0.1446 / 0.2599 | 0.0058 | 0.0096 | 0 |
+| C: validation enabled | 1,023 | 0.1045 / 0.1314 / 0.2639 | 0.0540 | 0.0081 | 0 |
+| C: force a scan every tick | 1,023 | 0.1130 / 0.1628 / 0.2657 | 0.0500 | 0.0109 | 0 |
+
+All 20 slow requests in A and four more in the burst waited over 10 ms for
+the index mutex during an empty scan. A scanned 35 times (median 10.839 ms).
+C scanned once (10.871 ms) and skipped 35 unchanged ticks. Even with 35
+forced scans (median 10.937 ms including lock handoffs), burst p99 was
+0.0395 ms and the longest burst lock wait was 0.0484 ms. B and forced scans
+are diagnostic controls only, not options in the executable.
+
+The [worker](../src/taddaemon/RpcServer.cpp) remembers only a complete search
+with no candidate. Row invalidation, package changes and display reordering
+restart the search; a rating change does not. It drops the index lock every
+2,048 rows and lets a waiting RPC acquire it before continuing. Simply yielding
+between batches still gave a forced-scan p99 of 9.352 ms. The edit gate is
+needed only for a candidate. [IdleValidation](../src/taddaemon/tests/diff_store.cpp)
+checks retry after a missing archive and recovery after row and repair
+invalidation. The timing runs had no stale candidates and do not measure host
+validation cost, frame times or asset loading in game.
+
 ### U12 Driver measurements
 
 Elevated Railroad, retail DX9, U11 TNI correction, disposable physical clone.
