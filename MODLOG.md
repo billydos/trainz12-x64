@@ -4697,3 +4697,10 @@ These runs do not isolate a particular DLL or implicate the new server library.
 - Skip repeated empty searches until invalidation and give waiting RPCs
   access between batches. Keep retries for unavailable installed packages.
   The previously measured FP6 ZIP is unchanged.
+
+## TADDaemon — FP6.1 portable build
+
+- Package the post-FP6 validation change with a tester's comparison against
+  unpatched 61388 in [English](src/taddaemon/kit/Architecture.en.md) and
+  [Russian](src/taddaemon/kit/Architecture.ru.md). Distinguish the earlier
+  Driver runs from the FP6.1 component measurements.

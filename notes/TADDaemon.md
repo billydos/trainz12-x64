@@ -1,7 +1,9 @@
 # TADDaemon — build 61388
 
-**Current status: [FP6 comparison complete](#fp6--independent-review) for
-offline Win32 testing.** The [Release and Lab builds](#offline-service-checks)
+**Current portable build: FP6.1 for offline Win32 testing.** This is the
+[FP6 comparison](#fp6--independent-review) plus the
+[RPC 23 scheduling change](#rpc-23-and-idle-validation).
+The [Release and Lab builds](#offline-service-checks)
 serve the original Trainz and Content Manager
 without the original daemon. Both keep periodic saves and use SQLite 3.55.0
 by default. Use only disposable copies of build 61388.
@@ -1140,14 +1142,16 @@ stock crash parity.
 
 ### Offline service checks
 
-**Win32 builds (U13 packaging, FP6 server).** With the default SQLite configuration, run
+**Win32 builds (U13 packaging, FP6.1 server).** With the default SQLite configuration, run
 `cmake --build build32-all --config Release --target TADDaemonZip TADDaemonLab`.
 Both executables share the same server:
 
 - `Release/TADDaemon.exe` checks its own name, `bin` and the adjacent `trainz.exe`
   file version (1.5.0.61388). It requires neither the lab path nor its environment.
   `Release/TADDaemon-61388-Win32-Release.zip` contains only that EXE and separate
-  Russian and English README and Markdown files. Use `-Portable -DaemonHash $hash`
+  Russian and English instructions and comparisons with the unpatched daemon
+  ([English](../src/taddaemon/kit/Architecture.en.md),
+  [Russian](../src/taddaemon/kit/Architecture.ru.md)). Use `-Portable -DaemonHash $hash`
   for this build in the lab, on **both** clients of a shared run.
 - `lab/Release/TADDaemon.exe` requires `TRAINZ_TAD_LAB` matching its own
   `.scratch/game61388/game` root. Use `-DaemonHash $hash` without `-Portable`.

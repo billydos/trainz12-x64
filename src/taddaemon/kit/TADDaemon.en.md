@@ -1,4 +1,4 @@
-# TADDaemon FP6: offline test for Trainz 2012
+# TADDaemon FP6.1: offline test for Trainz 2012
 
 **Trainz Simulator 2012, build 61388.** Portable TADDaemon, Win32 (x86), SQLite 3.55.0.
 
@@ -18,7 +18,13 @@ Our version prepares the data in small batches. The game can keep looking up ass
 
 This test does not change `trainz.exe`, the graphics engine, train physics or routes. The aim is to reduce pauses caused by waiting for the asset database. It cannot guarantee a higher frame rate or eliminate every freeze.
 
-## What changed since the three-fix build?
+## What's new in FP6.1?
+
+When a search finds no assets to check, the daemon no longer rereads the entire catalogue every second. When a search is needed, waiting game requests can get through between batches. Validation remains enabled.
+
+See [FP6.1 compared with the unpatched original](Architecture.en.md) for saving, recovery, validation and measurements.
+
+## What carries over from FP6?
 
 FP6 retains the faster warm start, protection for built-in assets open for editing and validation messages in Content Manager. It also improves recovery after interrupted imports, preserves the previous backup when cleanup fails and avoids repeating an archive operation if its reply is lost. A failed operation may still have written files: inspect the test copy before retrying.
 
@@ -32,7 +38,7 @@ This is not a full replacement for online services. Do not use account, download
 4. Open `bin\trainz.exe` from the copy rather than using your usual game shortcut. The game starts the daemon automatically. Before opening the database, the daemon checks that the adjacent `trainz.exe` is version `1.5.0.61388`. It cannot tell a live installation from a copy. No scripts are needed. See [README.en.txt](README.en.txt) for requirements and troubleshooting.
 5. In Driver, select **Municipal Transit Railroad → Elevated Railroad**. Watch how smoothly the train runs for several minutes. Note when pauses occur, any missing objects and what you were doing before a problem appeared. Exit without saving the route or session.
 6. Wait for the game and daemon to exit. Open Content Manager from the copy. Check the asset count, the faulty filter and **View Errors & Warnings** for a known asset. If a built-in asset was already open for editing, check that its draft is still there. Do not commit or revert it for this test.
-7. Close Content Manager, wait for the daemon to exit and reopen the catalogue. Report FP6, game build, KUID, exact steps and error text. For pauses, note the time since entering Driver and whether the train was moving. Share only relevant log lines with personal paths removed, never your profile or memory dumps.
+7. Close Content Manager, wait for the daemon to exit and reopen the catalogue. Report FP6.1, game build, KUID, exact steps and error text. For pauses, note the time since entering Driver and whether the train was moving. Share only relevant log lines with personal paths removed, never your profile or memory dumps.
 
 ## Known exit issue
 

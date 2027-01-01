@@ -9,7 +9,8 @@ if sys.argv[2] != 'Release' or exe.name != 'TADDaemon.exe':
     raise SystemExit('Build TADDaemonZip with --config Release')
 kit = Path(__file__).resolve().parents[1] / 'src/taddaemon/kit'
 files = [exe, kit / 'README.ru.txt', kit / 'README.en.txt',
-         kit / 'TADDaemon.ru.md', kit / 'TADDaemon.en.md']
+         kit / 'TADDaemon.ru.md', kit / 'TADDaemon.en.md',
+         kit / 'Architecture.ru.md', kit / 'Architecture.en.md']
 output = exe.with_name('TADDaemon-61388-Win32-Release.zip')
 with ZipFile(output, 'w') as archive:
     for path in files:

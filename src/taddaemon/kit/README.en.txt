@@ -1,4 +1,4 @@
-TADDaemon Portable FP6 | Trainz Simulator 2012 | 61388 | Win32 (x86)
+TADDaemon Portable FP6.1 | Trainz Simulator 2012 | 61388 | Win32 (x86)
 
 Requires Microsoft Visual C++ Redistributable (x86), even on Windows x64.
 Use a short path in your Windows ANSI code page. For shortcuts, set Start in
@@ -7,6 +7,7 @@ to the root of the test copy.
 For offline testing on an independent copy of the game only.
 Replace one file: bin\TADDaemon.exe. No repository, debugger, PowerShell,
 environment variables or special folder name required. Game not included.
+See Architecture.en.md for a comparison with the unpatched original.
 
 1. Close Trainz, Launcher and Content Manager. In Task Manager, wait for
    TrainzUtil.exe and TADDaemon.exe to exit.
@@ -27,7 +28,7 @@ Microsoft Visual C++ Redistributable (x86), even on 64-bit Windows.
 With a healthy index and SQL database, no repair is needed before testing.
 If the list stays empty, close the clients and let the daemon exit normally.
 In the newest bin\tad-<PID>-<start>.log, look for "ready port=" (catalogue
-ready) and "database closed". Report FP6, game build, wait time, open/scan/
+ready) and "database closed". Report FP6.1, game build, wait time, open/scan/
 package errors and any affected KUID. Remove personal paths. Do not send
 profiles or dumps, delete database files or force the daemon to quit.
 
