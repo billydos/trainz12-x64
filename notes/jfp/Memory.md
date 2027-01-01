@@ -87,3 +87,19 @@ Workers use `Create(ch,count)` `3a020/51e20`: enter `3a039/51e33`, insert
 text-counter accuracy, simultaneous GC, allocator diagnostic totals, arbitrary heap
 mixing, cancellation or process detach. See [JFP2 ownership](Ownership.md) for a
 separate cross-module last-release fixture.
+
+## JFP4.9
+
+D016 is now an observed **retail quirk**, not a difference in the port. Run
+the same `jfp_memory.exe text` in a fresh ordinary-name KS process per trial.
+The optional diagnostic is separate from the deterministic no-argument pair.
+Eight workers each retain 4,096 references to one pinned string. Check every
+identity, exactly 32,768 hits, no new node, 32,769 node references, then drop
+the 32,768 owners serially and require the node to return to one. The residual
+global delta must equal the observed deficit, not a hard-coded scheduling result.
+
+`jfp47/jfp4/accounting`: three processes per side. `liveRefs` fell short by
+39, 43, 20 in retail and 46, 37, 52 locally. The ordinary locked character
+control still returns to baseline. Do not compare loss rates or infer a lost
+node, premature reclamation or safe concurrent GC. Changing the shared
+counter protocol is outside a parity repair.

@@ -197,3 +197,42 @@ UI.font	bounded sheet and formatting	Win32	static	-	Unsafe limits	Keep bounds	No
 UI.font	copy lifetime	Win32	static	-	Aliased fields	No independent teardown	Single-owner controls only	PARTIAL	JFP4.8	notes/Interface.md#jfp48	D058
 UI.desktop	QuickDrive	ui-reference01	game	-	Old mixed stack	Successful load	Failed mixed control, causality unknown	FAIL	JFP4.8-HISTORY	notes/Interface.md#game-checks-and-limitations	D059
 UI.desktop	briefing paging	Two NullRender graphs	differential	diff_ui_desktop	Three held updates and release	3 6 9 12 then hold	Matched; game callback count unknown	PARTIAL	JFP4.8	notes/Interface.md#jfp48	D060
+K.uid.write	length and tail	Win32 jfp47	differential	diff_kernel_uid_version	Capacity separate from payload	Strict comparisons	621000 checks matched	PASS	JFP4.9	notes/JFP.md#jfp49	D001
+K.lzss.block	known unequal block results	Win32 jfp47	differential	plugin_probe	Same 20000-byte payload	Raw decode equality	Levels 1 and 5 only: zero vs 20000, matching sizes and hashes	FAIL	JFP4.9	notes/JFP.md#jfp49	D002
+KS.crash.report	failed open and private sibling	Ordinary jfp47	differential	-	Diagnostic and assertion log	One diagnostic, assertion return zero	Matched, no real reporter	PASS	JFP4.9	notes/JFP.md#jfp49	D003
+KS.crash.filter	synthetic filter and repeat	Ordinary jfp47	differential	-	Dump path blocked	First 1 then 0	Both matched without second log	PASS	JFP4.9	notes/JFP.md#jfp49	D003
+KS.crash.stack	bounded chain	Ordinary jfp47	differential	-	EIP and saved returns, cycle and overflow	50 saved, one cycle entry	Matched; invalid headers not attempted	PARTIAL	JFP4.9	notes/JFP.md#jfp49	D004
+KR.slots	distinct saturation	Ordinary jfp47	differential	-	Wait chains	Eight releases blocked by ninth	Observed on both sides, probe stopped itself	PASS	JFP4.9	notes/JFP.md#jfp49	D005
+WS.bump.draw	alpha route	Three graphs jfp47	differential	-	38 events	Matching lights and camera	Byte equal	PASS	JFP4.9	notes/JFP.md#jfp49	D006
+WS.bump.constants	full upload	Win32 jfp47	differential	diff_ws_u8a	All words	No differences	Matched	PASS	JFP4.9	notes/JFP.md#jfp49	D007
+WS.ocean.constants	full upload	Win32 jfp47	differential	diff_ws_u8a	All words	No differences	Matched	PASS	JFP4.9	notes/JFP.md#jfp49	D007
+KS.crash.stack	two descriptions	Ordinary jfp47	differential	-	Object vs scratch	Registers, no overflow frames, divide EIP	Matched	PASS	JFP4.9	notes/JFP.md#jfp49	D008
+KR.slots	duplicate waiter	Ordinary jfp47	differential	-	Count before permit	One used	1 then 7, released 1	PASS	JFP4.9	notes/JFP.md#jfp49	D009
+IDX.effect.loaded	flag truth table	Ordinary jfp47	ABI	-	Flags 0 through 3	Valid all, loaded only 1	Matched	PASS	JFP4.9	notes/JFP.md#jfp49	D010
+IDX.joy.effects	commands	Ordinary jfp47	ABI	-	Enabled and disabled	Command sequence	2 1 4 8 32 16	PASS	JFP4.9	notes/JFP.md#jfp49	D011
+RS.mod.result	hidden results	Ordinary jfp47	ABI	-	Five calls	Sentinel retained	12345678 retained	PASS	JFP4.9	notes/JFP.md#jfp49	D012
+RS.strings	prefix node accounting	Ordinary jfp47	independence	-	17 prefixes and full teardown	Equal multisets	Nine references each	PASS	JFP4.9	notes/JFP.md#jfp49	D013
+KR.base.pop	Cache and Instant	Initialized jfp47	ABI	-	Slots 1 and 5	Concrete RET 4	All four agree; base differs	PARTIAL	JFP4.9	notes/JFP.md#jfp49	D014
+RS.base.pop	DX9 and GL	Initialized jfp47	ABI	-	Slots 4 and 5	Concrete RET 4	All four agree; base differs	PARTIAL	JFP4.9	notes/JFP.md#jfp49	D014
+WS.base.pop	Water material and manager	Initialized jfp47	ABI	-	20 concrete positions	Same stack cleanup	Direct returns agree, two forward to slot 24; seven base positions differ	PARTIAL	JFP4.9	notes/JFP.md#jfp49	D014
+IS.driver.life	derived constructors and scalar deletion	Win32 jfp47	ABI	-	Observe interval after base ctor and six ownership graphs	No transient read	Overwritten before use, no ordinary destructor or vector proof	PARTIAL	JFP4.9	notes/JFP.md#jfp49	D015
+KS.intern	text overlap	8 workers jfp47	differential	-	32768 retained aliases and serial release	Accurate liveRefs	Retail short 39 43 20; local short 46 37 52; node and hits exact	FAIL	JFP4.9	notes/jfp/Memory.md#jfp49	D016
+RS.consumer	empty and valid cube	Ordinary jfp47	differential	-	Last face	Refuse then accept	12 vs 220 bytes on both sides	PASS	JFP4.9	notes/JFP.md#jfp49	D017
+WS.state	two passes	Win32 jfp47	differential	diff_ws_u8a	Bind and unbind	Pass zero only	Matched	PASS	JFP4.9	notes/JFP.md#jfp49	D018
+WS.matrix	three-axis multiply	Win32 jfp47	differential	diff_ws_u8a	Full product	Exact upload	3246 checks matched	PASS	JFP4.9	notes/JFP.md#jfp49	D019
+IDX.device.init	abstract handler	Ordinary jfp47	ABI	-	No pure call	CRT targets	747e and 68af thunks	PASS	JFP4.9	notes/JFP.md#jfp49	D020
+IDX.effect.active	child lifetime	Ordinary jfp47	ABI	-	Deferred and acquired	Stop and invalidate	14 stopped and released	PASS	JFP4.9	notes/JFP.md#jfp49	D021
+KS.crash.filter	sibling path	Ordinary jfp47	independence	-	Controlled executable	No ambiguous lookup	Private sibling only	PARTIAL	JFP4.9	notes/JFP.md#jfp49	D022
+RS.program	full and rejected inputs	Win32 jfp47	differential	diff_rs_u3	17 lists and 58 programs	1000 matched, missing and empty fail	Matched, two diagnostic exits 2	PASS	JFP4.9	notes/JFP.md#jfp49	D023
+RS.texture.io	mixed texture inputs	Win32 jfp47	differential	diff_rs_u6b	360 real, 240 generated	No differences	300 scenarios matched	PASS	JFP4.9	notes/JFP.md#jfp49	D024
+RS.null.format	classification only	Ordinary jfp47	independence	-	No unchecked Create	Zero maps to 20	Refused; stock resize not executed	PARTIAL	JFP4.9	notes/JFP.md#jfp49	D027
+R2D.sprite.text	positive and rejected files	Win32 jfp47	differential	diff_r2d	Real accepts and rejects	1326 accepted of 2002	124806 checks matched	PASS	JFP4.9	notes/JFP.md#jfp49	D028
+R3D.camera	ordered SSE	Win32 jfp47	differential	diff_r3d_u8	Raw words	Exact	152500 matched	PASS	JFP4.9	notes/JFP.md#jfp49	D029
+R3D.shape	ancestor masks	Ordinary jfp47	differential	-	12 setters	Ancestors only	Matched	PASS	JFP4.9	notes/JFP.md#jfp49	D030
+R3D.rotation	cached positions	Ordinary jfp47	differential	-	Child and leaf	-2 and -5	Matched	PASS	JFP4.9	notes/JFP.md#jfp49	D031
+R3D.volume	bounds and visibility	Win32 jfp47	differential	diff_r3d_u3	Raw bounds and U3b visibility	Exact	141000 and 79000 matched	PASS	JFP4.9	notes/JFP.md#jfp49	D032
+WS.tile	ownership	Win32 jfp47	differential	diff_ws_u9	All frees	No outstanding tiled blocks	100 matched	PASS	JFP4.9	notes/JFP.md#jfp49	D043
+IDX.keys	buffer failure and recovery	Ordinary jfp47	ABI	-	Real slot 14	LGLG	Matched	PASS	JFP4.9	notes/JFP.md#jfp49	D044
+IDX.mouse	clamp and record time	Ordinary jfp47	ABI	-	Real slot 14	Y 9 time 71	Matched	PASS	JFP4.9	notes/JFP.md#jfp49	D045
+IDX.stick	loss and absolute history	Ordinary jfp47	ABI	-	Real slot 14	LLG and snapshot 50	Matched	PASS	JFP4.9	notes/JFP.md#jfp49	D046
+UI.pair	activation matrix	Ordinary jfp47	independence	-	Two dependency sets	Twelve equal pairs	24 successful processes	PASS	JFP4.9	notes/JFP.md#jfp49	D050

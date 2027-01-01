@@ -4826,3 +4826,11 @@ These runs do not isolate a particular DLL or implicate the new server library.
   matrix (D050), checked nested colors through actual rendered glyphs, OSD
   indexing and key exhaustion. Twelve ordinary-name comparisons matched.
   Historical mixed game failure and briefing timing remain separate.
+
+## Jet Functional Parity — JFP4.9 subsystem gate (2027-01-02)
+
+- [Exit replay and integration matrix](notes/JFP.md#jfp49): repeated the
+  corrected cases, scoped concrete returns and both driver constructors.
+  D016 now reproduces global counter loss on both builds with exact node refs.
+  D002 remains a known unequal LZSS pair. No open confirmed port defect;
+  D014/15/27/59/60 remain unqualified. JFP5 not started.

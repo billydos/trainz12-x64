@@ -327,11 +327,47 @@ void strings(PStringCache& cache, PackedHeapMP& heap)
     CHECK(!chain.count && cache.liveRefs == live && cache.usedNodes == used);
     std::printf("reload nodes=%d hits=%d remaining=%d\n", cache.nodes - nodes, cache.hits - oldHits, chain.count);
 }
+
+// Separate diagnostic: the text overload's unlocked count can vary even within one build.
+void textOverlap(PStringCache& cache)
+{
+    constexpr int count = 8, rounds = 4096;
+    constexpr char key[] = "jfp-text-overlap";
+    PString pin(key);
+    auto* held = new PString[count * rounds];
+    const int live = cache.liveRefs, hits = cache.hits, nodes = cache.nodes;
+    HANDLE gate = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    CHECK(gate);
+    std::thread workers[count];
+    for (int i = 0; i < count; ++i) {
+        workers[i] = std::thread([&, i] {
+            CHECK(WaitForSingleObject(gate, 10000) == WAIT_OBJECT_0);
+            for (int j = 0; j < rounds; ++j) {
+                PString& target = held[i * rounds + j];
+                target.node = cache.Create(reinterpret_cast<const unsigned char*>(key), sizeof key - 1);
+                CHECK(target == pin);
+            }
+        });
+    }
+    CHECK(SetEvent(gate));
+    for (auto& worker : workers) worker.join();
+    CHECK(CloseHandle(gate));
+    CHECK(pin.node->refs == 1 + count * rounds && cache.nodes == nodes && cache.hits == hits + count * rounds);
+    const int delta = cache.liveRefs - live;
+    delete[] held;
+    CHECK(pin.node->refs == 1 && cache.liveRefs - live == delta - count * rounds);
+    std::printf("text held=%d counted=%d after=%d node=%d\n", count * rounds, delta, cache.liveRefs - live, pin.node->refs);
+}
 } // namespace
 
-int main()
+int main(int argc, char** argv)
 {
     CHECK(Jet::PString::Cache());
+    if (argc == 2 && !std::strcmp(argv[1], "text")) {
+        textOverlap(*Jet::PString::Cache());
+        return 0;
+    }
+    CHECK(argc == 1);
     allocation();
     pool();
     {

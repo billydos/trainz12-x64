@@ -186,3 +186,4 @@ UI.osd	InterfaceSystem	0x33e10	export	direct	OSDFont.cpp:GetWidth	Overlay measur
 UI.keys	InterfaceSystem	0x48c50	export	direct	StateBinds.cpp:RestoreKey	Callback registry	high	local	48ca4 marker
 UI.title	InterfaceSystem	0x7be0	virtual	direct	Row.cpp:SetTitle	Cluster caption	high	local	7c09 reload after unlink
 UI.sprite	InterfaceSystem	0x24110	export	direct	Sprite.cpp:SharedInstance	Final release	high	local	24153 dangling data
+KR.base.pop	KernelResource	0x85a0	virtual	folded	Resource.cpp:ResourceBin	Base slots 1 and 5	high	local	Concrete Cache 2fe0/32a0 and Instant 3810

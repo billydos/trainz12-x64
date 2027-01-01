@@ -389,3 +389,88 @@ cases, not physical monitor changes. Registration checked 155/161/161 slots.
   loss were not forced. Driver camera, distant lighting, fog and image quality
   require the isolated JFP5 game pair; [earlier observations](RenderOpenGL.md)
   are not fresh captures.
+
+## JFP4.9
+
+**Decision: ready for controlled JFP5 comparisons, not qualified as the game
+reference.** No outstanding confirmed reconstruction defect. Of 60 registered
+differences, 20 port and six fixture defects have linked fixes and replays,
+13 are retail quirks, 16 are intentional bounds or safety choices, and five
+remain suspected. The [observations](../tools/jfp/observations.tsv) retain
+negative controls, including current failures; these are not coverage rates.
+
+Subsystem evidence: [RenderSystem](jfp/RenderSystem.md), [sprites](#jfp42--render2dcore),
+[3D Core](Render3DCore.md#jfp43), [Foundation and Extension](jfp/Foundation.md),
+[display drivers](#jfp45), [water](WaterSystem.md#jfp46),
+[input](InputDirectX.md#jfp47), [interface and debug](Interface.md#jfp48).
+
+### Exit replay
+
+`JFP_COHORT=jfp47`, Win32 Release. Use the same signed-off DLL/MAP pairs
+as `jfp0/scans/abi.tsv` and the VC80-linked UI pair executables, not a local
+incremental build from an unrelated cohort.
+
+- `jfp_run.py` run `20270101T203009215658Z`: 25 successful modes. UID/version,
+  RS U3/U6/U6b, R2D, R3D U3/U3b/U8, WS U8a/U9, IS device, IW32 and all six
+  reciprocal UI/Debug pairs. U3: 17 lists and 58 programs; removing trainz.exe
+  or emptying the inputs in **throwaway** copies returned 2 with distinct
+  diagnostics. U6: 300 cases each with and without registration.
+- `jfp_core.py memory slots errors bitmap texture shader stream tex_bitmap dirty volume sprite bind observe`
+  matched 13 traces in `jfp4/run-tzxzv8xp`. Separately, [water](jfp/WaterABI.md)
+  matched 38 events in each of three graphs. The [private report](jfp/Errors.md)
+  matched `assert=0 fault=1 repeat=0 complete` with filters `1e920/32890`,
+  blocked dumps and no external reporter. D004/22: keep PE/header and initial
+  frame validation, path and handle safety. EIP, 50 saved frames, cycle break,
+  unknown address and overflow were checked, not corrupt memory recovery.
+- `jfp_abi.py` repeated initialized slots, 91/91 vb prefixes, modifiers,
+  keyboard, mouse, joystick, disabled and enabled effects. Abstract device
+  slot 18 reaches CRT handlers; no pure call. [Ownership](jfp/Ownership.md)
+  `witness-kkgokiiu` matched six graphs. [Startup](jfp/Startup.md) `tmpdc7jkds9`:
+  nine equal pre-KS references and matching node multiplicities at every one
+  of 17 prefixes and full teardown. No renamed originals in these graphs.
+
+### Residual decisions
+
+- D014. Follow the loaded targets in `jfp2/live.tsv`, not just table labels.
+  ResourceBin Cache/Instant slots 1/5, DX9/GL loaders 4/5, Generic/OceanSim
+  managers 0/2/4/6, FresWave/OneTex/Bump/Ocean materials 23/24/28: 28 concrete
+  positions. Direct return cleanup matched: 22 pop four bytes, six pop twenty.
+  Generic `b204/ee84` and OceanSim `c234/f9e4` also tail-jump through slot 24
+  on non-null material. Eleven **base** entries still differ. No unsafe base
+  call; reopen for a real base receiver and capture ESP around the call.
+- D015. After the InputDriver base call, DirectX retail `212e..2151` and local
+  `27ab..27cd` replace the displacement with `d−14` hex; Win32 `1194..11b7`
+  and `22cb..22ed` use `d−10`. Both read the vbtable, not the transient word,
+  with no intervening call. Complete and derived scalar releases match.
+  [Ordinary destructor, unwind and vector deletion](jfp/Layouts.md) need
+  evidence of actual use before changing MSVC-generated stores.
+- D016 is now an [observed shared accounting race](jfp/Memory.md#jfp49);
+  both violate the global count invariant. D002 remains a **different**
+  `plugin_probe` pair (`20270101T203254634022Z`): lines 2723–24 only,
+  identical compressed sizes and hashes but stock returns zero and local
+  decodes 20,000 bytes. D005 reproduces eight releases waiting on the ninth
+  distinct claimant in both isolated processes. D017 reproduces empty primary
+  refusal after 12 bytes, valid cube 220 bytes. No change to stock algorithms.
+- Keep the [registered](../tools/jfp/differences.tsv) protections (D025/26,
+  D033–38, D047, D051–54, D057); do not run unsafe stock cases. D027: both
+  classify Null format zero as 20 and reject it. Observe the actual caller
+  and conversion link **before** replacement; never force the unchecked path.
+  D059/60 require a controlled game pair, not more NullRender repetitions.
+
+### Integration matrix — not executed
+
+For each allowed cell use the [isolated runbook](agents/cutover.md#repeatable-game-checks).
+Pin identical stock TNI and daemon, known-good bindings, offline profile and
+asset snapshot, cache temperature, resolution, settings, route and camera.
+Record both processes' loaded hashes, sampling gaps and exits. Restore by hash
+between cells after both processes exit. No real profiles or route saves.
+
+| Order | Same-backend comparison | Required evidence or stop |
+|---|---|---|
+| 1 | DX9 retail vs retail, then WGL retail vs retail if supported | Establish repeat noise, menu, loading, shutdown, timing and memory. Stop on unstable control. |
+| 2 | DX9 retail vs 19 local; repeat separately on supported WGL | Same scenes, settled Quick Drive water sequence, distant light and fog, actual samples/stencil, frame times. Do not mix the failed D059 graph. |
+| 3 | Elevated on each stable pair | HUD and briefing at equal update counts (D060), motion, braking, long consist, unload, reload and no-save exit. Moscow stationary only if included. |
+| 4 | Narrow a differing boundary only after ownership review | Keep UI and Debug pairs intact. No split heaps, registries or statics. Stop on unexpected loaded paths, unsafe input, crashes or hangs; preserve logs. |
+
+No integration, TNI, daemon, x64, fullscreen or physical-device qualification
+is implied. Unresolved high-impact questions remain blockers for JFP6 sign-off.
