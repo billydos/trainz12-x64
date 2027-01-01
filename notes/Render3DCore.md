@@ -238,3 +238,66 @@ checks 17 classes, including RenderPolygon's second table, volume and collision
 dispatch and per-chunk material selection. The base zero-return at `0x79e0`
 does not produce a floating-point return in ST0. Run with both RenderSystem
 variants; the light getters must use the loaded dependency, not a second copy.
+
+## JFP4.3
+
+Win32 Release, `JFP_COHORT=jfp43b`, Render3DCore SHA-256 prefix `28cb106d1d99`
+and map `64f6dfd65`. The [register](../tools/jfp/differences.tsv) keeps the
+pre-fix controls. `jfp43` contains the intermediate camera-only cohort, not
+the combined result. All 2,500 Core thunks stayed local. The fresh 19-module
+inventory, maps, signatures, layout, RTTI and initialized ABI join passed their
+integrity checks. Core still has 68 static RTTI candidates in 376 tables; that
+is not a count of failed calls.
+
+### Four confirmed port defects
+
+- D029. The old U8 tolerance hid 105 words across 62 checks. Round 14 Orbit Y
+  was `7fe00000` vs `7fc00000`; round 28 debug translation [14] was `7fc00000`
+  vs `ffc00001`. Retain the SSE destination for the final position add and
+  position times inverse rotation. Strict U8 rejected the old DLL. The 500-round
+  repeat passed all 152,500 checks with each RenderSystem.
+- D030. `505b0` and `513a0` follow parent offset `+10`, not children. The
+  [dirty probe](../tools/jfp_dirty.cpp) warms root, parent, owner and child
+  before each of three shape assignments on four volume classes. The old masks
+  were `0 0 f f`, leaving the root at zero. Now `f f f 0`; the first box case
+  computes X 3..5 and the last assignment reaches 13..19.
+- D031. `522b4` marks the owner with `29` hex but passes `39` to descendants.
+  The child and leaf cached X 2 and 5 survived a half-turn before correction;
+  both graphs now report -2 and -5.
+- D032. U3 and U3b previously counted 9,084 and 698 different words but did
+  not fail. The `SetLocalVolume` test label also covered **reading back** an
+  AABB through `6cc0 → d9f0`. Preserve x87 projected extents, SSE operand order
+  in forward/inverse transforms, corner fitting and inverse rotation, and x87
+  subtraction in debug bounds. After the forward correction the remaining
+  1,902 U3 words localized to the inverse transform, including child aggregation.
+  Separate 1,000-case direct controls each for `38a0`, `3af0`, `49780` and
+  `49f40` (1/8/16 points) all matched. U3 now passes 141,000 checks, U3b
+  79,000 **including payloads**. U3b's failing material control does not see
+  completed geometry; initial debug box dimensions remain static evidence.
+
+### Other controls and limits
+
+`python -B tools/jfp_core.py pick volume dirty material sprite` produced five
+equal separate-process traces (`jfp4/run-q4gcu54v`).
+
+- [Picking](../tools/jfp_pick.cpp): actual camera, ViewPort and particle tree;
+  a test leaf supplies its geometry slot using Jet's own ray/sphere intersection.
+  Distinct roots, tangent, inside, behind, miss preserving outputs, ignore,
+  distance limit and face words were checked. Center picked the nearer child
+  at 5, then the parent at 11 after removal. A corner rectangle selected the
+  aggregate only until detach. `+0` and `-0` near planes both skipped geometry.
+  This is not a loaded mesh. `primitiveabi` separately passed 2,242 concrete
+  checks under each RenderSystem.
+- [Volumes](../tools/jfp_volume.cpp): sentinel output, child-only versus local
+  hit flags, endpoint rejection, detach and cached versus recalculated spheres.
+  Mip levels switch 4 → 5 immediately below and at 9. Foundation ObjectLOD
+  projected index sequence `2231320`, hysteresis `0110320`. The camera and
+  pixel scale are supplied; no GPU or asset LOD selection is inferred.
+- `jfp0/runs/20270101T194748652288Z`: 25 successful modes with `jfp_run.py`,
+  including U1/U1c, final15, U3/U3b, U5b final, U7/U8, U9a/U9b2/U9b remainder,
+  U10/U11, simple remainder, live paths, primitives, Foundation bone and shadow,
+  Water U8a/U9, RenderSystem U11 and graphics registration. U9b remainder and
+  U11 also passed 22 and 277 standalone checks. The latter is registration,
+  not full background loading. `jfp4/focused` repeats U5b final, U7 (100),
+  U8 and primitives with local RenderSystem, and Foundation bone (32), shadow
+  (12) and both Water controls with the new Core staged as a dependency.

@@ -4785,3 +4785,11 @@ These runs do not isolate a particular DLL or implicate the new server library.
   grammar. Added real file-to-texture loading, UV limits, stateful and plain
   NullRender draws, release and a deterministic 16/17 Canvas clipping boundary.
   No confirmed port defect. Next: JFP4.3.
+
+## Jet Functional Parity — JFP4.3 Render3DCore (2027-01-01)
+
+- [Geometry replay](notes/Render3DCore.md#jfp43): fixed D029–32, including stale
+  ancestor bounds and cached child positions after rotation. Restored x87/SSE
+  operand order. U3, U3b and U8 now fail on differing NaN payloads.
+- Verified positive and negative picks, volume output, portal and primitive
+  controls, mip and LOD transitions, and direct clients. No device or game run.

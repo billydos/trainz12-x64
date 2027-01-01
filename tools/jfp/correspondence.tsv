@@ -23,6 +23,28 @@ R2D.canvas	Render2DCore	0x1a80	export	direct	Canvas.cpp:171 Canvas::Update	Dirty
 R2D.canvas	Render2DCore	0x1c90	virtual	direct	Canvas.cpp:191 Canvas::Render	Display draw	medium	local	Active segments and wire state
 R2D.selection	Render2DCore	0x2d60	virtual	direct	Canvas.cpp:279 SelectionBox::Render	Overlay draw	medium	local	Selection box geometry and colours
 R3D.pick	Render3DCore	0x73b40	export	direct	ViewPort.cpp:664 ViewPort::GetElementAt	diff_r3d_u8.cpp:1083	high	local	export 1281; MODLOG.md:4027
+R3D.pick	Render3DCore	0x13ee0	export	direct	SimpleRemainCamera.cpp:203 Camera::GetRay	ViewPort::GetElementAt	high	local	73b95 camera ray
+R3D.pick	Render3DCore	0x4f710	virtual	direct	Particle.cpp:1483 Particle::TestCollision	Scene slot 34	high	local	4f7a3 world to local, 4f7c8 geometry
+R3D.pick	Render3DCore	0x59020	export	direct	Ray.cpp:160 Ray::TestCollision	Leaf sphere intersection	high	local	Two roots
+R3D.pick	Render3DCore	0x73c10	virtual	direct	ViewPort.cpp:674 ViewPort::GetAllWithin	Plane selection	high	local	Append through Particle 4f950
+R3D.camera	Render3DCore	0x15540	export	direct	Camera.cpp:879 Camera::Orbit	Position plus offset	high	local	158c3..158e7 payload selection
+R3D.camera	Render3DCore	0x22d00	virtual	direct	DebugViewPort.cpp:108 DebugViewPort::Render	Debug view translation	medium	local	22fc0..22fe4 ordered MULSS
+R3D.volume	Render3DCore	0xd9f0	export	direct	AxisAlignedBoxTail.cpp:34 AxisAlignedBox	6cc0 and 50900	high	local	Projected extents use x87, then SSE
+R3D.volume	Render3DCore	0x38a0	export	direct	OrientedBox.cpp:214 OrientedBox::Transform	LocalToGlobal	high	local	52880 child accumulation
+R3D.volume	Render3DCore	0x3af0	export	direct	OrientedBox.cpp:256 OrientedBox::InverseTransform	GlobalToLocal	high	local	50aa0 through 4f320
+R3D.volume	Render3DCore	0x49780	export	direct	OrientedBox.cpp:292 OrientedBox::CalcCorners	OrientedBox::Maximize	high	local	Eight signed corners
+R3D.volume	Render3DCore	0x49f40	export	direct	OrientedBox.cpp:333 OrientedBox::Init	OrientedBox::Maximize	high	local	48af0 and Eigen3
+R3D.volume	Render3DCore	0x518d0	virtual	direct	ParticleBoundingSphere.cpp:294 RecalculateOrientedBoxVolume	Sphere inverse rotation	high	local	NaN selection
+R3D.volume	Render3DCore	0x50af0	virtual	direct	ParticleBoundingView.cpp:116 CreateRenderableObject	AABB creation	medium	local	50b90..50bc2 x87; actual shape not captured
+R3D.shape	Render3DCore	0x505b0	virtual	direct	ParticleAxisAlignedBoundingBox.cpp:76 SetLocalVolume	Slots 7..9	high	local	6be0 and 6bb0 forward, ancestors via +10
+R3D.shape	Render3DCore	0x513a0	virtual	direct	ParticleBoundingSphere.cpp:146 SetLocalVolume	Slots 7..9	high	local	50fc0 and 51020 forward, ancestors via +10
+R3D.rotation	Render3DCore	0x52100	export	direct	ParticleBoundingVolume.cpp:522 SetOrientationChanged	Particle and Camera	high	local	522b4 self 29, 522b8 descendants 39
+R3D.lod	Render3DCore	0x7710	export	direct	Particle.cpp:678 GetGlobalBoundingSphere	Explicit out and dirty state	high	local	Cached and recomputed
+R3D.lod	Render3DCore	0x72c70	export	direct	SimpleRemainViewPoint.cpp:351 CalcWantedMipLevelsForCull	Projected cull	high	local	Truncation near nine
+R3D.lod	Render3DFoundation	0x1f560	export	direct	ObjectLOD.cpp:64 ObjectLOD::FindLOD	Sphere and camera	high	local	Center, near and far projection
+R3D.lod	Render3DFoundation	0x1f720	export	direct	ObjectLOD.cpp:92 ObjectLOD::FindLODIndex	Projection result	high	local	Stateful threshold selection
+R3D.portal	Render3DCore	0x2ba80	export	direct	Portals.cpp:140 PhysicalPortal::SetNonReenterant	Portal state	medium	local	U9a and remainder
+R3D.portal	Render3DCore	0x2bb30	export	direct	U9bRem.cpp:608 VirtualPortal::SetWarpMatrix	Virtual portal transforms	medium	local	U9b remainder
 WS.bump.draw	WaterSystem	0x5f60	export	direct	WaterBumpMaterial.cpp:264 WaterBumpMaterial::RenderChunk	WaterBumpMaterial	high	local	Export 370; notes/jfp/WaterSystem.md
 WS.bump.constants	WaterSystem	0x61d0	export	direct	WaterBumpMaterial.cpp:350 SetupVertexProgramConstants	WaterBumpMaterial	high	local	Export 439; notes/jfp/WaterSystem.md
 WS.ocean.constants	WaterSystem	0x149e0	export	direct	WaterOceanMaterial.cpp:361 SetupVertexProgramConstants	WaterOceanMaterial	high	local	Export 441; notes/jfp/WaterSystem.md
