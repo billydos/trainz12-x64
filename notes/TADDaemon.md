@@ -515,6 +515,51 @@ reconstruction, synchronous host/SQL rebuild (`4A3AD9/4A3D71`), or online
 listing reset (`4A3F1E`) is claimed. Keep interrupted publication and
 concurrent scheduling checks separate in FP4 and FP5.
 
+### FP4 — persistence
+
+**Interrupted SQL rebuild.** `46DBCF` accepts a readable primary without
+running recovery. `46D873/46DA94` try the temporary image and backup;
+`46DA3D/46DB59` republish through `46B560`. The local SQL rebuild marker
+is an additional safeguard, not part of the stock file format. Even with
+a valid primary, [Open](../src/taddaemon/AssetStore.cpp) must publish the
+rescanned TDX before clearing `cache/assets.sql.rebuild`. If rotation fails,
+opening fails and the next start repeats the scan rather than accepting
+the old index alongside the rebuilt dependency database.
+
+[Store regression](../src/taddaemon/tests/diff_store.cpp): force a failed
+scan, then deny rename of the readable primary during retry. Check the marker,
+old primary and staged row, release the lock, retry and compare the published
+row, BKU bytes and SQL edges through a clean reopen. This does not imply
+an atomic transaction across TDX, SQL and package files.
+
+**Coverage and limits.** The comparison covers the following persistence
+boundaries. Original addresses identify static evidence; the failure injections
+and process exits below exercise the replacement in private directories.
+
+| Transition | 61388 evidence | Local behavior and check |
+|---|---|---|
+| Warm, cold and rescue | `46DBCF`, `46D873`, `46DA94`, `46AF9C` | Primary, temporary, BKU, prebuilt, then package scan. A clean warm open does not rotate. Rescue preserves a complete temporary image as BKU before writing a new primary. [Store tests](../src/taddaemon/tests/diff_store.cpp) compare the actual bytes and a second open. |
+| Reject vs protect | `44CD51/44CD8F/44CDA6/44CE62` | [Reader tests](../src/taddaemon/tests/diff_writer.cpp) distinguish absence and structural errors (including the failed-read sentinel) from unreadable files and well-formed newer headers. Protect the latter even in a lower-priority slot before overwriting it. Header checks do not exclude an external swap after inspection. |
+| SQL schema | `475260–47547E`, `475938–475951`, `590002/5902BA` | [Database tests](../src/taddaemon/tests/diff_dependencies.cpp) cover creation, unversioned, negative, v1, v2, incompatible and corrupt inputs. Preserve the stock v1 statement, including its mismatched table. Rescue incompatible SQL once, never replace an existing rescue. Execution errors roll back rather than authorize recreation. |
+| SQL writes | `47486E/47487E`, `474A4C/474A5C`, `474ABC` | Preserve repeated writes and partial success for ordinary updates. A package batch uses one savepoint. Stop immediately if a trigger ends that transaction: another step would otherwise commit outside the savepoint. Check WAL reads before checkpoint, rollback and reopen. |
+| Publish | `44B1ED`, `46B560`, `570185` | Reject failed seeks and short writes, including the final size patch. A failed capture cannot write an older generation. Publish only a complete image and increment the IPC counter only after replacement. Local primary rotation is later than `46AD00`. |
+| Timers and shutdown | `46B65C`, `46B9E1–46BA57`, `467690`, `46C288` | [Scheduler tests](../src/taddaemon/tests/diff_scheduler.cpp) compare adjacent float times, contention, failure, same-bit edits during save, worker join and final inline retry. IPC is sampled every live tick rather than only when stock gates permit a write. |
+
+**Interrupted package publication.** The store reserves `cache/assets.sql.rebuild`
+before mutating packages and their SQL edges. Only publication covering the
+latest package generation can retire it. A child in `diff_store` exits without
+closing either database after installation. The parent starts from the old
+readable TDX, checks the package on disk and SQL edges, then forces a failed
+shutdown after removal and reopens again. Prebuilt SQL must be quiescent:
+reject a WAL or rollback journal and stage the copy before exposing it as
+`assets.sql`. Never use the prebuilt source as the writable database.
+
+The marker requests reconciliation, not a transaction log. It cannot
+recover arbitrary edits in memory, undo a partially moved directory, or
+restore SQL from BKU. A process exit is not a power-loss test. Keep copies
+of the entire closed profile; testing full-volume failure remains a separate
+opt-in [disposable volume check](#u12-periodic-persistence).
+
 ### Class and dispatch map
 
 Read 32-bit MSVC complete object locators immediately before the address points. Walk the
@@ -1043,9 +1088,11 @@ content, network transfers, accounts or external TNI services.
 
 ## U12: periodic persistence
 
-The timer is not disabled. Idle service can save eligible work after five seconds
-without IPC. Under load the first unsaved edit sets a separate 120-second deadline;
-later edits, busy work and reads cannot reset it. This bounds eligibility, not
+The timer is not disabled. Eligible work can save when an IPC requester has
+waited **more than** five seconds, activity is older than 15 seconds (bit 0)
+or 120 seconds (other eligible bits), or the last completed temporary write
+is older than 120 seconds. Under load the first unsaved edit sets a separate
+120-second deadline; later edits, busy work and reads cannot reset it. This bounds eligibility, not
 disk completion or recovery time. The main loop must run and the previous writer
 must finish. A failed operation retains its dirty bits for retry after five seconds.
 Explicit flush waits, and shutdown makes a final synchronous attempt and reports
@@ -1072,8 +1119,8 @@ then replace `cache/assets.bku` with the old primary and rename the new file to
 Startup prefers primary, complete temporary, backup, then prebuilt. Missing or
 structurally rejected images allow fallback; an access or allocation failure
 stops recovery instead of publishing a smaller image over a potentially good
-one. `cache/assets.sql.rebuild` requests another forced package scan if rebuilding
-SQL did not finish. An edit held open by 208 is visible to the editor, but the
+one. `cache/assets.sql.rebuild` requests another forced package scan until
+the rebuilt index has been published. An edit held open by 208 is visible to the editor, but the
 writer uses the last committed archive row until 209. There is no atomic
 transaction across TDX, SQL and package contents.
 

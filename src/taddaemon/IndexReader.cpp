@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <climits>
 #include <fstream>
 #include <stdexcept>
 
@@ -26,7 +27,8 @@ public:
             if (!file.read(reinterpret_cast<char*>(&seed), 4)) return;
             offset += 4;
         }
-        if (header[1] >= 20 && header[1] <= 50 && header[1] != 37) version = header[1];
+        // 44CD51: UINT_MAX is the failed-read sentinel, not a newer format.
+        if (header[1] >= 20 && header[1] != 37 && header[1] != UINT_MAX) version = header[1];
     }
 
     bool IsOpen() const override { return version != 0; }
@@ -86,11 +88,14 @@ bool Decode(IndexStream& in, AssetIndex& index)
 }
 
 // Only absence or a structural rejection permits replacing a candidate with a fallback.
-IndexSource Candidate(const std::filesystem::path& path, AssetIndex& index, IndexSource source)
+IndexSource Candidate(const std::filesystem::path& path, AssetIndex* index, IndexSource source)
 {
+    if (path.empty() || path.native().find(L'\0') != std::wstring::npos) return IndexSource::Unavailable;
     try {
         IndexStream in(path);
-        if (Decode(in, index)) return source;
+        // Stock rejects versions above 50 at 44CE62. Do not recover over a newer database.
+        if (in.version > 50) return IndexSource::Unavailable;
+        if (index && Decode(in, *index)) return source;
         if (!in.ReadError()) return IndexSource::None;
         std::error_code ec;
         if (!std::filesystem::exists(path, ec) && !ec) return IndexSource::None;
@@ -105,15 +110,20 @@ IndexSource Candidate(const std::filesystem::path& path, AssetIndex& index, Inde
 
 bool ReadIndex(const std::filesystem::path& path, AssetIndex& index)
 {
-    return Candidate(path, index, IndexSource::Primary) == IndexSource::Primary;
+    return Candidate(path, &index, IndexSource::Primary) == IndexSource::Primary;
+}
+
+bool CanReplaceIndex(const std::filesystem::path& path)
+{
+    return Candidate(path, nullptr, IndexSource::None) != IndexSource::Unavailable;
 }
 
 IndexSource LoadIndex(const std::filesystem::path& userData, const std::filesystem::path& prebuilt, AssetIndex& index)
 {
-    auto result = Candidate(userData / "assets.tdx", index, IndexSource::Primary);
-    if (result == IndexSource::None) result = Candidate(userData / "cache/assets.tdx", index, IndexSource::Temporary);
-    if (result == IndexSource::None) result = Candidate(userData / "cache/assets.bku", index, IndexSource::Backup);
-    if (result == IndexSource::None) result = Candidate(prebuilt / "assets.tdx", index, IndexSource::Prebuilt);
+    auto result = Candidate(userData / "assets.tdx", &index, IndexSource::Primary);
+    if (result == IndexSource::None) result = Candidate(userData / "cache/assets.tdx", &index, IndexSource::Temporary);
+    if (result == IndexSource::None) result = Candidate(userData / "cache/assets.bku", &index, IndexSource::Backup);
+    if (result == IndexSource::None) result = Candidate(prebuilt / "assets.tdx", &index, IndexSource::Prebuilt);
     return result;
 }
 

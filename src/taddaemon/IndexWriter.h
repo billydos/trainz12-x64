@@ -30,6 +30,7 @@ private:
     std::vector<unsigned char> stale;
     size_t next = 0;
     unsigned count = 0;
+    bool complete = false;
     std::string maps, metadata;
     std::timed_mutex edits;
 };

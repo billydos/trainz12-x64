@@ -4,6 +4,7 @@
 #include <barrier>
 #include <cassert>
 #include <cmath>
+#include <stdexcept>
 #include <thread>
 
 namespace {
@@ -43,8 +44,8 @@ void Gates()
         ++writes;
         return true;
     }, Ok, Ok);
-    assert(saves.MarkDirty(0xa4, 0));
-    assert(!saves.Tick(120, 6) && saves.Tick(Next(120), 6, true) && saves.Wait());
+    assert(saves.MarkDirty(0xa4, 380));
+    assert(!saves.Tick(500, 6) && saves.Tick(Next(500), 6, true) && saves.Wait());
     assert(!saves.Dirty() && writes == 1);
     for (unsigned bit : {1u, 2u, 8u, 0x10u, 0x40u}) {
         assert(saves.MarkDirty(bit, 501));
@@ -53,6 +54,12 @@ void Gates()
         assert(saves.Tick(501, Next(5)) && saves.Wait());
     }
     assert(writes == 6);
+    // A long clean interval counts towards the stock last-write deadline, not the age bound.
+    assert(saves.MarkDirty(2, 621));
+    assert(!saves.Tick(621) && !saves.Tick(Next(621), 0, true));
+    assert(saves.Tick(Next(621)) && saves.Wait() && writes == 7);
+    assert(saves.MarkDirty(4, 800) && !saves.Tick(800, 6));
+    assert(saves.Flush() && saves.Close() && writes == 8);
 
     SaveScheduler delayed(Ok, Ok, Ok);
     assert(delayed.MarkDirty(2, 1));
@@ -74,6 +81,43 @@ void Retry()
     assert(saves.Tick(131) && !saves.Wait() && saves.Dirty() == 10 && publications == 1);
     assert(saves.Tick(136) && saves.Wait() && !saves.Dirty());
     assert(writes == 4 && rotations == 3 && publications == 2);
+
+    // The next float below the retry deadline must not trigger a write.
+    int attempts = 0;
+    SaveScheduler rounded([&] {
+        if (++attempts == 1) throw std::length_error("snapshot");
+        return true;
+    }, Ok, Ok);
+    assert(rounded.MarkDirty(1, 0.0000002f) && !rounded.Flush());
+    assert(!rounded.Tick(5, 6) && rounded.Tick(Next(5), 0, true) && rounded.Wait());
+    assert(!rounded.Dirty() && attempts == 2);
+}
+
+void RetryGeneration()
+{
+    std::barrier phase(2);
+    int writes = 0;
+    SaveScheduler saves([&] {
+        if (++writes <= 2) {
+            phase.arrive_and_wait();
+            phase.arrive_and_wait();
+        }
+        if (writes == 1) throw std::bad_alloc();
+        return true;
+    }, Ok, Ok);
+    assert(saves.MarkDirty(8, 1) && saves.Tick(1, 6));
+    phase.arrive_and_wait();
+    assert(saves.TakeChanges() == 8 && !saves.Tick(20));
+    assert(saves.MarkDirty(2, 18));  // Arrived with an older timestamp than the last tick.
+    phase.arrive_and_wait();
+    assert(!saves.Wait() && saves.Dirty() == 10 && saves.TakeChanges() == 2);
+    assert(!saves.Tick(24, 6) && saves.Tick(25, 0, true));
+    phase.arrive_and_wait();
+    assert(saves.MarkDirty(2, 26));
+    phase.arrive_and_wait();
+    assert(saves.Wait() && saves.Dirty() == 2 && saves.TakeChanges() == 2);
+    assert(!saves.Tick(26) && saves.Tick(26, 6) && saves.Wait());
+    assert(!saves.Dirty() && !saves.TakeChanges() && writes == 3);
 }
 
 void SilentMetadata()
@@ -91,6 +135,19 @@ void SilentMetadata()
 void Contention()
 {
     std::barrier phase(2);
+    SaveScheduler pending(Ok, Ok, Ok);
+    std::jthread editor([&] {
+        std::lock_guard lock(pending.Mutex());
+        assert(pending.MarkDirty(1, 1));
+        phase.arrive_and_wait();
+        phase.arrive_and_wait();
+    });
+    phase.arrive_and_wait();
+    assert(!pending.TakeChanges() && !pending.Tick(17));
+    phase.arrive_and_wait();
+    editor.join();
+    assert(pending.TakeChanges() == 1 && pending.Tick(17) && pending.Wait());
+
     int writes = 0;
     auto pause = [&] {
         if (writes == 1) {
@@ -105,6 +162,7 @@ void Contention()
         phase.arrive_and_wait();
         std::unique_lock query(saves.Mutex(), std::try_to_lock);
         assert(query && (saves.Dirty() & 2) && saves.MarkDirty(bit, 21));
+        query.unlock();
         assert(!saves.Tick(22, 6));
         phase.arrive_and_wait();
     }
@@ -134,17 +192,20 @@ void Shutdown()
         ++attempts;
         return true;
     }, Ok, [&] {
-        if (attempts == 1) {
-            phase.arrive_and_wait();
-            phase.arrive_and_wait();
-        }
+        phase.arrive_and_wait();
+        phase.arrive_and_wait();
         return false;
     });
     assert(failed.MarkDirty(2, 0) && failed.Tick(6, 6));
     phase.arrive_and_wait();
     assert(failed.MarkDirty(8, 7) && failed.Dirty() == 10);
     phase.arrive_and_wait();
-    assert(!failed.Close() && !failed.Close());
+    std::jthread closing([&] { assert(!failed.Close()); });
+    phase.arrive_and_wait();  // Inline retry: no new generation may start.
+    assert(!failed.MarkDirty(1, 8) && !failed.Tick(130, 6) && failed.Dirty() == 10);
+    phase.arrive_and_wait();
+    closing.join();
+    assert(!failed.Close() && !failed.Flush() && !failed.Wait());
     assert(attempts == 2 && failed.Dirty() == 10);
 }
 }  // namespace
@@ -155,6 +216,7 @@ int main()
     Gates();
     Retry();
     SilentMetadata();
+    RetryGeneration();
     Contention();
     Shutdown();
 }

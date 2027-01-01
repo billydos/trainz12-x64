@@ -358,6 +358,8 @@ void IndexSnapshot::Invalidate(size_t row)
 
 bool IndexSnapshot::Capture(const AssetIndex& index, std::recursive_mutex& mutex)
 {
+    // Capture reuses the image in place; after any failure it may contain a partial generation.
+    complete = false;
     std::vector<AssetRecord> batchRows;
     size_t previous = SIZE_MAX;
     constexpr unsigned char encoding = 2;
@@ -392,7 +394,8 @@ bool IndexSnapshot::Capture(const AssetIndex& index, std::recursive_mutex& mutex
             if (!settle) settle.lock();
             lock.unlock();
             Body aliases(maps);
-            return Maps(aliases, index);
+            complete = Maps(aliases, index);
+            return complete;
         }
         const auto end = std::min(size, (next + 1) * batch);
         // Win32 can hand a critical section straight back to the writer, starving
@@ -408,7 +411,7 @@ bool IndexSnapshot::Capture(const AssetIndex& index, std::recursive_mutex& mutex
 
 bool IndexSnapshot::Write(const std::filesystem::path& output) const
 {
-    return WriteFileImage(output, [&](TStream& file) {
+    return complete && WriteFileImage(output, [&](TStream& file) {
         return Encode(file, count, [&](Body& body) {
             auto append = [&](const std::string& bytes) {
                 return body.Write(bytes.data(), static_cast<unsigned>(bytes.size())) == bytes.size();

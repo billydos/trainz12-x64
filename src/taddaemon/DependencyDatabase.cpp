@@ -47,45 +47,58 @@ DependencyDatabase::OpenError Schema(sqlite3* db, bool fresh)
     bool prepared = true;
     if (!fresh) {
         sqlite3_stmt* statement = nullptr;
-        prepared = sqlite3_prepare_v2(db, "SELECT Version FROM TADDatabaseVersion", -1,
-                                     &statement, nullptr) == SQLITE_OK;
-        int version = -1;
-        if (prepared && sqlite3_step(statement) == SQLITE_ROW) version = sqlite3_column_int(statement, 0);
-        sqlite3_finalize(statement);
-        if (version == 2) return Error::None;
-        if (version != 1 && version != -1) return Error::RecreateRequired;
+        const int rc = sqlite3_prepare_v2(db, "SELECT Version FROM TADDatabaseVersion", -1, &statement, nullptr);
+        if (rc != SQLITE_OK && rc != SQLITE_ERROR) return Error::Statement;
+        prepared = rc == SQLITE_OK;
+        if (prepared) {
+            const int step = sqlite3_step(statement);
+            const int version = step == SQLITE_ROW ? sqlite3_column_int(statement, 0) : -1;
+            sqlite3_finalize(statement);
+            if (step != SQLITE_ROW && step != SQLITE_DONE) return Error::Statement;
+            if (version == 2) return Error::None;
+            if (version != 1 && version != -1) return Error::RecreateRequired;
+        }
     }
 
     // Unlike the destructive retry at 475260, roll back a failed migration on the copy.
     if (!Exec(db, "BEGIN")) return Error::Statement;
+    constexpr auto baseIndex = "CREATE INDEX IF NOT EXISTS DependenciesDependencyBaseIndex ON Dependencies ( DependencyBase )";
     if (fresh) {
         if (!Exec(db, "CREATE TABLE IF NOT EXISTS Dependencies (Parent BIGINT, Dependency BIGINT, DependencyBase BIGINT);"
                       "CREATE INDEX IF NOT EXISTS DependenciesParentIndex ON Dependencies ( Parent );"
-                      "CREATE INDEX IF NOT EXISTS DependenciesDependencyIndex ON Dependencies ( Dependency )"))
+                      "CREATE INDEX IF NOT EXISTS DependenciesDependencyIndex ON Dependencies ( Dependency )") ||
+            !Exec(db, baseIndex))
             return Error::Statement;
     } else {
         // 5CD600 really names a different table. Do not silently repair the stock SQL.
-        if (!Exec(db, "ALTER TABLE Dependencies ADD DependencyBase BIGINT") ||
-            !Exec(db, "UPDATE DRMDatabaseVersion SET DependencyBase = (Dependency & ((1 << 57) - 1))"))
-            return Error::RecreateRequired;
+        for (const char* sql : {"ALTER TABLE Dependencies ADD DependencyBase BIGINT",
+                                "UPDATE DRMDatabaseVersion SET DependencyBase = (Dependency & ((1 << 57) - 1))",
+                                baseIndex}) {
+            sqlite3_stmt* statement = nullptr;
+            const int rc = sqlite3_prepare_v2(db, sql, -1, &statement, nullptr);
+            if (rc != SQLITE_OK) return rc == SQLITE_ERROR ? Error::RecreateRequired : Error::Statement;
+            // 5902BA ignores execution errors. A failed write is not evidence of an incompatible schema.
+            const int step = sqlite3_step(statement);
+            sqlite3_finalize(statement);
+            if (step != SQLITE_DONE) return Error::Statement;
+        }
     }
-    if (!Exec(db, "CREATE INDEX IF NOT EXISTS DependenciesDependencyBaseIndex ON Dependencies ( DependencyBase )"))
-        return fresh ? Error::Statement : Error::RecreateRequired;
 
     // 590002 / 475938: even an ignored prepare failure sticks until close.
-    const bool created = Exec(db, "CREATE TABLE TADDatabaseVersion (Version INT)");
-    const bool inserted = Exec(db, "INSERT INTO TADDatabaseVersion VALUES ( 2 )");
-    if (!Exec(db, "UPDATE TADDatabaseVersion SET Version = 2") || !prepared || !created || !inserted)
+    if (!Exec(db, "CREATE TABLE TADDatabaseVersion (Version INT);"
+                  "INSERT INTO TADDatabaseVersion VALUES ( 2 );"
+                  "UPDATE TADDatabaseVersion SET Version = 2") || !prepared)
         return Error::Statement;
     return Error::None;
 }
 
 // 47486E/7E, 474A4C/5C: the second step runs the write again (auto-reset at 531BD1).
-bool WriteTwice(sqlite3_stmt* statement, bool atomic)
+bool WriteTwice(sqlite3* db, sqlite3_stmt* statement, bool atomic)
 {
     const int first = sqlite3_step(statement);
-    // An error may already have rolled back the entire package savepoint.
-    const int second = atomic && first != SQLITE_DONE ? first : sqlite3_step(statement);
+    // A transaction-wide rollback must not turn the second step into an independent commit.
+    const bool again = first == SQLITE_DONE || (!atomic && !sqlite3_get_autocommit(db));
+    const int second = again ? sqlite3_step(statement) : first;
     sqlite3_reset(statement);
     return first == SQLITE_DONE && second == SQLITE_DONE;
 }
@@ -201,15 +214,15 @@ bool DependencyDatabase::ReplaceRows(KUID parent, std::span<const KUID> dependen
     const auto key = Pack(parent);
     auto* remove = statements[Erase];
     auto* insert = statements[Insert];
-    bool ok = sqlite3_bind_int64(remove, 1, key) == SQLITE_OK && WriteTwice(remove, atomic);
+    bool ok = sqlite3_bind_int64(remove, 1, key) == SQLITE_OK && WriteTwice(db, remove, atomic);
     const KUID* previous = nullptr;
     for (const KUID& id : dependencies) {
-        if (atomic && !ok) break;
+        if (!ok && (atomic || sqlite3_get_autocommit(db))) break;
         if (previous && *previous == id) continue;
         previous = &id;
         if (sqlite3_bind_int64(insert, 1, key) != SQLITE_OK ||
             sqlite3_bind_int64(insert, 2, Pack(id)) != SQLITE_OK ||
-            sqlite3_bind_int64(insert, 3, Pack(Base(id))) != SQLITE_OK || !WriteTwice(insert, atomic)) ok = false;
+            sqlite3_bind_int64(insert, 3, Pack(Base(id))) != SQLITE_OK || !WriteTwice(db, insert, atomic)) ok = false;
     }
     return ok;
 }

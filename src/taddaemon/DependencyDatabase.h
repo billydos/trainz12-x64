@@ -21,7 +21,7 @@ public:
     bool Open(const char* privatePath, OpenError* error = nullptr);
     void Close();
 
-    // As in 474780, a failed insert does not undo the other edges.
+    // As in 474780, keep successful edges after a failed insert unless SQLite rolled back the savepoint.
     bool Replace(KUID parent, std::span<const KUID> dependencies);
 
     struct Update { KUID parent; std::vector<KUID> edges; };

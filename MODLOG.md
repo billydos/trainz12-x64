@@ -4625,3 +4625,19 @@ These runs do not isolate a particular DLL or implicate the new server library.
   content outside repair and invalidate dependent caches on changed results.
 - Check base and builtin archives during repair. Leave incomplete work pending
   instead of treating inaccessible or unindexed archive contents as removed.
+
+## TADDaemon — FP4 interrupted SQL rebuild
+
+- Keep the [rebuild marker](notes/TADDaemon.md#fp4--persistence) until the
+  rescanned index is on disk, even when the previous primary is readable.
+  A failed rotation now blocks startup and preserves the retry on reopen.
+
+## TADDaemon — FP4 persistence comparison
+
+- [Compare warm start, recovery, migration and save timing](notes/TADDaemon.md#fp4--persistence).
+  Preserve unreadable and newer index candidates, including backup slots.
+  Keep pending package changes recoverable after a process exit before TDX publication.
+- Stop SQL updates after a transaction rollback and distinguish failed writes
+  from incompatible schemas. Stage prebuilt SQL from closed snapshots only.
+- Restore the deadline based on the last completed temporary write. Join a
+  dirty shutdown save before the final inline retry.

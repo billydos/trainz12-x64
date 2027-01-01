@@ -28,6 +28,7 @@ public:
     bool Close();  // Join and save remaining changes inline. Destruction only joins.
 
 private:
+    void Advance(float now);
     bool Write();
     bool Start();
     bool Join();
@@ -35,7 +36,8 @@ private:
     Operation writeTemp, rotate, publish;
     std::recursive_mutex index;
     unsigned dirty = 0, saving = 0, changes = 0;
-    float activity = 0, oldest = 0, retryAt = 0;
+    float activity = 0, oldest = 0, lastWrite = -1;
+    double retryAt = 0;
     bool closed = false;
     std::atomic<float> clock{0};
 

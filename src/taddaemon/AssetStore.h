@@ -62,12 +62,12 @@ private:
     bool Rotate();
     bool WriteTemp();
     bool Publish();
-    bool PackageResult(bool success);
+    bool UpdatePackages(auto&& operation);
     bool SetSetting(unsigned command, TStream& input);
     bool OpenSql(const std::filesystem::path& prebuilt, bool& rebuild);
 
     std::mutex settingsMutex;
-    const std::filesystem::path root, primary, temp, backup;
+    const std::filesystem::path root, primary, temp, backup, marker;
     std::filesystem::path gameRoot;
     AssetIndex index;
     DependencyDatabase database;
@@ -77,6 +77,8 @@ private:
     std::atomic<float> clock{0};
     bool active = false;
     bool havePrimary = false;
+    bool packagePending = false;
+    uint64_t capturedGeneration = 0;
     IndexSnapshot snapshot;
     SaveScheduler scheduler;
 };

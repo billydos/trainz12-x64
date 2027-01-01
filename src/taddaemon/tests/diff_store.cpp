@@ -9,6 +9,7 @@
 #include "TestRepair.h"
 
 #include <windows.h>
+#include <sqlite3.h>
 #include <algorithm>
 #include <cstdlib>
 #include <cassert>
@@ -558,6 +559,163 @@ void Settings(AssetStore& store, const fs::path& primary)
     assert(store.Repair(150) && !store.Index().tables.state);
 }
 
+void FutureIndex(const fs::path& root)
+{
+    const auto cache = root / "cache", base = root / "base";
+    const auto primary = root / "assets.tdx", temp = cache / "assets.tdx", backup = cache / "assets.bku";
+    assert(fs::create_directories(cache));
+    Seed(primary, "Current");
+    DependencyDatabase db;
+    assert(db.Open((root / "assets.sql").string().c_str()));
+    db.Close();
+    const auto saved = Bytes(primary);
+    auto future = saved;
+    future[4] = 51;
+    for (const auto& file : {temp, backup}) {
+        std::ofstream(file, std::ios::binary).write(future.data(), future.size());
+        AssetStore store(root);
+        assert(store.Open(base) && store.Source() == IndexSource::Primary && !store.Dirty());
+        Rating(store, true);
+        assert(!store.Close() && store.Dirty());
+        assert(Bytes(file) == future && Bytes(primary) == saved);
+        assert(fs::remove(file));
+    }
+    // The complete temporary file wins, but rescue must not destroy an unreadable newer BKU.
+    assert(fs::remove(primary));
+    const auto ready = Bytes(temp);
+    std::ofstream(backup, std::ios::binary).write(future.data(), future.size());
+    {
+        AssetStore store(root);
+        assert(!store.Open(base) && !fs::exists(primary));
+        assert(Bytes(temp) == ready && Bytes(backup) == future);
+    }
+    assert(fs::remove(backup));
+    AssetStore store(root);
+    assert(store.Open(base) && store.Source() == IndexSource::Temporary && store.Index().Find(asset)->rating == 5);
+    assert(Bytes(backup) == ready && store.Close());
+}
+
+void SqlRecovery(const fs::path& root)
+{
+    const auto base = root / "base", cache = root / "cache", sql = root / "assets.sql";
+    const auto primary = root / "assets.tdx", marker = cache / "assets.sql.rebuild";
+    const auto rescue = cache / "assets.sql.invalid", seed = cache / "assets.sql.seed";
+    assert(fs::create_directories(base) && fs::create_directory(cache));
+    Seed(primary, "Primary");
+    const auto saved = Bytes(primary);
+    sqlite3* db = nullptr;
+    const auto path = sql.u8string();
+    assert(sqlite3_open(reinterpret_cast<const char*>(path.c_str()), &db) == SQLITE_OK);
+    assert(sqlite3_exec(db, "CREATE TABLE TADDatabaseVersion (Version INT); INSERT INTO TADDatabaseVersion VALUES(1);"
+                            "CREATE TABLE Dependencies (Parent BIGINT, Dependency BIGINT); INSERT INTO Dependencies VALUES(3,17)",
+                        nullptr, nullptr, nullptr) == SQLITE_OK);
+    assert(sqlite3_close(db) == SQLITE_OK);
+    std::ofstream(rescue) << "previous";
+    {
+        AssetStore store(root);
+        assert(!store.Open(base) && Bytes(rescue) == "previous" && Bytes(primary) == saved && !fs::exists(marker));
+    }
+    const auto legacy = Bytes(sql);
+    assert(fs::remove(rescue));
+    DependencyDatabase source;
+    const KUID edge{9, 24, 1};
+    assert(source.Open((base / "assets.sql").string().c_str()) && source.Replace(asset, {&edge, 1}));
+    source.Close();
+    const auto original = Bytes(base / "assets.sql");
+    // A copy of the main file alone is not a closed snapshot while a WAL exists.
+    std::ofstream(base / "assets.sql-wal") << "busy";
+    {
+        AssetStore store(root);
+        assert(!store.Open(base) && !fs::exists(sql) && fs::exists(marker) && Bytes(rescue) == legacy);
+        assert(Bytes(primary) == saved && Bytes(base / "assets.sql-wal") == "busy");
+    }
+    assert(fs::remove(base / "assets.sql-wal"));
+    std::ofstream(seed) << "interrupted copy";
+    for (bool cold : {true, false}) {
+        AssetStore store(root);
+        assert(store.Open(base) && !store.Dirty() && store.Index().tables.state == 100);
+        assert(!fs::exists(marker) && !fs::exists(seed) && Bytes(rescue) == legacy);
+        std::vector<KUID> edges;
+        assert(store.Index().dependencies->Forward(asset, edges) && edges == std::vector<KUID>{edge});
+        assert(store.Close() && Bytes(base / "assets.sql") == original);
+        if (cold) assert(Bytes(cache / "assets.bku") == saved);
+    }
+}
+
+fs::path InterruptedRoot(DWORD pid)
+{
+    return fs::temp_directory_path() / ("Trainz-interrupted-" + std::to_string(pid));
+}
+
+// Run in a child so neither the store destructor nor SQLite close can mask a lost generation.
+void InterruptInstall()
+{
+    const auto root = InterruptedRoot(GetCurrentProcessId()), source = root / "incoming";
+    assert(fs::create_directory(root) && fs::create_directory(source));
+    Seed(root / "assets.tdx", "Before");
+    DependencyDatabase db;
+    assert(db.Open((root / "assets.sql").string().c_str()));
+    db.Close();
+    std::ofstream(source / "config.txt") << "kuid <kuid:1:22>\nkind \"library\"\ncategory-class \"YL\"\n"
+        "trainz-build 3.3\nusername \"Installed\"\nkuid-table { part <kuid:1:21> }\n";
+    AssetStore store(root);
+    assert(store.Open(root / "base") && !store.Dirty());
+    KUID id;
+    assert(store.Install(source, id) && (id == KUID{1, 22, 0}) && store.Dirty());
+    std::_Exit(87);
+}
+
+void InterruptedInstall()
+{
+    wchar_t exe[MAX_PATH];
+    const auto size = GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    assert(size && size < MAX_PATH);
+    auto command = std::wstring(L"\"") + exe + L"\" --interrupt-install";
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION process{};
+    assert(CreateProcessW(exe, command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW,
+                          nullptr, nullptr, &startup, &process));
+    CloseHandle(process.hThread);
+    DWORD code;
+    assert(WaitForSingleObject(process.hProcess, 15000) == WAIT_OBJECT_0);
+    assert(GetExitCodeProcess(process.hProcess, &code) && code == 87);
+    CloseHandle(process.hProcess);
+    const auto root = InterruptedRoot(process.dwProcessId), marker = root / "cache/assets.sql.rebuild";
+    const auto primary = root / "assets.tdx", base = root / "base";
+    const KUID installed{1, 22, 0};
+    AssetIndex image;
+    assert(fs::exists(marker) && ReadIndex(primary, image) && !image.Find(installed));
+    const auto old = Bytes(primary);
+    {
+        AssetStore store(root);
+        assert(store.Open(base) && store.Source() == IndexSource::Primary && !store.Dirty());
+        const auto* row = store.Index().Find(installed);
+        assert(row && row->text50 == "Installed" && fs::exists(store.Directory(installed) / "config.chump"));
+        assert(!fs::exists(marker) && Bytes(root / "cache/assets.bku") == old);
+        std::vector<KUID> edges;
+        assert(store.Index().dependencies->Forward(installed, edges) && edges == std::vector<KUID>{asset});
+        assert(ReadIndex(primary, image) && image.Find(installed)->text50 == row->text50);
+        // Failure to reserve recovery state must precede any file or SQL mutation.
+        assert(fs::create_directory(marker));
+        assert(!store.Remove(installed) && fs::exists(store.Directory(installed)) && !store.Dirty());
+        assert(fs::remove(marker));
+        assert(store.Remove(installed) && fs::exists(marker));
+        assert(fs::create_directory(root / "cache/assets.tdx"));
+        assert(!store.Close() && store.Dirty() && fs::exists(marker));
+        assert(fs::remove(root / "cache/assets.tdx"));
+    }
+    {
+        AssetStore store(root);
+        assert(store.Open(base) && !store.Dirty() && !fs::exists(marker));
+        assert(!IsInstalled(*store.Index().Find(installed)));
+        std::vector<KUID> edges;
+        assert(store.Index().dependencies->Forward(installed, edges) && edges.empty());
+        assert(store.Close());
+    }
+    fs::remove_all(root);
+}
+
 void Exercise(const fs::path& root, const fs::path& base)
 {
     const auto primary = root / "assets.tdx", backup = root / "cache/assets.bku", temp = root / "cache/assets.tdx";
@@ -710,13 +868,37 @@ void Exercise(const fs::path& root, const fs::path& base)
     assert(db.Open((root / "assets.sql").string().c_str()) && db.Replace(asset, {}));
     db.Close();
     fs::remove_all(failed);
+    // SQL is writable but the last good primary cannot be rotated after the forced scan.
+    const auto beforeRebuild = Bytes(primary);
+    const auto marker = root / "cache/assets.sql.rebuild";
+    constexpr KUID removed{1, 22, 0};
     {
         AssetStore store(root);
-        assert(store.Open(base) && store.Index().tables.state == 100);
-        assert(!fs::exists(root / "cache/assets.sql.rebuild"));
+        HANDLE file = CreateFileW(primary.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+        assert(file != INVALID_HANDLE_VALUE);
+        assert(!store.Open(base) && store.Source() == IndexSource::Primary && store.Dirty());
+        CloseHandle(file);
+        assert(fs::exists(marker) && Bytes(primary) == beforeRebuild);
+        AssetIndex staged;
+        assert(ReadIndex(temp, staged) && !IsInstalled(*staged.Find(removed)));
+    }
+    {
+        AssetStore store(root);
+        assert(store.Open(base) && store.Source() == IndexSource::Primary && store.Index().tables.state == 100);
+        assert(!fs::exists(marker) && !store.Dirty() && !fs::exists(temp) && Bytes(backup) == beforeRebuild);
+        AssetIndex published;
+        assert(ReadIndex(primary, published) && !IsInstalled(*published.Find(removed)));
+        assert(published.tables.state == 100 && !IsInstalled(*store.Index().Find(removed)));
         std::vector<KUID> edges;
         assert(store.Index().dependencies->Forward(asset, edges) && (edges == std::vector<KUID>{{1, 23, 0}}));
         assert(store.Index().Find(asset)->text50 == "Rescue" && store.Close());
+    }
+    {
+        AssetStore store(root);
+        assert(store.Open(base) && !store.Dirty() && !IsInstalled(*store.Index().Find(removed)));
+        std::vector<KUID> edges;
+        assert(store.Index().dependencies->Forward(asset, edges) && (edges == std::vector<KUID>{{1, 23, 0}}));
+        assert(store.Close());
     }
     // Failure at shutdown must not acknowledge the mutation or hide the last good primary.
     const auto rescued = Bytes(primary);
@@ -823,6 +1005,7 @@ void Scan(const fs::path& source, const fs::path& work, const fs::path& prebuilt
 int main(int argc, char** argv)
 {
     assert(argc >= 1 && argc <= 3);
+    if (argc == 2 && std::string_view(argv[1]) == "--interrupt-install") InterruptInstall();
     if (argc == 3 && std::string_view(argv[1]) == "--full") {
         DiskFull(fs::absolute(argv[2]));
         return 0;
@@ -831,6 +1014,9 @@ int main(int argc, char** argv)
     assert(fs::create_directory(dir) && fs::create_directory(dir / "private") && fs::create_directory(dir / "base"));
     WarmBuiltinEdit(dir / "draft", dir / "base");
     DependentCaches();
+    FutureIndex(dir / "future");
+    SqlRecovery(dir / "legacy");
+    InterruptedInstall();
     BackgroundValidation(dir / "background", dir / "base");
     Exercise(dir / "private", dir / "base");
     if (argc >= 2) Scan(fs::absolute(argv[1]), dir, argc == 3 ? fs::absolute(argv[2]) : fs::path{});

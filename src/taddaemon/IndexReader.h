@@ -11,4 +11,7 @@ enum class IndexSource { None, Primary, Temporary, Backup, Prebuilt, Unavailable
 bool ReadIndex(const std::filesystem::path& path, AssetIndex& index);
 IndexSource LoadIndex(const std::filesystem::path& userData, const std::filesystem::path& prebuilt, AssetIndex& index);
 
+// Probe the header before discarding an unselected generation. Refuse unreadable or newer images.
+bool CanReplaceIndex(const std::filesystem::path& path);
+
 }  // namespace Trainz

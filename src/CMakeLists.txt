@@ -79,6 +79,7 @@ foreach(test IN ITEMS index tables dependencies state filters config packages sc
 endforeach()
 target_include_directories(diff_downloads PRIVATE "${VCPKG_X86}/include")
 target_link_libraries(diff_dependencies PRIVATE tad_sqlite)
+target_link_libraries(diff_store PRIVATE tad_sqlite)
 target_link_options(diff_index PRIVATE /LARGEADDRESSAWARE)
 target_link_options(diff_writer PRIVATE /LARGEADDRESSAWARE)
 target_link_options(diff_store PRIVATE /LARGEADDRESSAWARE)

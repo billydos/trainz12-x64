@@ -1,5 +1,6 @@
 #include "SaveScheduler.h"
 
+#include <algorithm>
 #include <stdexcept>
 #include <chrono>
 #include <utility>
@@ -14,20 +15,27 @@ SaveScheduler::~SaveScheduler()
     if (worker.valid()) worker.wait();
 }
 
+// A caller can sample time before waiting for the index. Don't rewind a writer's retry clock.
+void SaveScheduler::Advance(float now)
+{
+    float previous = clock.load();
+    while (previous < now && !clock.compare_exchange_weak(previous, now)) {}
+}
+
 void SaveScheduler::Touch(float now)
 {
     std::lock_guard lock(index);
-    clock = now;
-    activity = now;
+    Advance(now);
+    activity = std::max(activity, now);
 }
 
 bool SaveScheduler::MarkDirty(unsigned mask, float now)
 {
     std::lock_guard lock(index);
     if (closed) return false;
-    clock = now;
+    Advance(now);
     if (!dirty) oldest = now;
-    activity = now;
+    activity = std::max(activity, now);
     changes |= mask;
     dirty |= mask ? mask : 0x100u;  // Internal only, outside the eight notice bits.
     return true;
@@ -58,7 +66,10 @@ bool SaveScheduler::Write()
     // A second edit of the same bit belongs to the next generation.
     bool saved = false;
     try {
-        saved = writeTemp() && rotate() && publish();
+        if (writeTemp()) {
+            lastWrite = clock.load();  // 46B65C: before rename. Tick joins before reading it.
+            saved = rotate() && publish();
+        }
     } catch (const std::bad_alloc&) {
         // A Win32 snapshot can exhaust address space. Keep the entire batch pending.
     } catch (const std::length_error&) {
@@ -68,7 +79,7 @@ bool SaveScheduler::Write()
     if (!saved) {
         oldest = since;
         dirty |= saving;
-        retryAt = clock.load() + 5.0f;
+        retryAt = clock.load() + 5.0;
     } else {
         retryAt = 0;
     }
@@ -82,10 +93,13 @@ bool SaveScheduler::Start()
         worker = std::async(std::launch::async, &SaveScheduler::Write, this);
         return true;
     } catch (const std::system_error&) {
-        return false;
+        // Thread creation failed; the pending batch has not been claimed.
     } catch (const std::bad_alloc&) {
-        return false;
+        // The future itself can fail to allocate.
     }
+    retryAt = clock.load() + 5.0;
+    success = false;
+    return false;
 }
 
 bool SaveScheduler::Join()
@@ -102,30 +116,34 @@ bool SaveScheduler::Wait()
 
 bool SaveScheduler::Tick(float now, float ipcElapsed, bool busy)
 {
-    clock = now;
+    Advance(now);
     std::unique_lock guard(control, std::try_to_lock);
     if (!guard) return false;
     if (worker.valid() && worker.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
         return false;
     Join();
-    std::lock_guard lock(index);
-    if (closed || !dirty || now < retryAt) return false;
-    // Activity and busy work can delay the idle timer, never the age limit.
-    const double delay = (dirty & 1) ? 15.0 : 120.0;
-    if (!retryAt && oldest + 120.0 >= now &&
-        (busy || !(dirty & 0x5b) || !(ipcElapsed > 5.0f || activity + delay < now))) return false;
-    if (Start()) return true;
-    retryAt = now + 5.0f;
-    return false;
+    std::unique_lock lock(index, std::try_to_lock);
+    if (!lock || closed || !dirty || now < retryAt) return false;
+    // Keep the unsaved-age bound even when the stock gates at 46B9E1–46BA55 defer work.
+    if (!retryAt && oldest + 120.0 >= now) {
+        if (busy || !(dirty & 0x5b)) return false;
+        if (lastWrite < 0) lastWrite = now;
+        const double delay = (dirty & 1) ? 15.0 : 120.0;
+        if (!(ipcElapsed > 5.0f || activity + delay < now || lastWrite + 120.0 < now)) return false;
+    }
+    return Start();
 }
 
 bool SaveScheduler::Flush()
 {
     std::lock_guard guard(control);
     Join();
-    if (!Dirty()) return true;
-    if (closed) return false;
-    return Start() && Join();
+    {
+        std::lock_guard lock(index);
+        if (!dirty) return true;
+        if (closed || !Start()) return false;
+    }
+    return Join();
 }
 
 bool SaveScheduler::Close()

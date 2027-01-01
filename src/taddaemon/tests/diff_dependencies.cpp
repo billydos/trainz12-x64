@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <string>
 
 namespace {
@@ -113,7 +114,10 @@ void Writes(const std::string& path)
         assert(raw.Scalar("SELECT COUNT(*) FROM Dependencies WHERE Dependency=144115188075855880 AND DependencyBase=8") == 2);
         assert(raw.Scalar("SELECT COUNT(*) FROM Dependencies WHERE Dependency=-1 AND DependencyBase=-1") == 2);
         raw.Exec("CREATE TRIGGER reject9 BEFORE INSERT ON Dependencies WHEN NEW.Dependency=9 "
-                 "BEGIN SELECT RAISE(FAIL,'rejected'); END");
+                 "BEGIN SELECT RAISE(FAIL,'rejected'); END;"
+                 "CREATE TRIGGER rollback10 BEFORE INSERT ON Dependencies WHEN NEW.Dependency=10 "
+                 "AND EXISTS(SELECT 1 FROM Dependencies WHERE Dependency=7) "
+                 "BEGIN SELECT RAISE(ROLLBACK,'rolled back'); END");
     }
     assert(db.Open(path.c_str()));
     const KUID edges[]{{0, 7, 0}, {0, 9, 0}, {0, 11, 0}};
@@ -122,6 +126,13 @@ void Writes(const std::string& path)
     assert(db.Replace(other, shared));
     const DependencyDatabase::Update package[]{{parent, {edges[0]}}, {other, {edges[1], edges[2]}}};
     assert(db.ReplacePackage(package) == DependencyDatabase::PackageResult::Failed);
+    // After rollback, a repeated step would now accept 10 (7 is gone), and 11 would commit too.
+    const KUID rollback[]{edges[0], {0, 10, 0}, edges[2]};
+    const DependencyDatabase::Update aborted[]{{parent, {edges[0]}}, {other, {rollback[1], edges[2]}}};
+    assert(db.ReplacePackage(aborted) == DependencyDatabase::PackageResult::Failed);
+    assert(!db.Replace(parent, rollback));
+    db.Close();
+    assert(db.Open(path.c_str()));
     Ids out;
     assert(db.Forward(parent, out) && (out == Ids{ids[0], ids[2], ids[3]}));
     assert(db.Forward(other, out) && out == Ids{ids[0]});
@@ -131,6 +142,8 @@ void Writes(const std::string& path)
     assert(db.Open(path.c_str()));
     assert(db.Forward(parent, out) && (out == Ids{edges[0], edges[2]}));
 }
+
+void Reopen(const std::string& path);
 
 void Wal(const std::string& path)
 {
@@ -152,6 +165,8 @@ void Wal(const std::string& path)
     // The existing WAL can be read, but EXCLUSIVE cannot upgrade to a writer.
     assert(db.Open(path.c_str()));
     assert(!db.Replace({0, 7, 0}, {}));
+    const DependencyDatabase::Update clear[]{{{0, 7, 0}, {}}};
+    assert(db.ReplacePackage(clear) == DependencyDatabase::PackageResult::Failed);
     db.Close();
     // Keep an old snapshot pinned while committing rows out of KUID order.
     writer.Exec("INSERT INTO Dependencies VALUES(7,1,1); INSERT INTO Dependencies VALUES(2,9,9)");
@@ -159,6 +174,7 @@ void Wal(const std::string& path)
     int frames, copied;
     assert(sqlite3_wal_checkpoint_v2(writer.db, "main", SQLITE_CHECKPOINT_FULL, &frames, &copied) == SQLITE_BUSY);
     assert(frames > copied && copied >= 0);
+    Reopen(path);  // New connections see the committed WAL frames even before a full checkpoint.
     reader.Exec("COMMIT");
     assert(sqlite3_wal_checkpoint_v2(writer.db, "main", SQLITE_CHECKPOINT_FULL, &frames, &copied) == SQLITE_OK);
     assert(frames > 0 && frames == copied);
@@ -178,6 +194,32 @@ void Reopen(const std::string& path)
     assert(db.Reverse(nine, out) && (out == Ids{second, first}));
     assert(db.ReverseRange(nine, {0, 9, 1}, out, true) && out == Ids{first});
     assert(db.ReverseRange(nine, {0, 9, 1}, out) && (out == Ids{second, first}));
+}
+
+void Rejected(const fs::path& root)
+{
+    DependencyDatabase db;
+    Error error;
+    assert(!db.Open(Utf8(root / "absent" / "new.sql").c_str(), &error) && error == Error::Connection);
+    assert(db.Open(":memory:"));
+    const auto damaged = root / "damaged.sql";
+    const std::string garbage(512, '!');
+    std::ofstream(damaged, std::ios::binary) << garbage;
+    assert(!db.Open(Utf8(damaged).c_str(), &error) && error == Error::Statement);
+    Ids out;
+    assert(!db.Forward({0, 3, 0}, out));
+    std::string bytes;
+    assert(std::getline(std::ifstream(damaged, std::ios::binary), bytes) && bytes == garbage);
+
+    const auto path = Utf8(root / "unreadable-version.sql");
+    {
+        Direct raw(path);
+        raw.Exec("CREATE TABLE Dependencies (Parent BIGINT, Dependency BIGINT);"
+                 "INSERT INTO Dependencies VALUES(3, -9223372036854775807 - 1);"
+                 "CREATE VIEW TADDatabaseVersion AS SELECT abs(Dependency) AS Version FROM Dependencies");
+    }
+    // The version query prepares, but abs(INT64_MIN) fails at step. Do not attempt v1 recovery.
+    assert(!db.Open(path.c_str(), &error) && error == Error::Statement);
 }
 
 void Migration(const fs::path& root)
@@ -201,13 +243,39 @@ void Migration(const fs::path& root)
         assert(raw.Scalar("SELECT Version FROM TADDatabaseVersion") == 1);
         // A two-column insert proves that the failed ALTER/backfill was rolled back.
         raw.Exec("INSERT INTO Dependencies VALUES(4, 18);");
-        // Let the literal at 5CD600 prepare. The duplicate CREATE at 47459A is still sticky.
-        raw.Exec("CREATE TABLE DRMDatabaseVersion (Dependency BIGINT, DependencyBase BIGINT)");
+        // Let the literal at 5CD600 prepare but fail while executing the backfill.
+        raw.Exec("CREATE TABLE DRMDatabaseVersion (Dependency BIGINT, DependencyBase BIGINT);"
+                 "INSERT INTO DRMDatabaseVersion VALUES(17, NULL);"
+                 "CREATE TRIGGER reject_update BEFORE UPDATE ON DRMDatabaseVersion "
+                 "BEGIN SELECT RAISE(FAIL,'rejected'); END");
+    }
+    assert(!db.Open(path.c_str(), &error) && error == Error::Statement);
+    {
+        Direct raw(path);
+        raw.Exec("INSERT INTO Dependencies VALUES(5, 19); DROP TRIGGER reject_update");
+        // The duplicate CREATE at 47459A is still sticky. Do not let a later rollback
+        // leave the version UPDATE running outside the migration transaction.
+        raw.Exec("CREATE TRIGGER reject_insert BEFORE INSERT ON TADDatabaseVersion "
+                 "BEGIN SELECT RAISE(ROLLBACK,'rejected'); END");
     }
     assert(!db.Open(path.c_str(), &error) && error == Error::Statement);
     {
         Direct raw(path);
         assert(raw.Scalar("SELECT COUNT(*) FROM TADDatabaseVersion") == 1);
+        assert(raw.Scalar("SELECT Version FROM TADDatabaseVersion") == 1);
+        assert(raw.Scalar("SELECT COUNT(*) FROM DRMDatabaseVersion WHERE DependencyBase IS NULL") == 1);
+        raw.Exec("DROP TRIGGER reject_insert; DELETE FROM TADDatabaseVersion");
+    }
+    assert(!db.Open(path.c_str(), &error) && error == Error::Statement);
+    Direct(path).Exec("INSERT INTO TADDatabaseVersion VALUES(-1)");
+    assert(!db.Open(path.c_str(), &error) && error == Error::Statement);
+    Direct(path).Exec("UPDATE TADDatabaseVersion SET Version=0");
+    assert(!db.Open(path.c_str(), &error) && error == Error::RecreateRequired);
+    // A claimed v2 with no DependencyBase fails preparation, not the version gate.
+    Direct(path).Exec("UPDATE TADDatabaseVersion SET Version=2");
+    assert(!db.Open(path.c_str(), &error) && error == Error::Statement);
+    {
+        Direct raw(path);
         raw.Exec("UPDATE TADDatabaseVersion SET Version=3");
     }
     assert(!db.Open(path.c_str(), &error) && error == Error::RecreateRequired);
@@ -269,6 +337,7 @@ int main(int argc, char** argv)
     const auto root = fs::temp_directory_path() / ("diff_dependencies_" + std::to_string(serial));
     assert(fs::create_directory(root));
     Writes(Utf8(root / "new.sql"));
+    Rejected(root);
     Migration(root);
     const auto wal = root / "wal.sql";
     Wal(Utf8(wal));

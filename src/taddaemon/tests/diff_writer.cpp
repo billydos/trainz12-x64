@@ -4,6 +4,7 @@
 #include "../IndexWriter.h"
 #include "Stream.h"
 
+#include <windows.h>
 #include <bit>
 #include <cassert>
 #include <chrono>
@@ -100,7 +101,7 @@ AssetIndex Fixture()
     auto& t = index.tables;
     t.mappingOrder = {b, a}; t.secondaryMappingOrder = {c};
     t.directMappings.emplace(a, b); t.directSecondaryMappings.emplace(c, a);
-    t.authors = {{"author", 123, 0}, {"", 42, 17}};
+    t.authors = {{"AuThor", 123, 0}, {"", 42, 17}};
     const auto opaque = Tag("unknown", 99, std::string("x\0y", 3));
     t.kuidData.emplace_back(b, IndexTree{0, 7, opaque});
     t.messages = {{1, b, "message", 3, 5}, {2, invalid, "", 0, 6}};
@@ -122,7 +123,8 @@ AssetIndex Fixture()
 // A physical short write need not set the underlying stream's error flag.
 class Limited final : public TStream {
 public:
-    Limited(std::string& data, unsigned limit) : bytes(data), remaining(limit) {}
+    Limited(std::string& data, unsigned limit, unsigned ignoreSeek = 0)
+        : bytes(data), remaining(limit), blocked(ignoreSeek) {}
     unsigned Position() const override { return offset; }
     unsigned Size() override { return unsigned(bytes.size()); }
     bool IsOpen() const override { return true; }
@@ -130,12 +132,12 @@ public:
 private:
     std::string& bytes;
     unsigned offset = 0;
-    unsigned remaining;
+    unsigned remaining, blocked;
     unsigned ReadRaw(void*, unsigned) override { Fail(2); return 0; }
     void SeekRaw(int delta, Origin from) override
     {
         assert(from == Origin::Start && unsigned(delta) <= bytes.size());
-        offset = unsigned(delta);
+        if (unsigned(delta) != blocked) offset = unsigned(delta);
     }
     unsigned WriteRaw(const void* src, unsigned count) override
     {
@@ -146,6 +148,51 @@ private:
         return count;
     }
 };
+
+void Selection(const fs::path& root, const std::string& image)
+{
+    const auto cache = root / "cache", prebuilt = root / "prebuilt";
+    assert(fs::create_directory(cache) && fs::create_directory(prebuilt));
+    const std::pair<fs::path, IndexSource> candidates[] = {
+        {prebuilt / "assets.tdx", IndexSource::Prebuilt}, {cache / "assets.bku", IndexSource::Backup},
+        {cache / "assets.tdx", IndexSource::Temporary}, {root / "assets.tdx", IndexSource::Primary}
+    };
+    auto truncated = image.substr(0, image.size() - 1);
+    const auto size = static_cast<unsigned>(truncated.size());
+    std::memcpy(truncated.data() + 8, &size, 4); // Valid physical length, incomplete final KUID.
+    auto incompatible = image;
+    AssetIndex live;
+    auto fallback = IndexSource::None;
+    for (const auto& [path, source] : candidates) {
+        auto save = [&](const std::string& bytes) {
+            std::ofstream out(path, std::ios::binary);
+            assert(out.write(bytes.data(), bytes.size()));
+        };
+        assert(CanReplaceIndex(path));
+        save(truncated);
+        assert(CanReplaceIndex(path) && LoadIndex(root, prebuilt, live) == fallback);
+        for (char version : {char{19}, char{37}}) {
+            incompatible[4] = version;
+            save(incompatible);
+            assert(CanReplaceIndex(path) && LoadIndex(root, prebuilt, live) == fallback);
+        }
+        live.tables.state = 123;
+        auto blocked = [&] {
+            assert(!CanReplaceIndex(path) && !ReadIndex(path, live));
+            assert(LoadIndex(root, prebuilt, live) == IndexSource::Unavailable && live.tables.state == 123);
+        };
+        incompatible[4] = 51;
+        save(incompatible);
+        blocked();
+        save(image);
+        HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+        assert(file != INVALID_HANDLE_VALUE);
+        blocked();
+        assert(CloseHandle(file));
+        assert(CanReplaceIndex(path) && LoadIndex(root, prebuilt, live) == source && live.tables.state == 27);
+        fallback = source;
+    }
+}
 
 void Check(const fs::path& root)
 {
@@ -167,6 +214,15 @@ void Check(const fs::path& root)
     }
     std::string file(size, '\0');
     assert(std::ifstream(path, std::ios::binary).read(file.data(), size) && file == data);
+    Selection(root, file);
+    Limited occupied(data, size + 4);
+    assert(!WriteIndex(occupied, index) && data == file);
+    for (unsigned blocked : {8u, size}) {
+        data.clear();
+        Limited sink(data, size + 4, blocked);
+        assert(!WriteIndex(sink, index)); // A silent seek failure before or after size backfill.
+        assert((data == file) == (blocked == size));
+    }
     // A same-size edit and a variable-length edit in separate batches must
     // survive invalidation, without changing an already captured generation.
     IndexSnapshot snapshot;
@@ -198,6 +254,7 @@ void Check(const fs::path& root)
     wide.records[0].text50.assign(65535, 'x');
     snapshot.Invalidate(0);
     assert(!snapshot.Capture(wide, mutex));
+    assert(!snapshot.Write(root / "partial.tdx") && !fs::exists(root / "partial.tdx"));
     wide.records[0].text50 = "repaired";
     assert(snapshot.Capture(wide, mutex) && snapshot.Write(root / "retry.tdx"));
     assert(ReadIndex(root / "retry.tdx", read) && read.records[0].text50 == "repaired");
@@ -238,6 +295,8 @@ void Check(const fs::path& root)
         auto input = Fixture();
         damage(input);
         assert(!WriteIndex(bad, input) && !fs::exists(bad));
+        snapshot.Invalidate();
+        assert(!snapshot.Capture(input, mutex) && !snapshot.Write(bad) && !fs::exists(bad));
     };
     reject([](auto& i) { i.records.clear(); });
     reject([](auto& i) { i.records[0].text74 += 'x'; });
@@ -253,6 +312,17 @@ void Check(const fs::path& root)
     reject([](auto& i) { i.tables.sections[std::string(255, 'x')] = ""; });
     reject([](auto& i) { i.tables.sections["z"].pop_back(); });
     reject([](auto& i) { i.tables.globalData.data.pop_back(); });
+    // Unlike 46FFBA / 46F674, retain the stored time and download format on a metadata-only update.
+    auto repaired = Fixture();
+    snapshot.Invalidate();
+    for (unsigned version : {1u, 3u}) {
+        repaired.tables.downloadVersion = version;
+        repaired.tables.downloadTime = UINT64_MAX;
+        const auto output = root / ("metadata" + std::to_string(version) + ".tdx");
+        assert(snapshot.Capture(repaired, mutex) && !snapshot.Write(path) && snapshot.Write(output));
+        assert(ReadIndex(output, read));
+        Compare(repaired, read);
+    }
 }
 } // namespace
 

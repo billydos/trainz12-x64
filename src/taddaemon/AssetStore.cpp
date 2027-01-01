@@ -40,11 +40,18 @@ bool Replace(const fs::path& from, const fs::path& to)
 }
 
 bool Exists(const fs::path& path) { return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES; }
+
+bool CreateMarker(const fs::path& path)
+{
+    FILE* file = nullptr;
+    return !_wfopen_s(&file, path.c_str(), L"wbx") && !std::fclose(file);
+}
 } // namespace
 
 AssetStore::AssetStore(fs::path privateRoot)
     : root(fs::absolute(privateRoot).lexically_normal()), primary(root / "assets.tdx"),
-      temp(root / "cache/assets.tdx"), backup(root / "cache/assets.bku"), packages(root, index, database),
+      temp(root / "cache/assets.tdx"), backup(root / "cache/assets.bku"),
+      marker(root / "cache/assets.sql.rebuild"), packages(root, index, database),
       scheduler([this] { return WriteTemp(); }, [this] { return Rotate(); }, [this] { return Publish(); }) {}
 
 bool AssetStore::PrivatePath(std::string_view input, fs::path& result) const
@@ -95,7 +102,6 @@ bool AssetStore::OpenSql(const fs::path& prebuilt, bool& rebuild)
 {
     const auto path = root / "assets.sql";
     const auto stock = prebuilt / "assets.sql";
-    const auto marker = root / "cache/assets.sql.rebuild";
     if (!PrivateFile(marker)) return false;
     const auto name = path.u8string();
     DependencyDatabase::OpenError error;
@@ -110,15 +116,16 @@ bool AssetStore::OpenSql(const fs::path& prebuilt, bool& rebuild)
         if (!PrivateFile(root / file)) return false;
     const auto seed = [&] {
         // A v2 schema alone does not mean every package has been scanned.
-        if (!Exists(marker)) {
-            FILE* file = nullptr;
-            if (_wfopen_s(&file, marker.c_str(), L"wbx") || std::fclose(file)) return false;
-        }
+        if (!Exists(marker) && !CreateMarker(marker)) return false;
         for (auto file : {"assets.sql-wal", "assets.sql-shm", "assets.sql-journal"})
             if (Exists(root / file)) return false;
         if (!Exists(stock)) return true;
+        // Never expose a short copy as the next startup's dependency database.
+        for (auto file : {"assets.sql-wal", "assets.sql-journal"})
+            if (Exists(prebuilt / file)) return false;
+        const auto staged = root / "cache/assets.sql.seed";
         std::error_code ec;
-        return fs::copy_file(stock, path, ec);
+        return PrivateFile(staged) && Unlink(staged) && fs::copy_file(stock, staged, ec) && Move(staged, path);
     };
     const bool missing = !Exists(path);
     rebuild = missing || Exists(marker);
@@ -170,7 +177,8 @@ bool AssetStore::Open(const fs::path& prebuilt, const std::function<void()>& bef
     if (!OpenSql(prebuilt, rebuild)) return failed("sql");
     index.dependencies = &database;
     // 46D800: never discard the only readable index while generating its replacement.
-    if (source == IndexSource::Temporary && !Replace(temp, backup)) return failed("rescue_temporary");
+    if (source == IndexSource::Temporary && (!CanReplaceIndex(backup) || !Replace(temp, backup)))
+        return failed("rescue_temporary");
     const bool recovered = !havePrimary;
     if (recovered || rebuild) {
         // 46D885 and 46DAA6 request normal repair. Only a failed BKU reaches 46DB8C.
@@ -192,15 +200,15 @@ bool AssetStore::Open(const fs::path& prebuilt, const std::function<void()>& bef
     }
     std::fprintf(stderr, "open stage=finalize records=%zu changed=%d elapsed_ms=%llu\n",
                  index.records.size(), packages.Changed(), GetTickCount64() - started);
-    if (rebuild && !Unlink(cache / "assets.sql.rebuild")) return failed("clear_sql_marker");
     if (!recovered && !rebuild) {
         active = true;
         return true;
     }
     index.tables.build = 61388;
     if (!scheduler.MarkDirty(1, clock)) return failed("mark_dirty");
-    // Stock immediately republishes a rescued cache before accepting another write.
-    if (recovered && !scheduler.Flush()) return failed("publish_recovered_index");
+    // A readable but stale primary would bypass the forced scan after a restart.
+    if (!scheduler.Flush()) return failed("publish_recovered_index");
+    if (rebuild && !Unlink(marker)) return failed("clear_sql_marker");
     active = true;
     return true;
 }
@@ -209,8 +217,8 @@ bool AssetStore::Open(const fs::path& prebuilt, const std::function<void()>& bef
 bool AssetStore::Rotate()
 {
     if (!havePrimary) return true;
-    if (!PlainDirectory(root / "cache") || !PrivateFile(primary) || !Exists(primary) ||
-        !PrivateFile(backup) || !PrivateFile(temp)) return false;
+    if (!PlainDirectory(root / "cache") || !PrivateFile(primary) || !Exists(primary) || !CanReplaceIndex(primary) ||
+        !PrivateFile(backup) || !CanReplaceIndex(backup) || !PrivateFile(temp)) return false;
     const auto start = std::chrono::steady_clock::now();
     if (!Replace(primary, backup)) return false;
     std::fprintf(stderr, "backup us=%lld\n", std::chrono::duration_cast<std::chrono::microseconds>(
@@ -221,7 +229,12 @@ bool AssetStore::Rotate()
 
 bool AssetStore::WriteTemp()
 {
-    if (!PlainDirectory(root / "cache") || !PrivateFile(temp)) return false;
+    if (!PlainDirectory(root / "cache") || !PrivateFile(temp) || !CanReplaceIndex(temp)) return false;
+    {
+        // A later edit may miss this snapshot. Only its own publication can clear the marker.
+        std::lock_guard lock(Mutex());
+        capturedGeneration = packages.Generation();
+    }
     const auto start = std::chrono::steady_clock::now();
     if (!snapshot.Capture(index, Mutex())) return false;
     const auto captured = std::chrono::steady_clock::now();
@@ -238,8 +251,16 @@ bool AssetStore::WriteTemp()
 // 46B64E: disk publication is outside the index lock. A failed rename never bumps IPC.
 bool AssetStore::Publish()
 {
-    if (!PrivateFile(primary) || !PrivateFile(temp) || !Replace(temp, primary)) return false;
+    if (!PrivateFile(primary) || !CanReplaceIndex(primary) || !PrivateFile(temp) || !Replace(temp, primary))
+        return false;
     havePrimary = true;
+    {
+        std::lock_guard lock(Mutex());
+        if (packagePending && capturedGeneration == packages.Generation()) {
+            if (!Unlink(marker)) return false;
+            packagePending = false;
+        }
+    }
     return listener.Published();
 }
 
@@ -257,6 +278,8 @@ bool AssetStore::Close()
 {
     if (!active) return false;
     active = false;
+    // 467690 joins the dirty worker; 46C288 retries any outstanding generation inline.
+    scheduler.Flush();
     const bool saved = scheduler.Close();
     database.Close();
     index.dependencies = nullptr;
@@ -286,9 +309,20 @@ bool AssetStore::MarkRowDirty(const AssetRecord& row, unsigned mask)
     return scheduler.MarkDirty(mask, clock);
 }
 
-bool AssetStore::PackageResult(bool success)
+bool AssetStore::UpdatePackages(auto&& operation)
 {
-    if (packages.Changed() && !MarkDirty(1)) return false;
+    // Package directories and SQL can reach disk before the coalesced TDX save.
+    const bool first = !packagePending;
+    if (first) {
+        if (!PlainDirectory(root / "cache") || !CreateMarker(marker)) return false;
+        packagePending = true;
+    }
+    const bool success = operation();
+    if (packages.Changed()) return MarkDirty(1) && success;
+    if (first) {
+        if (!Unlink(marker)) return false;
+        packagePending = false;
+    }
     return success;
 }
 
@@ -343,7 +377,7 @@ bool AssetStore::RepairStep(LocalPackages::RepairScan& scan, int level, unsigned
         scan.mounts.erase(scan.mounts.begin());
         scan.next = 0;
     }
-    if (level > 50 && !PackageResult(packages.Step(scan, level >= 150, batch))) return false;
+    if (level > 50 && !UpdatePackages([&] { return packages.Step(scan, level >= 150, batch); })) return false;
     return scan.More() || scan.complete;
 }
 
@@ -381,55 +415,55 @@ bool AssetStore::Repair(unsigned level)
 bool AssetStore::Install(const fs::path& directory, KUID& id)
 {
     std::lock_guard lock(Mutex());
-    return active && PackageResult(packages.Install(directory, id));
+    return active && UpdatePackages([&] { return packages.Install(directory, id); });
 }
 
 bool AssetStore::ImportCdp(const std::function<bool()>& operation)
 {
     std::lock_guard lock(Mutex());
-    return active && PackageResult(packages.ImportCdp(operation));
+    return active && UpdatePackages([&] { return packages.ImportCdp(operation); });
 }
 
 bool AssetStore::InstallPackage(const fs::path& staged, const fs::path& target, std::span<const KUID> ids)
 {
     std::lock_guard lock(Mutex());
-    return active && PackageResult(packages.InstallPackage(staged, target, ids));
+    return active && UpdatePackages([&] { return packages.InstallPackage(staged, target, ids); });
 }
 
 bool AssetStore::Edit(KUID id, fs::path& directory)
 {
     std::lock_guard lock(Mutex());
-    return active && PackageResult(packages.Edit(id, directory));
+    return active && UpdatePackages([&] { return packages.Edit(id, directory); });
 }
 
 bool AssetStore::AdoptEdit(KUID id, const std::string& edit)
 {
     std::lock_guard lock(Mutex());
-    return active && PackageResult(packages.AdoptEdit(id, edit));
+    return active && UpdatePackages([&] { return packages.AdoptEdit(id, edit); });
 }
 
 bool AssetStore::Commit(KUID id, bool keepEdit)
 {
     std::lock_guard lock(Mutex());
-    return active && PackageResult(packages.Commit(id, keepEdit));
+    return active && UpdatePackages([&] { return packages.Commit(id, keepEdit); });
 }
 
 bool AssetStore::Revert(KUID id)
 {
     std::lock_guard lock(Mutex());
-    return active && PackageResult(packages.Revert(id));
+    return active && UpdatePackages([&] { return packages.Revert(id); });
 }
 
 bool AssetStore::Remove(KUID id)
 {
     std::lock_guard lock(Mutex());
-    return active && PackageResult(packages.Remove(id));
+    return active && UpdatePackages([&] { return packages.Remove(id); });
 }
 
 bool AssetStore::Invalidate(KUID id)
 {
     std::lock_guard lock(Mutex());
-    return active && PackageResult(packages.Invalidate(id));
+    return active && UpdatePackages([&] { return packages.Invalidate(id); });
 }
 
 } // namespace Trainz
