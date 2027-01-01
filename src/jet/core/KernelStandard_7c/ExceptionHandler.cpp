@@ -1,9 +1,5 @@
 // Unit U12c of KernelStandard_7c: ExceptionHandler (0x1001cff0..0x1001dcae, 0x1001cc40, 0x1001cc70), AssertEx
 // (0x1001cc90..0x1001ccbf, 0x1001d4e0) and HardwareException (0x10014380..0x10014445, 0x1001ccc0).
-// Still the original's and called there by address: the crash report writers (the hardware-fault filter 0x1001e920
-// with ERRORLOG.TXT / CRASH.DMP / XCrashReport.exe, and the assertion report 0x1001ee20) and
-// HardwareException::GetCallStack (an x86 EBP walk, through its export). They move with the x64 rewrite; they keep
-// their own state (the report buffer, ERRORLOG.TXT), so they need none of ours.
 // The statics are ours since U14b: the exported ones, the report lock, the nesting count of Main, the re-entry flags
 // of the critical lists and the "ExceptionHandler" log client. `file` / `reason` mangle differently in VS2005
 // (const char* const, 0PBDB): they are exported under those names from ExceptionHandlerFile / ExceptionHandlerReason.
@@ -28,6 +24,10 @@ public:
 };
 
 namespace Jet {
+namespace CrashReport {
+int Filter(void* pointers);
+int Report(Exception& e);
+}
 
 class ExceptionHandler::Shutdown;
 
@@ -43,7 +43,7 @@ int ExceptionHandler::line;                                          // 0x100adb
 extern const char* ExceptionHandlerFile = nullptr;                                  // 0x100adbb0
 extern const char* ExceptionHandlerReason = nullptr;                                // 0x100adbb8
 
-char HardwareException::tmpDescription[0x400];  // 0x10075128 (the original's GetCallStack uses its own)
+char HardwareException::tmpDescription[0x400];  // 0x10075128
 HardwareException::Type HardwareException::exceptionTypes[21] = {  // 0x100728e8
     {0xc0000005, "Access Violation"},
     {0xc000008c, "Array Bounds Exceeded"},
@@ -83,33 +83,11 @@ public:
 };
 
 struct HandlerWork {
-    static char* Base()
-    {
-        static char* const base = reinterpret_cast<char*>(GetModuleHandleA("KernelStandard_7c_orig.dll"));
-        return base;
-    }
     static CRITICAL_SECTION* Lock() { return &reportLock; }
     static int& Nesting() { return mainNesting; }
     static bool& InShutdown() { return inShutdown; }
     static bool& InStartup() { return inStartup; }
     static LogClient* Client() { return handlerClient; }
-
-    // the original's crash report for a hardware fault (the filter of Main; 1: handled, 0: continue the search).
-    // With no original module there is no reporter: returning 0 lets the OS record the real fault instead of
-    // calling into an unmapped low address and recursing through Main until the stack is gone.
-    static int CrashFilter(void* pointers)
-    {
-        char* const base = Base();
-        if (!base) return 0;
-        return reinterpret_cast<int(__cdecl*)(void*)>(base + 0x1e920)(pointers);
-    }
-    // the original's report of an Exception (ERRORLOG.TXT and XCrashReport.exe -assert); 1: ignore from now on
-    static int Report(Exception& e)
-    {
-        char* const base = Base();
-        if (!base) return 0;
-        return reinterpret_cast<int(__fastcall*)(Exception*)>(base + 0x1ee20)(&e);
-    }
 
     static const char*& File() { return ExceptionHandlerFile; }
     static const char*& Reason() { return ExceptionHandlerReason; }
@@ -201,8 +179,6 @@ struct HandlerWork {
             }
         }
     }
-
-    static int CallFilter(void* pointers) { return CrashFilter(pointers); }
 };
 
 ExceptionHandler& ExceptionHandler::operator=(const ExceptionHandler&) { return *this; }
@@ -218,7 +194,7 @@ int __cdecl ExceptionHandler::Main(CallBack fn, void* arg, Thread*)
     ++HandlerWork::Nesting();
     __try {
         r = MainTryCatch(fn, arg);
-    } __except (HandlerWork::CallFilter(GetExceptionInformation())) {
+    } __except (CrashReport::Filter(GetExceptionInformation())) {
     }
     if (--HandlerWork::Nesting() == 0) DeleteCriticalSection(HandlerWork::Lock());
     return r;
@@ -250,7 +226,7 @@ int __cdecl ExceptionHandler::ProcessException(Exception& e)
     __try {
         LogClient* c = HandlerWork::Client();
         if (c && HandlerWork::Open(c)) HandlerWork::Say(c, "** EXCEPTION **\n   %s\n", e.Description());
-        r = HandlerWork::Report(e);
+        r = CrashReport::Report(e);
         if (r == 1) ignore = true;
     } __except (1) {
         MessageBoxA(nullptr, "An error occurred trying to display the fatal error window! (0)", "Fatal Error",
@@ -407,41 +383,73 @@ void __cdecl ExceptionHandler::LogLine(void* dialog, void* dc, const char* fmt, 
 
 // ---- HardwareException
 
-// 0x1001cd60 (U16): a bounded x86 EBP walk for the crash report. The original also resolved each frame to a
-// module and offset through its own image helper; the frame address and a zero offset are enough here, and the
-// walk stops on any unreadable or non-increasing frame so a corrupt stack cannot loop.
+// 0x1003fad0 / 0x1003fb60: one-based PE section and offset, not the image RVA.
+static bool sectionAt(DWORD pc, char (&path)[MAX_PATH], DWORD& section, DWORD& offset)
+{
+    MEMORY_BASIC_INFORMATION info;
+    if (!VirtualQuery(reinterpret_cast<void*>(pc), &info, sizeof info) || info.Type != MEM_IMAGE) return false;
+    const auto base = static_cast<HMODULE>(info.AllocationBase);
+    if (!GetModuleFileNameA(base, path, MAX_PATH)) return false;
+    const DWORD rva = pc - reinterpret_cast<DWORD>(base);
+    __try {
+        const auto dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+        if (dos->e_magic != IMAGE_DOS_SIGNATURE) return false;
+        const auto nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(reinterpret_cast<const BYTE*>(base) + dos->e_lfanew);
+        if (nt->Signature != IMAGE_NT_SIGNATURE) return false;
+        const auto first = IMAGE_FIRST_SECTION(nt);
+        for (unsigned i = 0; i < nt->FileHeader.NumberOfSections; ++i) {
+            const auto& s = first[i];
+            if (rva >= s.VirtualAddress && rva - s.VirtualAddress <= max(s.Misc.VirtualSize, s.SizeOfRawData)) {
+                section = i + 1;
+                offset = rva - s.VirtualAddress;
+                return true;
+            }
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        // A faulting module may no longer have readable headers.
+    }
+    return false;
+}
+
+// 0x1001cd60: EIP first, then saved returns only for valid forward links.
 void __cdecl HardwareException::GetCallStack(void* p)
 {
-    char* const out = tmpDescription;
-    out[0] = '\0';
     if (!p) return;
     const auto* const ep = static_cast<const EXCEPTION_POINTERS*>(p);
     const CONTEXT* const c = ep->ContextRecord;
-    if (!c) return;
+    if (!c || !ep->ExceptionRecord) return;
+    const auto& record = *ep->ExceptionRecord;
+    const DWORD address = reinterpret_cast<DWORD>(record.ExceptionAddress);
+    char path[MAX_PATH] = "Unknown";
+    DWORD section, offset;
+    sectionAt(address, path, section, offset);
 
-    std::snprintf(out, sizeof tmpDescription,
+    int used = std::snprintf(description, sizeof description,
                   " \r\nException @ %08X in %hs\r\n \r\nRecoverable exception: %hs\r\n \r\n"
                   "  EAX: %08X     EBX: %08X     ECX: %08X     EDX: %08X\r\n"
                   "  ESP: %08X     EBP: %08X     ESI: %08X     EDI: %08X\r\n \r\n"
                   "   DS: %08X      FS: %08X\r\n   ES: %08X      GS: %08X\r\n"
                   "   SS: %08X  CS:EIP: %04X:%08X\r\n \r\n"
                   "Flags: %08X (CF:%d ZF:%d SF:%d)\r\n \r\nCall Stack:\r\n \r\n",
-                  c->Eip, "Hardware", reason, c->Eax, c->Ebx, c->Ecx, c->Edx, c->Esp, c->Ebp, c->Esi, c->Edi,
+                  address, path, record.ExceptionFlags ? "No" : "Yes",
+                  c->Eax, c->Ebx, c->Ecx, c->Edx, c->Esp, c->Ebp, c->Esi, c->Edi,
                   c->SegDs, c->SegFs, c->SegEs, c->SegGs, c->SegSs, c->SegCs, c->Eip, c->EFlags,
                   (c->EFlags >> 0) & 1, (c->EFlags >> 6) & 1, (c->EFlags >> 7) & 1);
 
-    const auto* frame = reinterpret_cast<const unsigned*>(c->Ebp);
-    for (unsigned depth = 0; depth < 50; ++depth) {
-        if (!frame || (reinterpret_cast<uintptr_t>(frame) & 3) || IsBadReadPtr(frame, 8)) break;
-        const unsigned ret = frame[1];
-        const auto* const next = reinterpret_cast<const unsigned*>(frame[0]);
-        if (!ret) break;
-        const size_t used = std::strlen(out);
-        if (used + 48 >= sizeof tmpDescription) break;
-        std::snprintf(out + used, sizeof tmpDescription - used, " %p - %08I64X(+%I64X) %hs\r\n",
-                      reinterpret_cast<const void*>(ret), static_cast<unsigned long long>(0),
-                      static_cast<unsigned long long>(0), "?");
-        if (next <= frame) break;
+    if (record.ExceptionCode == EXCEPTION_STACK_OVERFLOW || used < 0) return;
+    DWORD pc = c->Eip;
+    auto frame = reinterpret_cast<const DWORD*>(c->Ebp);
+    for (unsigned depth = 0; depth <= 50; ++depth) {
+        const bool found = sectionAt(pc, path, section, offset);
+        const int n = std::snprintf(tmpDescription, sizeof tmpDescription, " %08lX - %08lX(+%lX) %s\r\n",
+                                    pc, found ? section : pc, found ? offset : 0, found ? path : "Unknown");
+        if (n < 0 || used + n >= sizeof description) break;
+        std::memcpy(description + used, tmpDescription, n + 1);
+        used += n;
+        if (!frame || (reinterpret_cast<DWORD>(frame) & 3) || IsBadReadPtr(frame, 8)) break;
+        pc = frame[1];
+        const auto next = reinterpret_cast<const DWORD*>(frame[0]);
+        if (!pc || next <= frame || (reinterpret_cast<DWORD>(next) & 3) || IsBadReadPtr(next, 8)) break;
         frame = next;
     }
 }

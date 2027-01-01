@@ -356,8 +356,8 @@ public:
 };
 
 // a hardware fault as an Exception (0x1114 bytes, unit U12c, ExceptionHandler.cpp): the reason is the fault's
-// name from exceptionTypes, the description the register dump and call stack written by GetCallStack (still the
-// original's: an x86 EBP walk, with its own tmpDescription)
+// name from exceptionTypes. GetCallStack writes the registers and frames into description, one frame at a
+// time through the exported tmpDescription buffer.
 class HardwareException : public Exception {
 public:
     struct Type {

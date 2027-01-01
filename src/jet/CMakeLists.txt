@@ -51,12 +51,11 @@ jet_module(Kernel_7c)
 target_compile_definitions(Kernel_7c PRIVATE _CRT_SECURE_NO_WARNINGS)
 target_link_libraries(Kernel_7c PRIVATE "${IMPLIB}/KernelStandard_7c.lib" ole32)
 
-# KernelStandard_7c: replaced top-down, one unit at a time (notes/KernelStandard.md); the rest forwards to _orig
+# KernelStandard_7c: standalone Win32 implementation (notes/KernelStandard.md)
 jet_module(KernelStandard_7c)
 target_link_options(KernelStandard_7c PRIVATE /MAP)
 target_compile_definitions(KernelStandard_7c PRIVATE _CRT_SECURE_NO_WARNINGS JET_KS_BUILD JET_KS_IMPLEMENTATION)
-# since U14b only the crash report writers and HardwareException::GetCallStack are the original's (called there)
-target_link_libraries(KernelStandard_7c PRIVATE "${IMPLIB}/KernelStandard_7c_orig.lib")
+target_link_libraries(KernelStandard_7c PRIVATE version dbghelp advapi32 user32)
 # Bitmap::SaveJPG: libjpeg-turbo in place of the original's static IJG encoder (vcpkg x86-windows-static-md:
 # a static library on the shared CRT)
 set(VCPKG_X86 "D:/trainz12-decomp/thirdparty/vcpkg/installed/x86-windows-static-md" CACHE PATH

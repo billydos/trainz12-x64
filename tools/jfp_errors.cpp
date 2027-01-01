@@ -52,21 +52,19 @@ void inspect(const Hardware& h, EXCEPTION_POINTERS& ep, const char* reason)
     std::memcpy(&borrowed, reinterpret_cast<const char*>(&h) + 0x1110, sizeof borrowed);
     CHECK(borrowed == &ep);
 
-    const bool object = *desc != 0;
-    const char* text = object ? desc : scratch;
+    CHECK(*desc);
     char header[MAX_PATH + 96];
     const auto& record = *ep.ExceptionRecord;
-    const char* recovery = object ? (record.ExceptionFlags ? "No" : "Yes") : reason;
+    const char* recovery = record.ExceptionFlags ? "No" : "Yes";
     std::snprintf(header, sizeof header, " \r\nException @ %08X in %s\r\n \r\nRecoverable exception: %s\r\n",
-                  object ? reinterpret_cast<unsigned>(record.ExceptionAddress) : ep.ContextRecord->Eip,
-                  object ? image : "Hardware", recovery);
-    CHECK(!std::strncmp(text, header, std::strlen(header)));
-    CHECK(std::strstr(text, "EAX: 1234ABCD") && std::strstr(text, "EBP: 00000000"));
+                  reinterpret_cast<unsigned>(record.ExceptionAddress), image, recovery);
+    CHECK(!std::strncmp(desc, header, std::strlen(header)));
+    CHECK(std::strstr(desc, "EAX: 1234ABCD") && std::strstr(desc, "EBP: 00000000"));
     constexpr char stack[] = "Call Stack:\r\n \r\n";
-    const char* frames = std::strstr(text, stack);
+    const char* frames = std::strstr(desc, stack);
     CHECK(frames);
     frames += sizeof stack - 1;
-    const bool frame = object && record.ExceptionCode != EXCEPTION_STACK_OVERFLOW;
+    const bool frame = record.ExceptionCode != EXCEPTION_STACK_OVERFLOW;
     if (frame) {
         const auto base = reinterpret_cast<DWORD>(GetModuleHandleA(nullptr));
         const auto dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
@@ -78,12 +76,40 @@ void inspect(const Hardware& h, EXCEPTION_POINTERS& ep, const char* reason)
         std::snprintf(line, sizeof line, " %08X - 00000001(+%lX) %s\r\n", ep.ContextRecord->Eip, offset, image);
         CHECK(!std::strcmp(frames, scratch) && !std::strcmp(frames, line));
     } else {
-        CHECK(!*frames);
-        if (object) CHECK(!*scratch);
+        CHECK(!*frames && !*scratch);
     }
-    std::printf("%s description=%s scratch=%s recovery=%s eip-frame=%d hardware=%d\n", reason,
-                object ? "registers" : "empty", object ? (frame ? "frame" : "empty") : "registers",
-                recovery, frame, h.IsHardwareException());
+    std::printf("%s description=registers scratch=%s recovery=%s eip-frame=%d hardware=%d\n", reason,
+                frame ? "frame" : "empty", recovery, frame, h.IsHardwareException());
+}
+
+void walk(EXCEPTION_POINTERS& ep)
+{
+    const auto scratch = symbol<const char*>("?tmpDescription@HardwareException@Jet@@0PADA");
+    const DWORD pc = ep.ContextRecord->Eip;
+    DWORD links[53][2]{};
+    for (unsigned i = 0; i < 52; ++i) {
+        links[i][0] = reinterpret_cast<DWORD>(links[i + 1]);
+        links[i][1] = 0x1234;
+    }
+    ep.ContextRecord->Ebp = reinterpret_cast<DWORD>(links);
+    constexpr char unknown[] = " 00001234 - 00001234(+0) Unknown\r\n";
+    Hardware deep(&ep);
+    const char* frame = std::strstr(deep.Description(), unknown);
+    CHECK(frame && !std::strcmp(scratch, unknown));
+    for (int i = 0; i < 50; ++i, frame += sizeof unknown - 1)
+        CHECK(!std::strncmp(frame, unknown, sizeof unknown - 1));
+    CHECK(!*frame);
+    ep.ExceptionRecord->ExceptionCode = EXCEPTION_STACK_OVERFLOW;
+    Hardware overflow(&ep);
+    CHECK(!std::strcmp(scratch, unknown) && !std::strstr(overflow.Description(), unknown));
+    ep.ExceptionRecord->ExceptionCode = EXCEPTION_INT_DIVIDE_BY_ZERO;
+    links[1][0] = links[0][0];  // self-link: do not emit its saved return
+    links[1][1] = pc;
+    Hardware cycle(&ep);
+    frame = std::strstr(cycle.Description(), unknown);
+    CHECK(frame && !std::strcmp(frame, unknown) && !std::strcmp(scratch, unknown));
+    ep.ContextRecord->Ebp = 0;
+    std::puts("walk saved=50 overflow-preserved=1 cycle-saved=1");
 }
 
 int filter(void* arg)
@@ -159,6 +185,7 @@ int main()
     CHECK(filtered == 1 && !std::strcmp(events, "BA"));
     const auto block = symbol<Hardware*>("?hardwareExceptionBlock@ExceptionHandler@Jet@@0PADA");
     inspect(*block, ep, "Integer Divide By Zero");
+    walk(ep);
     EH::RemoveCriticalShutdown(b);
     const int caught = EH::Main(assertion, nullptr, nullptr);
     CHECK(caught == 0 && !std::strcmp(events, "BAA"));
@@ -175,7 +202,7 @@ int main()
     CHECK(*prompt);
     const int on = EH::Main(process, exception, nullptr) - 10;
     CHECK(RemoveVectoredExceptionHandler(observer));
-    CHECK(on == 0 && *prompt && !*ignore && (diagnostics == 0 || diagnostics == 1));
+    CHECK(on == 0 && *prompt && !*ignore && diagnostics == 1);
     std::printf("blocked process=%d prompt=%d ignore=%d diagnostic=%ld\n", on, *prompt, *ignore, diagnostics);
     std::puts("complete");
 }
