@@ -715,3 +715,131 @@ All fourteen starts used stock daemon `7b066f745b65`; twelve verified.
 After shutdown restored 23 files including incoming daemon `238557d709ab`,
 seven fixed hashes, 40,691 profile records and eight Builtin archives.
 No Moscow, installed profile or x64 test. Hold unrestricted sign-off.
+
+## External profiling
+
+JFP5.11.1 (Win32 Release 61388): no debugger, injected probes, game
+patches or DLL changes. Same controls as [JFP5.10](#jfp510-replay).
+`a/b/y` retail, `o` pre-fix Core `28cb106d1d99` (`jfp59-se3uag70`),
+`l/p/x/z` corrected Core `2d5aa2ff3b3b` (`jfp510-kpi0yy68`). Archive
+daemon `7b066f745b65` without write suppression, client `4dfaaca5bd60`,
+common shutdown-corrected TNI. Not a pristine TNI assessment.
+
+Use an independent, bounded real-time ETW system logger, QPC clock,
+no global interval change or saved system-wide ETL. Filter to the
+verified game window thread before writing events. Retain sampled IP,
+context switches, wakeups, logical file read/write sizes, disk read
+initiations and hard faults. The observer self-test identified all
+136 reads of 4,096 bytes and recorded CPU, switch and ready events.
+All nine live traces stopped with zero reported event/buffer loss.
+No remaining observer sessions. Private evidence `jfp511-16e0ovkq`,
+keyed by run and PID/TID; retain no game data in source control.
+
+Convert ETW timestamps to UTC and align PresentMon by PID, creation
+time and wall clock. Count instruction addresses only, **not stacks**
+or exact durations. The window thread is not the whole process.
+Some consecutive switch events lacked alternating directions even
+with no reported loss. Do not equate inferred scheduled time with
+measured CPU time. Use logical read counts only for correlation.
+
+### Stationary external controls
+
+JFP5.11.2: 186 s capture from the stationary exterior view, no
+traction. Complete Present intervals between the 19 and 190 s HUD
+checks after cab capture. Speed and odometer stayed zero, clocks
+advanced and the menu responded in all three cases.
+
+| Run | Intervals | p50 ms | p99 | Max | >100/250/500 |
+|---|---:|---:|---:|---:|---|
+| s511o old | 4779 | 29.66 | 115.61 | 236.86 | 62/0/0 |
+| s511l fixed | 5296 | 27.09 | 96.60 | 188.83 | 51/0/0 |
+| s511a retail | 4400 | 29.02 | 119.45 | 278.35 | 118/1/0 |
+
+Neither the old [D066 exception nor D067 hang](#diagnostic-failures)
+recurred. The longest corrected-Core interval contained 189 window
+thread CPU samples and no read events. This rejects a universal
+read-stall explanation, not a particular failure mechanism.
+
+### External Driver runs
+
+JFP5.11.3–4: full Quick Drive, Elevated movement, camera changes,
+braking, zero-speed check, discard, reload and menu exit. First six
+with a 49 s ETW window starting three seconds before traction; final
+three with only the usual harness, HUD and PresentMon. Same timing
+script in both groups. Counts include complete traction-through-stop
+intervals; API determined by module hash, not the DXGI runtime label.
+
+| Run | Intervals | FPS | p50 ms | p95 | p99 | Max | >100/250/500 |
+|---|---:|---:|---:|---:|---:|---:|---|
+| g511a retail | 1675 | 45.52 | 18.3 | 51.8 | 92.4 | 216.7 | 13/0/0 |
+| g511l fixed | 1029 | 27.94 | 25.7 | 84.7 | 167.0 | 296.9 | 38/1/0 |
+| g511p fixed | 1035 | 28.15 | 25.5 | 84.8 | 141.7 | 550.9 | 34/2/1 |
+| g511b retail | 1771 | 48.06 | 17.5 | 51.3 | 92.8 | 207.1 | 11/0/0 |
+| d511l fixed | 1679 | 45.71 | 18.3 | 50.8 | 80.8 | 325.7 | 11/1/0 |
+| d511a retail | 1114 | 29.62 | 24.0 | 81.5 | 140.3 | 294.8 | 33/3/0 |
+| g511x fixed | 1069 | 29.15 | 25.4 | 83.6 | 140.3 | 291.4 | 37/2/0 |
+| g511y retail | 1058 | 28.79 | 24.9 | 79.9 | 140.8 | 309.9 | 33/2/0 |
+| g511z fixed | 1046 | 28.43 | 25.5 | 84.3 | 141.9 | 256.7 | 30/1/0 |
+
+With ETW the WGL gap persisted in both orders. The four WGL runs
+each had one swap-chain address through motion and no adjacent timestamp
+gap differing from its PresentMon interval by more than 0.2 ms.
+Identical camera commands and comparable captures do not establish
+equal traversal work. In the 17–20 s overhead view, Core accounted
+for 730/831/856/733 samples in order. The local `SetChildDirtyFlags`
+(`31570`) calls the `+4c` getter, whereas retail `51fa0` reads the
+field directly. Both propagate the mask and recurse; local `270b0`
+is a folded getter address, not proof of a specific caller. No finding
+of a wrong branch or an extra traversal from sampled IPs.
+
+DX9 reversed the average ordering. Without the added observer, `g511x`
+needed another Easy Mode confirmation and had a longer briefing dwell;
+keep it separate. The matched `g511y/z` pair differed by 0.36 FPS.
+Do not attribute that change to ETW alone: there was no randomized
+control for ambient load and retail itself moved into the slower band.
+
+### Shared Trainz stall
+
+In the unchanged EXE, `202c9f–202cc0` walks links at +4, calls
+`203340–2033a9` on the item at +10 hex, and compares a float at
++54 hex before insertion (`202cc1` or `202ced`). The helper checks
+the field at +34 hex and can allocate it lazily. Its samples do not
+count allocations or prove the caller. For each run choose the frame
+with the most samples in these two ranges. End time is relative to the
+logged `braking` marker, **not** a measured physics transition.
+
+| Run | End s | Interval ms | Search | Helper | All thread samples | In Present API ms |
+|---|---:|---:|---:|---:|---:|---:|
+| g511a | 1.210 | 216.74 | 68 | 65 | 155 | 0.17 |
+| g511l | 1.222 | 216.13 | 63 | 62 | 145 | 0.12 |
+| g511p | 1.223 | 213.20 | 47 | 81 | 145 | 0.23 |
+| g511b | 1.211 | 207.10 | 54 | 66 | 137 | 0.14 |
+| d511l | 1.210 | 206.91 | 54 | 67 | 139 | 0.32 |
+| d511a | 1.256 | 284.63 | 70 | 68 | 176 | 0.31 |
+
+In a common +1.0 to +1.3 s window, the same ranges had 133, 125,
+128, 125, 142 and 138 samples. The shared CPU burst is distinct
+from the **550.914 ms** `g511p` interval ending at +2.170 s. That
+interval contained just **1/309** samples in the two ranges, 865
+logical reads (2,397,329 bytes), 0.11 ms in Present and no disk-read
+initiation or hard fault attributed to that thread. Its switch stream
+had 36 non-alternating transitions: exact wait attribution is unsafe.
+No >250 ms interval near a database lock event in any of the nine runs.
+
+The original `gll` 932.85 ms interval ended at +1.940 s and spent
+0.1051 ms in Present. It overlaps the common burst in time but has no
+concurrent IP trace. Do not assign the whole interval to that search,
+disk, AMD or a specific Jet module. No change to the original EXE.
+
+### External replay decision
+
+JFP5.11.5: 12/12 verified 0/0 exits, no new dump, hang or exception.
+Nine moving paths, short water return at most 1.2121 and daemon
+294.1–295.3 MiB after return. Restored 23 mutable files including the
+incoming daemon, seven fixed hashes, 40,691 profile records and eight
+Builtin archives. D063 stays open for the variable workload and longer
+tail. D066/67 remain historical failures of unknown cause, **not**
+established game regressions or proven instrumentation defects.
+Hold unrestricted sign-off. A useful next control is repeated fixed-view
+work counts without patching any code, with host scheduling and CPU
+frequency recorded. JFP6 not started.

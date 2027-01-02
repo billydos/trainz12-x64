@@ -501,3 +501,9 @@ corrected two floating-point edges. All [six full replays and two stationary
 controls](jfp/Game.md#jfp510-replay) passed without hooks; two
 [diagnostic starts](jfp/Game.md#diagnostic-failures) failed. Hold approval
 pending independent resolution of D063 and D066/67.
+
+JFP5.11: [external profiling](jfp/Game.md#external-profiling) completed
+12 clean starts without attaching. The [shared EXE search](jfp/Game.md#shared-trainz-stall)
+accounts for a repeatable CPU burst on both APIs, not every long frame.
+The [decision](jfp/Game.md#external-replay-decision) retains D063/66/67
+and does not authorize JFP6.

@@ -2,7 +2,7 @@
 
 **Decision to make:** can the reconstructed Win32 Jet serve as the behavioral reference for the next steps in [PORT_PLAN](PORT_PLAN.md)? Replacing the exports is not sufficient. Do not start the TNI reconstruction or qualify an x64 port on this evidence before JFP6. The [runbook](notes/JFP.md) owns commands and measurements; [MODLOG](MODLOG.md) records changes.
 
-**Position:** JFP0–3 and [JFP3 exit replay](notes/JFP.md#jfp3-fix) recorded. [JFP4.9](notes/JFP.md#jfp49) passed the scoped subsystem gate. [JFP5.10](notes/jfp/Game.md#jfp510-replay) corrected D064/65 and completed six uninstrumented paths. **Hold unrestricted sign-off**: D063 performance and D066/67 diagnostic failures remain open. JFP6 has not started. See the [register](tools/jfp/differences.tsv) and [observations](tools/jfp/observations.tsv).
+**Position:** JFP0–3 and [JFP3 exit replay](notes/JFP.md#jfp3-fix) recorded. [JFP4.9](notes/JFP.md#jfp49) passed the scoped subsystem gate. [JFP5.11](notes/jfp/Game.md#external-profiling) completed 12 clean external controls after the JFP5.10 Core fixes. **Hold unrestricted sign-off**: the shared EXE stall does not account for all of D063. D066/67 have not recurred without hooks; their causes remain open. JFP6 has not started. See the [register](tools/jfp/differences.tsv) and [observations](tools/jfp/observations.tsv).
 
 ## Scope and evidence
 
@@ -91,6 +91,14 @@ Reduce each integration failure to the narrowest boundary possible. Recheck repa
 3. [Check and correct](notes/Render3DCore.md#jfp510-culling) frustum decisions and model-view arithmetic against the original.
 4. [Replay DX9 and WGL](notes/jfp/Game.md#jfp510-replay) without hooks, reversing the WGL order.
 5. Keep the two [failed diagnostic runs](notes/jfp/Game.md#diagnostic-failures) distinct from scene acceptance. Unhooked stationary repeats passed; require external attribution before closing the remaining risks.
+
+### JFP5.11 — external profiling
+
+1. [Validate the observer](notes/jfp/Game.md#external-profiling) independently of the game.
+2. [Repeat stationary WGL](notes/jfp/Game.md#stationary-external-controls) on both local Core versions and retail without attaching.
+3. [Compare WGL in both orders](notes/jfp/Game.md#external-driver-runs) and align CPU samples with PresentMon.
+4. [Cross-check DX9 and WGL](notes/jfp/Game.md#shared-trainz-stall) and separate the common braking event from longer frames.
+5. [Restore and decide](notes/jfp/Game.md#external-replay-decision). Keep the unresolved tail and the two failed diagnostic runs visible.
 
 ## JFP6 — independent decision
 

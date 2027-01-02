@@ -4868,3 +4868,12 @@ These runs do not isolate a particular DLL or implicate the new server library.
   and two clean stationary WGL controls without hooks. Four clean
   diagnostic starts, one exception on old Core and one hang after probes on new
   Core. Lab restored. D063 and D066/67 remain open; no JFP6 sign-off.
+
+## Jet Functional Parity — JFP5.11 (2027-01-02)
+
+- [External controls](notes/jfp/Game.md#external-profiling): three
+  stationary and nine full runs, no hooks, 12 clean exits. D066/67
+  did not recur. Original lab restored.
+- D063: matched a CPU burst inside the unchanged Trainz list search
+  across both renderers and Jet graphs. The longest new WGL frame
+  showed a different profile. No engine change or JFP6 approval.
