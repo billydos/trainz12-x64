@@ -1644,6 +1644,29 @@ int main(int argc, char** argv)
     Check(tables[0].box != tables[1].box && tables[0].base != tables[1].base && tables[0].sphere != tables[1].sphere,
           "bounding volume tables are not forwarded");
 
+    // At 2^-75, w*x rounds to zero but w*(2*x) is the smallest positive subnormal.
+    const float tiny = Bits(0x1a000000);
+    Mat4 edge[2]{};
+    for (int s = 0; s < 2; ++s) {
+        ZeroObjects();
+        a[s].ctor0(nodes[0]);
+        a[s].setOrientation(nodes[0], {tiny, 1, 0, tiny});
+        for (int i = 0; i < 16; i += 5) edge[s].m[i] = 1;
+        a[s].getModelView(nodes[0], &edge[s], &edge[s]);
+        a[s].dtor(nodes[0]);
+    }
+    CheckBytes(&edge[0], &edge[1], sizeof(Mat4), "in-place model view: double x before multiplying");
+    for (int s = 0; s < 2; ++s) {
+        ZeroObjects();
+        a[s].ctor0(nodes[0]);
+        a[s].setPosition(nodes[0], {0, Bits(0x7fc12345), 0});
+        Mat4 view{};
+        view.m[4] = Bits(0x7fc54321);
+        a[s].getModelView(nodes[0], &edge[s], &view);
+        a[s].dtor(nodes[0]);
+    }
+    Check(std::memcmp(&edge[0], &edge[1], sizeof(Mat4)) == 0, "model view: competing NaN payloads");
+
     for (int r = 0; r < rounds; ++r) {
         const bool awkward = (r % 7) == 6;
         MakeScenario(awkward);

@@ -189,30 +189,24 @@ void MultiplyQuaternions(float* out, const float* a, const float* b)
     out[3] = fsub(fmul(b[3], a[3]), fadd(fadd(fmul(a[1], b[1]), fmul(a[2], b[2])), fmul(a[0], b[0])));
 }
 
-// 0x1001af00: a row-major 4x4 rotation matrix with translation left at 0 (the caller stores position at +0x30)
+// 0x1001af00: the caller fills the translation row at +0x30.
 void QuaternionToMatrix(float* m, const float* q)
 {
-    const float fVar1 = q[0];
-    const float fVar2 = q[1];
-    const float fVar4 = fmul(q[2], 2.0f);
-    const float fVar7 = fmul(fVar2, 2.0f);
-    const float fVar5 = fmul(fmul(fVar1, fVar1), 2.0f);
-    const float fVar8 = fmul(q[2], fVar4);
-    const float fVar3 = q[3];
-    const float fVar6 = fmul(fmul(fVar3, fVar1), 2.0f);
+    const float x = q[0], y = q[1], z = q[2], w = q[3];
+    const float x2 = fmul(x, 2.0f), y2 = fmul(y, 2.0f), z2 = fmul(z, 2.0f);
+    const float xx = fmul(x, x2), yy = fmul(y, y2), zz = fmul(z, z2);
+    const float xy = fmul(x, y2), xz = fmul(x, z2), yz = fmul(y, z2);
+    const float wx = fmul(w, x2), wy = fmul(w, y2), wz = fmul(w, z2);
 
-    m[0] = fsub(1.0f, fadd(fVar8, fmul(fVar2, fVar7)));
-    m[1] = fadd(fmul(fVar3, fVar4), fmul(fVar1, fVar7));
-    m[4] = fsub(fmul(fVar1, fVar7), fmul(fVar3, fVar4));
-    m[2] = fsub(fmul(fVar1, fVar4), fmul(fVar3, fVar7));
-    m[5] = fsub(1.0f, fadd(fVar8, fVar5));
-    m[9] = fsub(fmul(fVar2, fVar4), fVar6);
-    m[6] = fadd(fVar6, fmul(fVar2, fVar4));
-    m[10] = fsub(1.0f, fadd(fmul(fVar2, fVar7), fVar5));
-    m[8] = fadd(fmul(fVar3, fVar7), fmul(fVar1, fVar4));
-    m[12] = 0.0f;
-    m[13] = 0.0f;
-    m[14] = 0.0f;
+    m[0] = fsub(1.0f, fadd(zz, yy));
+    m[1] = fadd(wz, xy);
+    m[2] = fsub(xz, wy);
+    m[4] = fsub(xy, wz);
+    m[5] = fsub(1.0f, fadd(zz, xx));
+    m[6] = fadd(wx, yz);
+    m[8] = fadd(wy, xz);
+    m[9] = fsub(yz, wx);
+    m[10] = fsub(1.0f, fadd(yy, xx));
     m[15] = 1.0f;
     m[3] = 0.0f;
     m[7] = 0.0f;
@@ -247,29 +241,62 @@ void QuaternionToMatrix3(float* m, const float* q)
     m[8] = fsub(1.0f, fadd(qysq, qxsq));
 }
 
-// 0x1001ab30: result (stored into b) = a * b, row-major, additions in the original's order
-void MultiplyMatrices(float* b, const float* a)
+// 0x1001ab30: parallel columns, retaining the two distinct scalar accumulation orders.
+void MultiplyMatrices(float* result, const float* a, const float* b)
 {
-    float v[16];
-    std::memcpy(v, b, sizeof v);
-    float p[16];
-    p[0] = fadd(fadd(fadd(fmul(a[1], v[4]), fmul(a[3], v[12])), fmul(a[2], v[8])), fmul(a[0], v[0]));
-    p[1] = fadd(fadd(fadd(fmul(a[1], v[5]), fmul(a[3], v[13])), fmul(a[2], v[9])), fmul(a[0], v[1]));
-    p[2] = fadd(fadd(fadd(fmul(a[1], v[6]), fmul(a[3], v[14])), fmul(a[2], v[10])), fmul(a[0], v[2]));
-    p[3] = fadd(fadd(fadd(fmul(a[1], v[7]), fmul(a[3], v[15])), fmul(a[2], v[11])), fmul(a[0], v[3]));
-    p[4] = fadd(fadd(fadd(fmul(a[7], v[12]), fmul(a[6], v[8])), fmul(a[4], v[0])), fmul(a[5], v[4]));
-    p[5] = fadd(fadd(fadd(fmul(a[7], v[13]), fmul(a[6], v[9])), fmul(a[4], v[1])), fmul(a[5], v[5]));
-    p[6] = fadd(fadd(fadd(fmul(a[7], v[14]), fmul(a[6], v[10])), fmul(a[4], v[2])), fmul(a[5], v[6]));
-    p[7] = fadd(fadd(fadd(fmul(a[7], v[15]), fmul(a[6], v[11])), fmul(a[4], v[3])), fmul(a[5], v[7]));
-    p[8] = fadd(fadd(fadd(fmul(a[11], v[12]), fmul(a[10], v[8])), fmul(a[8], v[0])), fmul(a[9], v[4]));
-    p[9] = fadd(fadd(fadd(fmul(a[11], v[13]), fmul(a[10], v[9])), fmul(a[8], v[1])), fmul(a[9], v[5]));
-    p[10] = fadd(fadd(fadd(fmul(a[11], v[14]), fmul(a[10], v[10])), fmul(a[8], v[2])), fmul(a[9], v[6]));
-    p[11] = fadd(fadd(fadd(fmul(a[11], v[15]), fmul(a[10], v[11])), fmul(a[8], v[3])), fmul(a[9], v[7]));
-    p[12] = fadd(fadd(fadd(fmul(a[15], v[12]), fmul(a[14], v[8])), fmul(a[12], v[0])), fmul(a[13], v[4]));
-    p[13] = fadd(fadd(fadd(fmul(a[15], v[13]), fmul(a[14], v[9])), fmul(a[12], v[1])), fmul(a[13], v[5]));
-    p[14] = fadd(fadd(fadd(fmul(a[15], v[14]), fmul(a[14], v[10])), fmul(a[12], v[2])), fmul(a[13], v[6]));
-    p[15] = fadd(fadd(fadd(fmul(a[15], v[15]), fmul(a[14], v[11])), fmul(a[12], v[3])), fmul(a[13], v[7]));
-    std::memcpy(b, p, sizeof p);
+    // Load before storing for in-place calls. MSVC reorders commutative intrinsics,
+    // changing which NaN survives when both operands have payloads.
+    __asm {
+        mov eax, a
+        mov ecx, b
+        mov edx, result
+        movups xmm4, [ecx]
+        movups xmm5, [ecx + 16]
+        movups xmm6, [ecx + 32]
+        movups xmm7, [ecx + 48]
+
+        // First row: Y + W + Z + X.
+        movss xmm0, [eax + 4]
+        movss xmm1, [eax + 12]
+        movss xmm2, [eax + 8]
+        movss xmm3, [eax]
+        shufps xmm0, xmm0, 0
+        shufps xmm1, xmm1, 0
+        shufps xmm2, xmm2, 0
+        shufps xmm3, xmm3, 0
+        mulps xmm0, xmm5
+        mulps xmm1, xmm7
+        mulps xmm2, xmm6
+        mulps xmm3, xmm4
+        addps xmm0, xmm1
+        addps xmm0, xmm2
+        addps xmm0, xmm3
+        movups [edx], xmm0
+
+        // Remaining rows: W + Z + X + Y, with view Y as the left operand.
+        mov ecx, 16
+    nextRow:
+        movss xmm0, [eax + ecx + 12]
+        movss xmm1, [eax + ecx + 8]
+        movss xmm2, [eax + ecx]
+        movss xmm3, [eax + ecx + 4]
+        shufps xmm0, xmm0, 0
+        shufps xmm1, xmm1, 0
+        shufps xmm2, xmm2, 0
+        shufps xmm3, xmm3, 0
+        mulps xmm0, xmm7
+        mulps xmm1, xmm6
+        mulps xmm2, xmm4
+        addps xmm0, xmm1
+        movaps xmm1, xmm5
+        mulps xmm1, xmm3
+        addps xmm0, xmm2
+        addps xmm0, xmm1
+        movups [edx + ecx], xmm0
+        add ecx, 16
+        cmp ecx, 64
+        jb nextRow
+    }
 }
 
 // 0x10008930: Jet::ITree<Particle>::IRemove
@@ -868,9 +895,7 @@ void Particle::GetModelView(Matrix4& result, const Matrix4& view) const
     model[13] = position.y;
     model[14] = position.z;
 
-    Matrix4 out = view;
-    MultiplyMatrices(out.m, model);
-    result = out;
+    MultiplyMatrices(result.m, model, view.m);
 }
 
 // 0x4e370 Particle::GetModelView(const Matrix4&) const
