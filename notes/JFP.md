@@ -519,3 +519,8 @@ multi-update PM intervals from post-frame waits. The [largest sampled
 cost increase](jfp/Game.md#sampled-frame-cost) is in Core, with an
 isolated [sphere recomputation penalty](Render3DCore.md#jfp513-bounds-cost).
 Six clean exits; D063/66/67/68 remain open.
+
+JFP5.14: [packed bounds rotation](Render3DCore.md#jfp514-bounds-rotation)
+matched retail on both orientation setters. [Core-only replay](jfp/Game.md#bounds-replay)
+reduced median paired thread CPU by 1.38%. A separate full retail pair
+still showed +2.11% on the local graph. No D068 closure or JFP6 approval.

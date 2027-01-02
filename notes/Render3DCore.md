@@ -399,3 +399,44 @@ Skipping recomputation removes the leaf penalty. This localizes an
 optimization candidate, not an arithmetic discrepancy. Preserve SSE
 operand order, NaN payloads, signed zero, intermediate rounding and
 dirty propagation in any change. No production code change here.
+
+## JFP5.14 bounds rotation
+
+`2b173e947d`, Win32 Release `jfp514-wiyo8m_1`. Replace the two
+implementations of retail `4be00` with one packed SSE transform for
+particles and bounds. Each lane preserves its scalar products, operand
+order and grouping. Read and write only the three vector components.
+`52100` and `522d0` share the clean-sphere path: subtract the old
+position, invert using Y/W/Z/X squared accumulation and subtraction
+from negative zero, rotate twice, then add with the new position as
+the left operand. Keep the two dirty masks and child propagation
+distinct. The compiled `30d20` path contains no calls before `30fdd`;
+it replaces [103 scalar helper calls](#jfp513-bounds-cost). No change
+to the separate ray inverse, the grouped sphere-local transform or
+the public ABI.
+
+Run the same `fe465026fffd` microbenchmark before, after, after,
+before. Medians in ns across 22 batches per local build and 44 retail
+batches. These are isolated costs, **not** per-frame improvements.
+
+| Operation | Retail | Before | After |
+|---|---:|---:|---:|
+| Orientation, recompute sphere | 16.262 | 257.812 | 15.005 |
+| Orientation, sphere already dirty | 2.560 | 1.869 | 1.902 |
+| Mark descendants with 0x39 | 601.538 | 681.860 | 677.246 |
+| Orientation, recompute root and mark descendants | 616.309 | 934.302 | 685.767 |
+
+`diff_r3d_u3` adds six exact comparisons for a subnormal, signed zero,
+competing NaN payloads and a zero norm, testing each rotation direction
+with a clean sphere. Separate raw-word stress: 100,000 inputs per
+setter per local build against retail, including infinities and
+signalling NaNs, no differing volume records. No original calculation
+was failing this comparison; this is a performance change.
+
+`20270102T102111455493Z`: U3, U3b, U8, U9a, U9b, U9b2, U9b remainder,
+simple remainder, live paths and U11: 1,357,721 differential checks
+and 299 standalone checks (U9b remainder and U11), zero mismatches.
+Inventory: 2,500 Core exports, no forbidden original imports or IAT
+jumps. Map, signatures, live ABI, layout and RTTI checks ran with
+unchanged Core static/name/RTTI difference counts 25/155, 32/155 and
+68/376. Not an all-slot equivalence claim. See the [game comparison](jfp/Game.md#bounds-replay).

@@ -1091,3 +1091,55 @@ extremes and the cause of the two cadence regimes. D068 is localized
 to a sampled module, not a proven functional defect. An isolated
 Core code-generation change with strict floating-point comparisons
 and a same-scene repeat would test how much is recoverable. Hold JFP6.
+
+## Bounds replay
+
+JFP5.14.4, private `jfp514-8owb1woy`. Repeat the [subsecond protocol](#subsecond-controls)
+with the same [five-second gates](#matched-frame-cost) and 178 s ETW
+observer. No W/S. Stock daemon `7b066f745b65`, corrected TNI and
+identical starting profile. Before `o/q/u` = `jfp510-kpi0yy68`
+Core `2d5aa2ff3b3b`, after `n/p/s/t` = [optimized Core](../Render3DCore.md#jfp514-bounds-rotation)
+`30a3a4bc148f`. The other 18 DLLs are byte-identical between local
+graphs, including DebugInterface. Use the new ViewPort Update `87460`
+and traversal counter `f1c80` only on the matching Core. `r` is the
+separate full retail graph. Verify zero speed and odometer at all six
+checkpoints through +190 s; maximum paired image error 0.486/255.
+
+Rows in launch order. Changes are after versus the named baseline
+regardless of order. CPU, cycle and list changes are medians of
+paired ratios. Core is the mean change in [sampled self time](#sampled-frame-cost)
+per internal frame, not the time of one function.
+
+| Order | Bins | CPU % | Cycles % | List % | Core Δ ms |
+|---|---:|---:|---:|---:|---:|
+| s514o → s514n | 32 | -1.12 | -1.06 | 0.28 | -0.338 |
+| s514p → s514q | 6 | -0.77 | -1.08 | 1.01 | -0.206 |
+| s514r → s514s (retail baseline) | 34 | 2.11 | 2.36 | 0.00 | 0.622 |
+| s514t → s514u | 33 | -1.47 | -1.62 | -1.22 | -0.463 |
+
+First pair excluded +124 s for coverage and +144 s for load. The
+first reverse pair retained only early bins: at +94 s list medians
+were 1,080.5 vs 1,034. Keep that pair and repeat the reverse order
+once, with no change to the 3% threshold. Only +29 s failed the repeat.
+
+Across the three local pairs **71/102** bins matched. Thread CPU fell
+in 66, median **−1.38%**, cycles −1.33%, Display rate +1.35% and PM
+event rate +1.20%. Mean thread and Core changes were −0.358 and
+−0.385 ms. A 1% list tolerance retained 33 bins with −1.23% CPU.
+Bins share launches. This measures the Core replacement, not a call
+count or the isolated speedup multiplied by a guessed number of calls.
+
+### Bounds replay decision
+
+JFP5.14.5: the direct retail pair still used **+2.11%** window-thread
+CPU per frame on the optimized graph. Core was the largest positive
+sampled difference. Do not subtract medians from different series or
+mark D068 fixed. All 15 PM intervals ≥100 ms had no Display increment
+between interior samples; maximum 159.410 ms. No historical extreme
+replay or new D063 explanation. The two failed diagnostic cases remain
+unresolved; this series did not exercise the pre-D064/65 DLL.
+
+Eight verified 0/0 exits and eight traces with zero reported loss.
+No new dump, hang or exception, no observer sessions left. Restored
+23 mutable files including the incoming daemon, seven fixed hashes,
+40,691 profile entries and eight Builtin archives. Hold JFP6.

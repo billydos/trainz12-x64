@@ -2,7 +2,7 @@
 
 **Decision to make:** can the reconstructed Win32 Jet serve as the behavioral reference for the next steps in [PORT_PLAN](PORT_PLAN.md)? Replacing the exports is not sufficient. Do not start the TNI reconstruction or qualify an x64 port on this evidence before JFP6. The [runbook](notes/JFP.md) owns commands and measurements; [MODLOG](MODLOG.md) records changes.
 
-**Position:** JFP0–3 and [JFP3 exit replay](notes/JFP.md#jfp3-fix) recorded. [JFP4.9](notes/JFP.md#jfp49) passed the scoped subsystem gate. [JFP5.13](notes/jfp/Game.md#subsecond-controls) localized the largest sampled CPU excess to Render3DCore (D068) and distinguished two types of presentation gaps (D063). D066/67 have not recurred without hooks. **Hold unrestricted sign-off.** JFP6 has not started. See the [register](tools/jfp/differences.tsv) and [observations](tools/jfp/observations.tsv).
+**Position:** JFP0–3 and [JFP3 exit replay](notes/JFP.md#jfp3-fix) recorded. [JFP4.9](notes/JFP.md#jfp49) passed the scoped subsystem gate. [JFP5.14](notes/jfp/Game.md#bounds-replay) reduced window-thread CPU per frame with a Core-only change. A separate retail comparison still shows an excess (D068). D063/66/67 remain open. **Hold unrestricted sign-off.** JFP6 has not started. See the [register](tools/jfp/differences.tsv) and [observations](tools/jfp/observations.tsv).
 
 ## Scope and evidence
 
@@ -115,6 +115,14 @@ Reduce each integration failure to the narrowest boundary possible. Recheck repa
 3. [Attribute CPU samples](notes/jfp/Game.md#sampled-frame-cost) in both orders and [isolate bounds work](notes/Render3DCore.md#jfp513-bounds-cost).
 4. [Cross-check without extra ETW](notes/jfp/Game.md#subsecond-decision) and restore the incoming lab.
 5. Preserve D063/66/67/68 and the limits of the attribution. No engine change or JFP6 approval.
+
+### JFP5.14 — bounds rotation
+
+1. Retain the [same-input baseline](notes/Render3DCore.md#jfp513-bounds-cost) and check the retail instructions.
+2. [Share the packed rotation](notes/Render3DCore.md#jfp514-bounds-rotation) without changing the order of the scalar results.
+3. Check raw floating-point results, callers, ABI, standalone fixtures and timing in a separate Win32 cohort.
+4. [Replace only Core](notes/jfp/Game.md#bounds-replay) in both orders and compare separately with retail.
+5. [Restore and decide](notes/jfp/Game.md#bounds-replay-decision). Record the improvement without closing D068.
 
 ## JFP6 — independent decision
 

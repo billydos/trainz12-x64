@@ -4895,3 +4895,12 @@ These runs do not isolate a particular DLL or implicate the new server library.
 - [D068](notes/Render3DCore.md#jfp513-bounds-cost): largest sampled
   excess in Core. Isolated the clean-sphere orientation path on equal
   inputs; U3 matched. No code change or attribution of historical extremes.
+
+## Jet Functional Parity — JFP5.14 (2027-01-02)
+
+- [Render3DCore](notes/Render3DCore.md#jfp514-bounds-rotation): share
+  packed quaternion rotation and remove per-operation calls on clean
+  sphere updates. Retain retail SSE ordering and test raw edge cases.
+- [WGL replay](notes/jfp/Game.md#bounds-replay): −1.38% median paired
+  window-thread CPU per internal frame after replacing only Core.
+  Eight clean exits. Lab restored. D063/66/67/68 remain open.

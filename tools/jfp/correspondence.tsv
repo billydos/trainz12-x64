@@ -24,7 +24,7 @@ R2D.canvas	Render2DCore	0x1c90	virtual	direct	Canvas.cpp:191 Canvas::Render	Disp
 R2D.selection	Render2DCore	0x2d60	virtual	direct	Canvas.cpp:279 SelectionBox::Render	Overlay draw	medium	local	Selection box geometry and colours
 R3D.pick	Render3DCore	0x73b40	export	direct	ViewPort.cpp:664 ViewPort::GetElementAt	diff_r3d_u8.cpp:1083	high	local	export 1281; MODLOG.md:4027
 R3D.pick	Render3DCore	0x13ee0	export	direct	SimpleRemainCamera.cpp:203 Camera::GetRay	ViewPort::GetElementAt	high	local	73b95 camera ray
-R3D.pick	Render3DCore	0x4f710	virtual	direct	Particle.cpp:1483 Particle::TestCollision	Scene slot 34	high	local	4f7a3 world to local, 4f7c8 geometry
+R3D.pick	Render3DCore	0x4f710	virtual	direct	Particle.cpp:1480 Particle::TestCollision	Scene slot 34	high	local	4f7a3 world to local, 4f7c8 geometry
 R3D.pick	Render3DCore	0x59020	export	direct	Ray.cpp:160 Ray::TestCollision	Leaf sphere intersection	high	local	Two roots
 R3D.pick	Render3DCore	0x73c10	virtual	direct	ViewPort.cpp:674 ViewPort::GetAllWithin	Plane selection	high	local	Append through Particle 4f950
 R3D.camera	Render3DCore	0x15540	export	direct	Camera.cpp:879 Camera::Orbit	Position plus offset	high	local	158c3..158e7 payload selection
@@ -38,10 +38,11 @@ R3D.volume	Render3DCore	0x518d0	virtual	direct	ParticleBoundingSphere.cpp:294 Re
 R3D.volume	Render3DCore	0x50af0	virtual	direct	ParticleBoundingView.cpp:116 CreateRenderableObject	AABB creation	medium	local	50b90..50bc2 x87; actual shape not captured
 R3D.shape	Render3DCore	0x505b0	virtual	direct	ParticleAxisAlignedBoundingBox.cpp:76 SetLocalVolume	Slots 7..9	high	local	6be0 and 6bb0 forward, ancestors via +10
 R3D.shape	Render3DCore	0x513a0	virtual	direct	ParticleBoundingSphere.cpp:146 SetLocalVolume	Slots 7..9	high	local	50fc0 and 51020 forward, ancestors via +10
-R3D.rotation	Render3DCore	0x52100	export	direct	ParticleBoundingVolume.cpp:522 SetOrientationChanged	Particle and Camera	high	local	522b4 self 29, 522b8 descendants 39
-R3D.rotation	Render3DCore	0x4be00	private	direct	ParticleBoundingVolume.cpp:45 BoundsDetail::RotateByQuaternion	52100 at 52224 and 5224c; 522d0 at 523ee and 5240d	high	local	SSE products; shared local scalar helpers; notes/Render3DCore.md#jfp513-bounds-cost
-R3D.rotation	Render3DCore	0x51fa0	export	direct	ParticleBoundingVolume.cpp:484 SetChildDirtyFlags	52100 at 522bb; recursive 51fc2	high	local	Child volume at +4c; propagate mask through descendants
-R3D.lod	Render3DCore	0x7710	export	direct	Particle.cpp:678 GetGlobalBoundingSphere	Explicit out and dirty state	high	local	Cached and recomputed
+R3D.rotation	Render3DCore	0x52100	export	direct	ParticleBoundingVolume.cpp:623 SetOrientationChanged	Particle and Camera	high	local	522b4 self 29, 522b8 descendants 39
+R3D.rotation	Render3DCore	0x522d0	export	direct	ParticleBoundingVolume.cpp:636 SetPositionOrientationChanged	Particle and Camera	high	local	Shared clean sphere update; separate old and new positions
+R3D.rotation	Render3DCore	0x4be00	private	direct	ParticleBoundingVolume.cpp:46 BoundsDetail::RotateByQuaternion	52100 at 52224 and 5224c; 522d0 at 523ee and 5240d	high	local	Packed SSE with retail operand order; notes/Render3DCore.md#jfp514-bounds-rotation
+R3D.rotation	Render3DCore	0x51fa0	export	direct	ParticleBoundingVolume.cpp:585 SetChildDirtyFlags	52100 at 522bb; recursive 51fc2	high	local	Child volume at +4c; propagate mask through descendants
+R3D.lod	Render3DCore	0x7710	export	direct	Particle.cpp:679 GetGlobalBoundingSphere	Explicit out and dirty state	high	local	Cached and recomputed
 R3D.lod	Render3DCore	0x72c70	export	direct	SimpleRemainViewPoint.cpp:351 CalcWantedMipLevelsForCull	Projected cull	high	local	Truncation near nine
 R3D.lod	Render3DFoundation	0x1f560	export	direct	ObjectLOD.cpp:64 ObjectLOD::FindLOD	Sphere and camera	high	local	Center, near and far projection
 R3D.lod	Render3DFoundation	0x1f720	export	direct	ObjectLOD.cpp:92 ObjectLOD::FindLODIndex	Projection result	high	local	Stateful threshold selection
@@ -191,4 +192,4 @@ UI.sprite	InterfaceSystem	0x24110	export	direct	Sprite.cpp:SharedInstance	Final 
 KR.base.pop	KernelResource	0x85a0	virtual	folded	Resource.cpp:ResourceBin	Base slots 1 and 5	high	local	Concrete Cache 2fe0/32a0 and Instant 3810
 KS.archive	KernelStandard	0x27a40	private	direct	FileSubArchive.cpp:375 FileSubArchive::NewRecord	FileSubArchive::ReadIndex and AddRecord	high	local	Packed name at 0x16; hash 28680; directory allocation 28090; notes/KernelStandard.md
 R3D.frustum	Render3DCore	0xe2c0	export	direct	AxisAlignedBox.cpp:177 AxisAlignedBox::IsWithin	505f0 and 50650	high	local	SSE X then Z then Y before strict distance rejection
-R3D.model	Render3DCore	0x4e250	export	direct	Particle.cpp:890 Particle::GetModelView	4e110 Particle::Cull	high	local	1af00 rotation and 1ab30 model times view; result may alias view
+R3D.model	Render3DCore	0x4e250	export	direct	Particle.cpp:864 Particle::GetModelView	4e110 Particle::Cull	high	local	1af00 rotation and 1ab30 model times view; result may alias view
