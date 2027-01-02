@@ -507,3 +507,9 @@ JFP5.11: [external profiling](jfp/Game.md#external-profiling) completed
 accounts for a repeatable CPU burst on both APIs, not every long frame.
 The [decision](jfp/Game.md#external-replay-decision) retains D063/66/67
 and does not authorize JFP6.
+
+JFP5.12: [fixed-view WGL](jfp/Game.md#fixed-view-controls) retained
+65/68 matched windows. The [window-thread cost](jfp/Game.md#matched-frame-cost)
+was higher on the corrected graph in both orders (D068). The
+[presentation gaps](jfp/Game.md#sparse-control-and-presentation-gaps)
+are not a one-to-one measure of Jet frame time. D063/66/67 remain open.

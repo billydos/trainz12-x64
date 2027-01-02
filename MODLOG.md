@@ -4877,3 +4877,12 @@ These runs do not isolate a particular DLL or implicate the new server library.
 - D063: matched a CPU burst inside the unchanged Trainz list search
   across both renderers and Jet graphs. The longest new WGL frame
   showed a different profile. No engine change or JFP6 approval.
+
+## Jet Functional Parity — JFP5.12 (2027-01-02)
+
+- [Fixed WGL view](notes/jfp/Game.md#fixed-view-series): eight clean
+  exits on the stock daemon, one camera mismatch excluded. Lab restored.
+- [D068](notes/jfp/Game.md#matched-frame-cost): +3.34% median paired
+  window-thread CPU per internal frame on the corrected graph. A sparse
+  control reproduced the direction. D063 presentation gaps remain
+  distinct; D066/67 did not recur. No engine change or JFP6 approval.

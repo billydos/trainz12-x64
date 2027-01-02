@@ -843,3 +843,150 @@ established game regressions or proven instrumentation defects.
 Hold unrestricted sign-off. A useful next control is repeated fixed-view
 work counts without patching any code, with host scheduling and CPU
 frequency recorded. JFP6 not started.
+
+## Fixed-view controls
+
+JFP5.12.1, Win32 Release 61388, isolated WGL at 1280×800. Same client,
+stock daemon **7b066f745b65**, common shutdown-corrected TNI and reset
+profile as [JFP5.11](#external-profiling). No extra ETW sampler, debugger,
+hooks, clock, affinity, priority or power changes. Keep PresentMon and
+the normal lab monitor. Private series `jfp512-_s_ivupm`: protocol,
+per-run numerical samples, one-second counters and derived windows.
+
+Validate a PDH query on the observer first. Once per second collect
+Processor Frequency, % Processor Performance (uncapped) and % Processor
+Time for `_Total` and each of 16 logical processors, plus System
+Processor Queue Length. Use the aggregate for matching, not the clock
+of an assumed core. Frequency stayed at 4501 MHz in the main series;
+performance varied. Neither identifies the exact clock of a migrating
+thread. Check the HWND owner's PID, creation time, executable, client
+size, loaded modules and hashes. Verify the thread handle belongs to
+that PID. Sample process and window-thread kernel + user time, thread
+cycles and logical process I/O. Cycles are comparative, not GHz.
+Estimate other load as total busy percent minus client CPU seconds
+× 100 / (16 × elapsed seconds). This includes daemon and observer.
+
+### Completed-frame sampling
+
+JFP5.12.2: query and read only. The scheduled task is the **EXE**
+override at RVA `112040`, not the RenderSystem export. It forwards
+the same receiver through `1120c4` to `RenderKernel::Update` (retail
+`39c20`, local `2ddd0`). Use a complete task list between dispatches;
+the running task can be absent. Check the import target, intrusive
+links, counts, parent/kernel pointers and virtual targets including
+the EXE `3d3dce` ViewPort thunk. Revalidate the graph every five seconds.
+
+Offsets in hex: kernel +7c gives Display, +28 the inline LayerManager,
++2c its root. The display +44 virtual slot **begins** the frame before
+layer updates; the later `39d12` call is on the texture manager. Take
+the sum of the 14 root ViewPoint counts (ViewPort +e8, back-reference
++9c) only **outside** Begin/End, with unchanged frame (+3c), phase
+(+70) and traversal counter bracketing the read. The latter is Core
+RVA `dca30` retail, `f3c80` old, `f2c80` fixed. At 40 Hz discard
+torn reads and retain one sample per observed completed frame. These
+are retained list sizes, including potentially inactive layers, not
+unique objects, actual submissions, all cull work or GPU load.
+
+`s512o` old Core pilot: sample from +71 s, not part of the paired
+series. 1,092 distinct completed samples through +191 s, 34 unstable
+reads and five skipped polls. Adjacent sampled frame numbers one
+apart showed both 13 and 19 traversal increments. Seven of the 14
+slots had the visible flag at checkpoints. Do not infer update count
+from either number. Display advanced 3,929 times between first and
+last samples versus 3,108 PresentMon events. HUD checks at 96, 122,
+160 and 190 s showed zero speed and distance travelled. No D066 repeat.
+
+### Fixed-view series
+
+JFP5.12.3: Quick Drive then Elevated Railroad, same briefing and
+camera sequence as the [stationary controls](#stationary-external-controls).
+Anchor to cab capture, not process start. Verify the exterior view,
+advancing clock, zero speed and **0.000 km** at +19, 53, 96, 122, 160
+and 190 s. Compare the 800×500 RGB crop `[7,675) × [38,407)` at
+each checkpoint; require mean absolute channel error below 5/255.
+Pair maxima 2.288 and 2.551. Order: retail, fixed, fixed, retail.
+No longer briefing retry. Local `jfp510-kpi0yy68` includes D062/64/65.
+
+Unfiltered `[19,189)` s. Samples are distinct completed snapshots;
+Display and traversal deltas span the first to last such snapshot.
+PM counts events by end time; percentiles and maximum are intervals
+in ms. Last columns are median list sums at 53–96 and 160–189 s.
+
+| Run | Samples | Display | Traversals | PM | p50 | p95 | p99 | Max | Mid | Late |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| s512a | 1668 | 6583 | 116179 | 5217 | 26.02 | 61.60 | 96.09 | 243.28 | 1034 | 1174 |
+| s512l | 1686 | 6360 | 111750 | 5241 | 26.96 | 60.47 | 103.97 | 191.56 | 1060 | 1200 |
+| s512p | 1659 | 6332 | 111236 | 5170 | 26.97 | 62.02 | 106.50 | 175.27 | 1059 | 1199 |
+| s512b | 1683 | 6533 | 115103 | 5312 | 26.21 | 59.93 | 92.14 | 159.47 | 1067 | 1207 |
+
+### Matched frame cost
+
+JFP5.12.4: preselect 34 non-overlapping five-second bins per pair
+starting at +19 s. Match only equal ages. Require ≥10 distinct samples
+spanning ≥4 s on each side, median list sums within 3% of the smaller,
+traversals per Display increment within 0.35, equal reported MHz,
+mean performance and other load within 3 percentage points each and
+mean queue ≤2 on each side. No timing-outcome filter. Reject +154–159 s
+in both orders on visibility and +139–144 s in the first on missing
+PDH performance at +143 s. **65/68** paired bins retained. Maximum
+performance and other-load differences 0.74 and 1.86 points rounded up.
+
+Estimate CPU ms per internal frame as window-thread CPU ms per elapsed
+second over the whole bin divided by Display increments per second
+between its first and last completed samples. Same denominator for
+thread cycles. The first two time columns are separate medians;
+changes are medians of **within-bin** local/retail ratios minus one,
+in percent. Rate is Display increments/s, PM is events/s.
+
+| Pair | Bins | Retail ms | Fixed ms | CPU % | Cycles % | Rate % | PM % | List % |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| a → l | 32 | 25.893 | 26.916 | 3.68 | 3.54 | -3.51 | 0.00 | 2.51 |
+| p → b | 33 | 26.133 | 26.870 | 3.07 | 3.07 | -3.05 | -2.01 | -0.75 |
+| Both | 65 | 25.969 | 26.876 | 3.34 | 3.22 | -3.22 | -1.23 | -0.66 |
+| List ≤1% | 35 | 26.119 | 26.848 | 3.07 | 3.07 | -3.01 | -1.23 | -0.75 |
+
+Fixed used more window-thread time in all 65 bins. The tighter list
+cut is a sensitivity check, dominated by the reverse order (30/35).
+Bins share four launches, **not** 65 independent trials. Neither the
+sign change in list size nor similar host load isolates a module.
+Keep this repeatable graph-level cost as D068, not a proven code defect.
+
+### Sparse control and presentation gaps
+
+Observer thread CPU time ranged from 0.10 to 2.56% of one logical CPU
+in the main runs. Repeat separately with only Display and traversal
+reads at 1 Hz between graph checks, **no** list sampling. Reject retail
+`s512x`: despite 0 kph, the odometer reached 0.016 km and the camera
+error exceeded 51. The original sequence includes W/S. Omit both keys
+for both repeats, retain camera timing and check all six images and
+odometers. `s512r/y` pair maximum error 2.123. Do not pool these with
+the matched series or infer the cause of the wrong view.
+
+Over +19–189 s, retail/fixed: 6,562/6,352 Display increments,
+17.634/17.565 traversals per increment, 111.30/111.36% performance,
+3.48/3.52% other load. Direct thread CPU deltas per Display increment
+were 25.666/26.498 ms (**+3.24%**), positive in all five checkpoint
+spans ending at +189 s. Frequent list reads are not required for this
+direction of change. This control does not measure equal visibility.
+
+PresentMon recorded 5,070/3,997 events. The longest retail gap was
+443.310 ms, the longest local gap **833.946 ms** at +166.410–167.243 s
+(836.396 ms between display changes, 0.1175 ms in Present). One
+composed-flip chain per run; no missing timestamps or adjacent interval
+error above 0.2 ms. In `s512y` at +166/167/168 s the internal counter
+was 13,409/13,441/13,472; the thread used 1.0 CPU s in each surrounding
+second. These boundaries cannot prove progress **inside** the gap.
+Do not treat PM gaps as single Jet frames or assume missing events,
+driver stalls or the [braking search](#shared-trainz-stall). D063 remains
+open; this stationary test did not replay braking.
+
+### Fixed-view decision
+
+JFP5.12.5: 8/8 clean 0/0 exits including the rejected view. No new
+exception, dump or hang. Old Core pilot and corrected Core repeats
+add negative evidence for D066/67 without resolving either cause.
+Restored all 23 mutable files including the incoming modified daemon;
+verified seven control hashes, 40,691 profile entries and eight Builtin
+archives. No engine change. Hold unrestricted sign-off and JFP6.
+To distinguish D063 from D068, correlate subsecond Display progress
+with actual presentation gaps before assigning cost to a Jet function.

@@ -2,7 +2,7 @@
 
 **Decision to make:** can the reconstructed Win32 Jet serve as the behavioral reference for the next steps in [PORT_PLAN](PORT_PLAN.md)? Replacing the exports is not sufficient. Do not start the TNI reconstruction or qualify an x64 port on this evidence before JFP6. The [runbook](notes/JFP.md) owns commands and measurements; [MODLOG](MODLOG.md) records changes.
 
-**Position:** JFP0–3 and [JFP3 exit replay](notes/JFP.md#jfp3-fix) recorded. [JFP4.9](notes/JFP.md#jfp49) passed the scoped subsystem gate. [JFP5.11](notes/jfp/Game.md#external-profiling) completed 12 clean external controls after the JFP5.10 Core fixes. **Hold unrestricted sign-off**: the shared EXE stall does not account for all of D063. D066/67 have not recurred without hooks; their causes remain open. JFP6 has not started. See the [register](tools/jfp/differences.tsv) and [observations](tools/jfp/observations.tsv).
+**Position:** JFP0–3 and [JFP3 exit replay](notes/JFP.md#jfp3-fix) recorded. [JFP4.9](notes/JFP.md#jfp49) passed the scoped subsystem gate. [JFP5.12](notes/jfp/Game.md#fixed-view-controls) found a repeatable window-thread cost difference (D068), distinct from the unresolved presentation tail (D063). D066/67 have not recurred without hooks. **Hold unrestricted sign-off.** JFP6 has not started. See the [register](tools/jfp/differences.tsv) and [observations](tools/jfp/observations.tsv).
 
 ## Scope and evidence
 
@@ -99,6 +99,14 @@ Reduce each integration failure to the narrowest boundary possible. Recheck repa
 3. [Compare WGL in both orders](notes/jfp/Game.md#external-driver-runs) and align CPU samples with PresentMon.
 4. [Cross-check DX9 and WGL](notes/jfp/Game.md#shared-trainz-stall) and separate the common braking event from longer frames.
 5. [Restore and decide](notes/jfp/Game.md#external-replay-decision). Keep the unresolved tail and the two failed diagnostic runs visible.
+
+### JFP5.12 — fixed-view performance
+
+1. [Measure host conditions](notes/jfp/Game.md#fixed-view-controls) without changing clocks or scheduling.
+2. [Validate engine counters](notes/jfp/Game.md#completed-frame-sampling) on the old Core without hooks.
+3. [Run both WGL orders](notes/jfp/Game.md#fixed-view-series) with the stock daemon and the corrected local graph.
+4. [Match by work and load](notes/jfp/Game.md#matched-frame-cost) and check sensitivity to sampling rate.
+5. [Restore and decide](notes/jfp/Game.md#fixed-view-decision). Keep frame cost separate from presentation gaps.
 
 ## JFP6 — independent decision
 
