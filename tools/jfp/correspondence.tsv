@@ -188,3 +188,5 @@ UI.title	InterfaceSystem	0x7be0	virtual	direct	Row.cpp:SetTitle	Cluster caption	
 UI.sprite	InterfaceSystem	0x24110	export	direct	Sprite.cpp:SharedInstance	Final release	high	local	24153 dangling data
 KR.base.pop	KernelResource	0x85a0	virtual	folded	Resource.cpp:ResourceBin	Base slots 1 and 5	high	local	Concrete Cache 2fe0/32a0 and Instant 3810
 KS.archive	KernelStandard	0x27a40	private	direct	FileSubArchive.cpp:375 FileSubArchive::NewRecord	FileSubArchive::ReadIndex and AddRecord	high	local	Packed name at 0x16; hash 28680; directory allocation 28090; notes/KernelStandard.md
+R3D.frustum	Render3DCore	0xe2c0	export	direct	AxisAlignedBox.cpp:177 AxisAlignedBox::IsWithin	505f0 and 50650	high	local	SSE X then Z then Y before strict distance rejection
+R3D.model	Render3DCore	0x4e250	export	direct	Particle.cpp:890 Particle::GetModelView	4e110 Particle::Cull	high	local	1af00 rotation and 1ab30 model times view; result may alias view

@@ -593,3 +593,125 @@ counts client / daemon enumeration errors, all after the close request.
 D059 and D062 have failing and passing controls. D060 and D061 are
 shared behavior. D063 stays open; no unrestricted performance or
 integration sign-off, no new Moscow run or JFP6 decision.
+
+## Viewport cost
+
+JFP5.10.1: same stock daemon, common corrected TNI and restored profile.
+Stationary Elevated Railroad, exterior WGL. Time complete parent
+`LayerManager::Update` calls with QPC, grouping only children on that
+thread. Each row has 240 parents and 3,120 calls to each Core entry.
+Means in ms per parent, **inclusive**, not additive. The 13 actual
+`ViewPort::Update` entries are narrower than the earlier `UpdateLayer`
+grouping by slot. See [diagnostic failures](#diagnostic-failures)
+before using either local sample.
+
+| Run | LayerManager | ViewPort | RemoveAll | ViewPoint | Camera Cull |
+|---|---:|---:|---:|---:|---:|
+| v510a retail | 8.9122 | 8.8857 | 0.0134 | 8.8271 | 8.7536 |
+| v510l old | 10.2375 | 10.2142 | 0.0124 | 10.1591 | 10.0928 |
+| t510a retail | 12.3346 | 12.3098 | 0.0128 | 12.2535 | 12.1827 |
+| t510l fixed | 12.9074 | 12.8825 | 0.0122 | 12.8278 | 12.7592 |
+
+`Camera::Cull` (`14e70`) dispatches root slot +0c at `14ef2`. Eleven
+calls per parent reached `trainz.exe+10f5f0`, one another root and one
+no root. A second 180-parent pass counted 576,540 vs 418,807 entries
+at `10f5f0` including recursion, **not** unique objects. No hits at
+the selected `Cell::Cull` entry. Timings with recursive probes are not
+comparable. The `v` pair starts early, the `t` pair 53 seconds after
+the cab capture. Do not subtract these pairs to estimate a speedup.
+REA timing evidence prefixes in table order: `ev_175339653011`,
+`ev_0dd687bbb753`, `ev_cfa351648d07`, `ev_11e362bf1b69`.
+
+## Traversal counts
+
+JFP5.10.2: count separately, gated by `Camera::Cull` on the parent
+thread. Totals over 32 updates (416 cameras) per row. `Visible` is
+the sum of final ViewPoint counts, not distinct meshes. `Checks` is
+base `Particle::CheckVisible`, `+78` its calls from the particle loop
+identified by the return address. `+0c` counts calls from that loop
+to the EXE handler above, not every virtual target. Allocations cover
+Jet `Alloc::New/Delete` in scope, not all heaps or resource threads.
+
+| Run | Visible | Particle Cull | Checks | AABB | +78 | +0c | New/Delete | New bytes |
+|---|---:|---:|---:|---:|---:|---:|---|---:|
+| w510a early | 18957 | 71504 | 751543 | 750903 | 749750 | 52011 | 137/488 | 9146 |
+| w510l early | 18805 | 70910 | 746878 | 746238 | 745069 | 51564 | 225/81 | 19487 |
+| w510a late | 34080 | 137504 | 1309030 | 1308678 | 1307200 | 100736 | 0/0 | 0 |
+| w510l late | 34272 | 138848 | 1318913 | 1318561 | 1317120 | 101760 | 0/0 | 0 |
+
+Old local first, then retail. Starts 18.85/19.04 and 52.53/52.72 s
+after cab respectively. Matched late scene MAE 1.852 outside the HUD.
+Both sides nearly doubled their work while stationary. Neither a fixed
+extra traversal nor steady Jet allocation explains the gap. AABB tests
+dominate the check count, not necessarily execution time. REA prefixes
+in table order: `ev_75946f4b1f41`, `ev_83df75afaadc`, `ev_933050900f16`,
+`ev_b6c49ced37bf`.
+
+After the [Core fixes](../Render3DCore.md#jfp510-culling), the separate
+late-work windows after `t510a/l` timing gave 34,304/34,464 visible,
+1,317,972/1,333,466 checks, 101,600/103,168 EXE slot calls and no Jet
+allocations or releases. The local +78 return filter initially pointed
+at `2681a` rather than `26817`; its zero was invalid. A separate sample
+at the corrected address counted 1,331,616. Do not combine its totals
+with the first window. Residual Cull time and work counts differ;
+no exact same-object comparison or attribution of the 933 ms tail.
+
+## Diagnostic failures
+
+Six instrumented starts, four clean. Retain the completed measurements
+above but **exclude both failed runs from acceptance**:
+
+- D066 `v510l`, old Core: after timing, the additional interior-site
+  counter pilot (`ev_50c7150861a8`) produced no sample. Primary dump:
+  `c0000005` reading `8bffffe1` at Core `4f839`, `ViewPoint::Add`,
+  dereferencing the pointer from `[esi+8]`. Both exit codes zero but
+  `gameException` true, report declined. No replay of interior hooks;
+  fresh `w510l/a` entry-only runs both exited normally.
+- D067 `t510l`, fixed Core: after repeated attachments, the last
+  entry probe (`ev_c6a13f5e54a8`) returned counts but presentation,
+  game clock and menu response stopped. Diagnostic minidump: main
+  thread waiting in ntdll; stack words are not a causal unwind.
+  No game exception. With explicit authorization, terminated only
+  the revalidated hung lab client (−1); daemon exited normally (0).
+
+Both causes are unresolved. Do not infer a production crash or blame
+the driver from these runs. Retain dumps privately. Use external
+sampling and a longer stationary control before attaching again.
+
+## JFP5.10 replay
+
+JFP5.10.4–5: six full unhooked paths, only Jet changed within each
+pair. Same [measurement boundaries](#final-paired-replay). Order below.
+`Drive` ends before braking; all other frame metrics include the stop.
+
+| Run | Drive FPS | Intervals | FPS | p50 ms | p95 | p99 | Max | >100/250/500 |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| d510a retail | 85.48 | 2474 | 67.40 | 14.6 | 27.1 | 58.5 | 151.3 | 10/0/0 |
+| d510l fixed | 85.03 | 2415 | 66.14 | 14.8 | 28.4 | 54.7 | 161.0 | 5/0/0 |
+| g510l fixed | 52.56 | 1478 | 40.39 | 18.5 | 54.2 | 186.0 | 393.7 | 32/9/0 |
+| g510a retail | 50.80 | 1454 | 39.77 | 18.9 | 59.0 | 160.8 | 421.1 | 32/7/0 |
+| g510b retail | 59.27 | 1739 | 47.31 | 17.5 | 49.9 | 88.3 | 503.4 | 13/1/1 |
+| g510p fixed | 56.40 | 1676 | 45.74 | 18.7 | 50.9 | 93.7 | 193.9 | 16/0/0 |
+
+The DX9 through-stop gap was 1.9% in this pair. WGL changed leaders
+after reversing order; local p99 was higher both times. The worst frame
+was **retail**, 1.91 s after braking, 0.11 ms in the Present API.
+No >250 ms interval near a lock event and no repeat of 932.9 ms.
+D063 remains open. A faster kernel is not a guaranteed frame-rate gain.
+
+All six verified, 0/0 exits, two database writes each, no exceptions.
+Quick Drive water short-return maxima ≤0.8636. Both briefings scrolled,
+camera changes and movement were visible, speed returned to zero, then
+reload, discard and menu exit. Post-menu stock daemon 294.7–296.0 MiB.
+Two further unhooked WGL controls held the same stationary exterior view.
+At 19, 53, 96, 122 and 160 seconds after the cab capture the HUD stayed
+at zero speed and distance with advancing time. Between the first and
+last samples, `s510o` (old Core) had 4,041 complete intervals, maximum
+215.39 ms; `s510l` (fixed Core) had 4,257, maximum 391.97 ms. Both
+responded to the menu, returned without saving and exited 0/0. Neither
+diagnostic failure repeated. This bounds the observation, not its cause.
+
+All fourteen starts used stock daemon `7b066f745b65`; twelve verified.
+After shutdown restored 23 files including incoming daemon `238557d709ab`,
+seven fixed hashes, 40,691 profile records and eight Builtin archives.
+No Moscow, installed profile or x64 test. Hold unrestricted sign-off.

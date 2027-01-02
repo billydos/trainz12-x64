@@ -2,7 +2,7 @@
 
 **Decision to make:** can the reconstructed Win32 Jet serve as the behavioral reference for the next steps in [PORT_PLAN](PORT_PLAN.md)? Replacing the exports is not sufficient. Do not start the TNI reconstruction or qualify an x64 port on this evidence before JFP6. The [runbook](notes/JFP.md) owns commands and measurements; [MODLOG](MODLOG.md) records changes.
 
-**Position:** JFP0–3 and [JFP3 exit replay](notes/JFP.md#jfp3-fix) recorded. [JFP4.9](notes/JFP.md#jfp49) passed the scoped subsystem gate. [JFP5.9.1–5](notes/jfp/Game.md#final-paired-replay) recorded 17 additional launches after the initial 14. D059 traced to the prior Water fix, D060/61 shared, D062 corrected. **Hold unrestricted sign-off**: D063 performance remains open. JFP6 has not started. See the [register](tools/jfp/differences.tsv) and [observations](tools/jfp/observations.tsv).
+**Position:** JFP0–3 and [JFP3 exit replay](notes/JFP.md#jfp3-fix) recorded. [JFP4.9](notes/JFP.md#jfp49) passed the scoped subsystem gate. [JFP5.10](notes/jfp/Game.md#jfp510-replay) corrected D064/65 and completed six uninstrumented paths. **Hold unrestricted sign-off**: D063 performance and D066/67 diagnostic failures remain open. JFP6 has not started. See the [register](tools/jfp/differences.tsv) and [observations](tools/jfp/observations.tsv).
 
 ## Scope and evidence
 
@@ -83,6 +83,14 @@ Reduce each integration failure to the narrowest boundary possible. Recheck repa
 3. [D059](notes/jfp/Game.md#historical-quick-drive-failure-d059): check historical dumps against the exact caller without running the unsafe mix.
 4. [D060](notes/jfp/Game.md#briefing-dispatch-d060): measure actual held updates, step inputs and positions through release.
 5. [Paired replay](notes/jfp/Game.md#final-paired-replay): repeat DX9 and WGL without hooks, verify shutdown and restore the incoming lab.
+
+### JFP5.10 — viewport cost and correctness
+
+1. [Split update time](notes/jfp/Game.md#viewport-cost) between clearing, viewpoint and traversal.
+2. [Count work](notes/jfp/Game.md#traversal-counts) at matched scene ages, separately from timing.
+3. [Check and correct](notes/Render3DCore.md#jfp510-culling) frustum decisions and model-view arithmetic against the original.
+4. [Replay DX9 and WGL](notes/jfp/Game.md#jfp510-replay) without hooks, reversing the WGL order.
+5. Keep the two [failed diagnostic runs](notes/jfp/Game.md#diagnostic-failures) distinct from scene acceptance. Unhooked stationary repeats passed; require external attribution before closing the remaining risks.
 
 ## JFP6 — independent decision
 

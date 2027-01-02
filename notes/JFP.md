@@ -494,3 +494,10 @@ JFP5.9.1–5: [archive storage](jfp/Game.md#archive-ownership-d062) corrected;
 the archived daemon. The [WGL profile](jfp/Game.md#wgl-profiling-d063)
 separates MainTask stalls from extra viewport time, not the cause of the
 historical extreme. D063 remains open. JFP6 remains a separate decision.
+
+JFP5.10: [viewport measurements](jfp/Game.md#viewport-cost) put most
+of the measured cost in camera traversal. [D064/65](Render3DCore.md#jfp510-culling)
+corrected two floating-point edges. All [six full replays and two stationary
+controls](jfp/Game.md#jfp510-replay) passed without hooks; two
+[diagnostic starts](jfp/Game.md#diagnostic-failures) failed. Hold approval
+pending independent resolution of D063 and D066/67.

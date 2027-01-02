@@ -4858,3 +4858,13 @@ These runs do not isolate a particular DLL or implicate the new server library.
   Trainz's time-scaled scrolling. D063 remains open: MainTask peaks on
   both graphs and extra local viewport time; no attribution of the old
   extreme to the driver. No unrestricted sign-off or start of JFP6.
+
+## Jet Functional Parity — JFP5.10 (2027-01-02)
+
+- [Core](notes/Render3DCore.md#jfp510-culling): corrected frustum
+  cancellation and model-view rounding and NaN selection. Packed
+  four independent columns without changing the order within a column.
+- [Replay](notes/jfp/Game.md#jfp510-replay): six clean DX9/WGL paths
+  and two clean stationary WGL controls without hooks. Four clean
+  diagnostic starts, one exception on old Core and one hang after probes on new
+  Core. Lab restored. D063 and D066/67 remain open; no JFP6 sign-off.

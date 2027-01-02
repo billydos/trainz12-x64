@@ -301,3 +301,52 @@ equal separate-process traces (`jfp4/run-q4gcu54v`).
   not full background loading. `jfp4/focused` repeats U5b final, U7 (100),
   U8 and primitives with local RenderSystem, and Foundation bone (32), shadow
   (12) and both Water controls with the new Core staged as a dependency.
+
+## JFP5.10 culling
+
+Win32 Release 61388, `jfp510-kpi0yy68`. Only Core changed from
+`jfp59-se3uag70` (`28cb106d1d99` → `2d5aa2ff3b3b`). Two precision
+defects found while following the [viewport cost](jfp/Game.md#viewport-cost):
+
+- **D064.** The particle AABB tests at `505f0` and `50650` use
+  `AxisAlignedBox::IsWithin(planes)` (`e2c0`). `e31c/e320` add X, Z,
+  then Y. The old X, Y, Z order loses 0.0001 before the ±4096 terms
+  cancel. On the sixth plane the original accepts equality, the old
+  port rejects. `diff_r3d_u1` failed once in 14,501 checks
+  (`20270102T052134169779Z`); the identical input now passes.
+- **D065.** `Particle::GetModelView` (`4e250`) calls rotation `1af00`
+  and multiplication `1ab30`. Retail doubles X **before** multiplying
+  by X and W. With X=W=2^-75 and an in-place identity view, old output
+  at +18 hex was `00000000`, retail `00000001` (`diff_r3d_u9a`,
+  `20270102T052307461432Z`). The final test also fails on the old
+  DLL with two competing NaN payloads: the last product of rows 1–3
+  must multiply view Y by model Y, not vice versa.
+
+The old scalar wrappers expanded the local multiply to 840 instructions
+against 205 in retail. Compute four independent columns together, in
+Y/W/Z/X order on row 0 and W/Z/X/Y thereafter. This intentionally uses
+packed SSE in place of scalar SSE with the same per-lane rounding,
+unaligned loads before any store and no FMA. MSVC reordered commutative
+intrinsics, so the Win32 implementation fixes the destination registers.
+On 10,000 additional in-place cases (zeros, subnormals, infinities,
+mixed NaNs and random words), mismatched words fell from 286 including
+27 non-payload differences to **0/160,000**. This is not a test of
+unmasked SIMD traps or x64.
+
+Isolated exported-call medians in ns, nine alternating batches of
+160 × 1,024 identical finite inputs per side; all outputs compared
+before timing, 243 boxes accepted. Retail and local in the same process:
+
+| Method | Retail before | Local before | Retail repeat | Local fixed |
+|---|---:|---:|---:|---:|
+| IsWithin | 8.339 | 4.701 | 8.396 | 4.752 |
+| GetModelView | 26.659 | 142.531 | 26.740 | 23.427 |
+
+`20270102T052624832988Z`: U1, U3b, U8, U9a, U9b, U9b2, U9b remainder,
+simple remainder and live paths passed 1,170,176 differential checks,
+including 346,131 U9a. U9b remainder passed 22 standalone checks.
+Inventory, map, signatures, ABI, layout, RTTI and separate retail/solo
+loads passed with no new discrepancy counts. 2,500 exports, no forbidden
+imports or IAT jumps; the prior static/name/RTTI review counts remain
+25/155, 32/155 and 68/376. Not evidence of all-slot equivalence.
+Neither arithmetic edge was demonstrated to cause a long game frame.
