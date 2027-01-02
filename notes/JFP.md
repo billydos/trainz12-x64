@@ -513,3 +513,9 @@ JFP5.12: [fixed-view WGL](jfp/Game.md#fixed-view-controls) retained
 was higher on the corrected graph in both orders (D068). The
 [presentation gaps](jfp/Game.md#sparse-control-and-presentation-gaps)
 are not a one-to-one measure of Jet frame time. D063/66/67 remain open.
+
+JFP5.13: [subsecond controls](jfp/Game.md#subsecond-controls) separate
+multi-update PM intervals from post-frame waits. The [largest sampled
+cost increase](jfp/Game.md#sampled-frame-cost) is in Core, with an
+isolated [sphere recomputation penalty](Render3DCore.md#jfp513-bounds-cost).
+Six clean exits; D063/66/67/68 remain open.

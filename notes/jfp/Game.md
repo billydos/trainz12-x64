@@ -990,3 +990,104 @@ verified seven control hashes, 40,691 profile entries and eight Builtin
 archives. No engine change. Hold unrestricted sign-off and JFP6.
 To distinguish D063 from D068, correlate subsecond Display progress
 with actual presentation gaps before assigning cost to a Jet function.
+
+## Subsecond controls
+
+JFP5.13.1: same [Win32 WGL controls](#fixed-view-controls), stock daemon
+`7b066f745b65` and corrected TNI. Compare retail Core `2a2ddc2222b4`
+with corrected `2d5aa2ff3b3b` in their respective complete graphs.
+Use the no-W/S camera sequence
+on Elevated Railroad. Six runs, each with six stationary HUD checks
+through +190 s. Maximum paired image errors 0.874, 2.117 and 0.370.
+No injection, debugger, system tuning or focus change by the harness.
+
+Private `jfp513-hlabc9b8`. Sample [Display, phase and traversal](#completed-frame-sampling)
+every 10 ms from +17 to +192 s. Keep stable in-frame counters too, but
+read list sizes only out of frame. Reject reads taking >2 ms. Recheck
+the graph every five seconds. For `s513a/l/p/b` add the [window-thread
+ETW observer](#external-profiling) for 178 s; `s513r/y` omit it.
+All four reported zero event/buffer loss. Match by PID, thread,
+creation time and wall clock. Use PM intervals ending in `[19,189)` s.
+
+### Progress inside presentation gaps
+
+JFP5.13.2: inspect **every** interval ≥100 ms. Discard 5 ms at each
+edge when measuring counter progress. In the archived 25 ms data
+`s512a/l/p/b`, Display advanced inside **205/210** such intervals,
+including ≥2 increments in **190/210**. In the 243.276 ms `s512a`
+interval ending at +126.051 s, nine samples spanning 199.60 ms showed
+seven Display and 121 traversal increments. That was **not** a single
+slow Jet update. The 1 Hz `s512y` extreme cannot be reclassified this way.
+
+In the six new runs, cumulative Display minus cumulative PM event
+count varied by at most **one** at sample times, versus 1,125–1,371
+in the archived four. Count all stable samples here, not just completed
+list snapshots. Same DXGI composed-flip label and sync interval zero;
+PM counts are not guaranteed displayed frames. The series changed
+sampling rate and camera preparation. No causal inference from the
+change in cadence or from adding ETW.
+
+| Run | PM events | ≥100 ms | Max ms | Skipped polls | Unstable reads |
+|---|---:|---:|---:|---:|---:|
+| s513a retail | 6742 | 2 | 142.139 | 36 | 169 |
+| s513l fixed | 6501 | 3 | 145.406 | 27 | 150 |
+| s513p fixed | 6536 | 3 | 147.525 | 25 | 141 |
+| s513b retail | 6694 | 2 | 145.795 | 27 | 141 |
+| s513r retail | 6815 | 2 | 153.490 | 31 | 132 |
+| s513y fixed | 6501 | 1 | 153.940 | 23 | 129 |
+
+In **12/13** new gaps Display did not advance between interior samples;
+the remaining one advanced once. In all ten traced cases the longest
+observed span outside Begin/End with the same frame and traversal
+number was 80.10–110.09 ms, with only 1–7 thread CPU samples there.
+Across the **whole** PM interval, 200–296 logical reads, 177–269 of
+them two bytes. No attributed disk-read initiation or hard fault.
+Switch/ready estimates give 88.78–114.86 ms waiting; no non-alternating
+transition inside those ten intervals, though the full traces have
+such errors. Treat wait times as estimates, not identified wait objects.
+
+Both graphs show this pattern near +64 and +180 s. At +63.972 (`a`)
+and +65.308 (`l`) both had 237 reads / 63,976 bytes, 208 two-byte
+reads and <0.12 ms inside Present. `p/b` likewise shared 232 reads /
+62,682 bytes near +64 s. The two fixed runs also had a gap near
++119 s. No overlapping logged daemon WriteDatabase start. Read sizes
+do not identify files, RPCs or a cause. No >250 ms replay; do not
+transfer this explanation to the 551/834/933 ms historical intervals.
+
+### Sampled frame cost
+
+JFP5.13.3: retain the [predeclared five-second gates](#matched-frame-cost).
+First pair rejects +29, +44, +154 s on list size; reverse rejects +94,
++99 s on background load. **63/68** bins retained. Within each bin,
+multiply measured window-thread CPU ms per Display increment by the
+module's fraction of **all** thread IP samples, including unmapped
+samples in the denominator. The estimates are self time, not stacks
+or inclusive call timings. Table uses arithmetic means over bins;
+last column is the median paired change in total thread cost.
+
+| Order | Bins | Retail ms | Fixed ms | Retail Core | Fixed Core | Core Δ ms | CPU Δ % |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| a → l | 31 | 25.349 | 26.331 | 6.061 | 7.051 | 0.990 | 3.93 |
+| p → b | 32 | 25.297 | 26.019 | 6.011 | 6.923 | 0.912 | 2.70 |
+
+Both total CPU and Core estimates increased in every retained bin.
+Median paired CPU change **+3.19%**. The largest positive module
+delta was Core: mean **+0.950 ms** versus **+0.850 ms** net, as some
+other buckets decreased. KernelStandard added 0.096 ms, RenderOpenGL
+0.045 and RenderSystem 0.041. A [same-input bounds test](../Render3DCore.md#jfp513-bounds-cost)
+isolates a real local cost without assigning all of Core's excess to
+one method. No identified output mismatch or exact per-call counts.
+
+### Subsecond decision
+
+JFP5.13.4–5: without added ETW, the same gates retained only 12/34
+bins (list size or background load excluded the rest). The median
+paired cost change remained positive (+4.41%). Keep separate. Six
+verified 0/0 exits, no new dump, hang or exception, no observer
+session left. Restored 23 mutable files including the incoming daemon,
+seven fixed hashes, 40,691 profile entries and eight Builtin archives.
+No D066/67 recurrence or closure. Keep D063 open for the historical
+extremes and the cause of the two cadence regimes. D068 is localized
+to a sampled module, not a proven functional defect. An isolated
+Core code-generation change with strict floating-point comparisons
+and a same-scene repeat would test how much is recoverable. Hold JFP6.

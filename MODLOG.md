@@ -4886,3 +4886,12 @@ These runs do not isolate a particular DLL or implicate the new server library.
   window-thread CPU per internal frame on the corrected graph. A sparse
   control reproduced the direction. D063 presentation gaps remain
   distinct; D066/67 did not recur. No engine change or JFP6 approval.
+
+## Jet Functional Parity — JFP5.13 (2027-01-02)
+
+- [D063](notes/jfp/Game.md#progress-inside-presentation-gaps): separated
+  progress across multiple updates from post-frame waits with small
+  reads. Six clean WGL runs, four loss-free observer traces. Lab restored.
+- [D068](notes/Render3DCore.md#jfp513-bounds-cost): largest sampled
+  excess in Core. Isolated the clean-sphere orientation path on equal
+  inputs; U3 matched. No code change or attribution of historical extremes.

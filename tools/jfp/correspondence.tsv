@@ -39,6 +39,8 @@ R3D.volume	Render3DCore	0x50af0	virtual	direct	ParticleBoundingView.cpp:116 Crea
 R3D.shape	Render3DCore	0x505b0	virtual	direct	ParticleAxisAlignedBoundingBox.cpp:76 SetLocalVolume	Slots 7..9	high	local	6be0 and 6bb0 forward, ancestors via +10
 R3D.shape	Render3DCore	0x513a0	virtual	direct	ParticleBoundingSphere.cpp:146 SetLocalVolume	Slots 7..9	high	local	50fc0 and 51020 forward, ancestors via +10
 R3D.rotation	Render3DCore	0x52100	export	direct	ParticleBoundingVolume.cpp:522 SetOrientationChanged	Particle and Camera	high	local	522b4 self 29, 522b8 descendants 39
+R3D.rotation	Render3DCore	0x4be00	private	direct	ParticleBoundingVolume.cpp:45 BoundsDetail::RotateByQuaternion	52100 at 52224 and 5224c; 522d0 at 523ee and 5240d	high	local	SSE products; shared local scalar helpers; notes/Render3DCore.md#jfp513-bounds-cost
+R3D.rotation	Render3DCore	0x51fa0	export	direct	ParticleBoundingVolume.cpp:484 SetChildDirtyFlags	52100 at 522bb; recursive 51fc2	high	local	Child volume at +4c; propagate mask through descendants
 R3D.lod	Render3DCore	0x7710	export	direct	Particle.cpp:678 GetGlobalBoundingSphere	Explicit out and dirty state	high	local	Cached and recomputed
 R3D.lod	Render3DCore	0x72c70	export	direct	SimpleRemainViewPoint.cpp:351 CalcWantedMipLevelsForCull	Projected cull	high	local	Truncation near nine
 R3D.lod	Render3DFoundation	0x1f560	export	direct	ObjectLOD.cpp:64 ObjectLOD::FindLOD	Sphere and camera	high	local	Center, near and far projection

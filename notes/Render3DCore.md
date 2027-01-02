@@ -350,3 +350,52 @@ loads passed with no new discrepancy counts. 2,500 exports, no forbidden
 imports or IAT jumps; the prior static/name/RTTI review counts remain
 25/155, 32/155 and 68/376. Not evidence of all-slot equivalence.
 Neither arithmetic edge was demonstrated to cause a long game frame.
+
+## JFP5.13 bounds cost
+
+In [matched WGL bins](jfp/Game.md#sampled-frame-cost), local Core
+accounted for the largest positive CPU difference. Use actual loaded
+hashes, Win32 maps and instruction ranges, not nearest exports. The
+local `Particle::Cull` inlines model-view work; the retail body calls
+`4e250`. Grouping Cull, that model-view path and its matrix/rotation
+helpers gave **lower** sampled local cost in both orders. Do not rank
+individual functions without accounting for inlining and shared bodies.
+
+For `ParticleBoundingVolume::SetOrientationChanged`, retail `52108`
+tests the sphere-dirty mask `0x02`. If clear, `52224` and `5224c` call rotation
+`4be00`; parent, self and descendant flag updates follow at `52295`.
+Fixed `315c0` calls `30ff0` twice. The recompute path has 21 calls to
+scalar helpers plus 41 per rotation, **103** in total. `AddSS`,
+`DivSS`, `MulSS` and `SubSS` (`4ec60`, `4ec80`, `4ed40`, `4ef40`)
+return via a single-precision store and x87 load. Retail performs
+scalar SSE arithmetic directly. These four shared addresses account
+for 0.542/0.539 ms per internal frame in the two local runs, **not**
+an estimate of time saved or proof of a particular caller.
+
+For `SetChildDirtyFlags`, retail `51fb7` reads the child volume at
++4c; local `31588` calls `270b0`. The latter also names other getters.
+Count the recursive body and this shared address separately. Local
+recursion alone sampled lower, so charging every getter hit to that
+loop would be misleading.
+
+Isolated `jfp513-8x0i1l2n`: U3 fixture, retail `2a2ddc2222b4` and
+fixed `2d5aa2ff3b3b` on the same inputs. `diff_r3d_u3` logic, 500
+rounds, **141,000 checks, zero mismatches**. Compare all 255 volume
+records after one call, including exact flags and changed centers.
+Use identity to a half-turn about Z, position (1,2,3), centers
+(i+2,−4,9). Alternate side order for 11 batches. Per batch: 128
+passes over 255 independent clean leaves or 2,048 passes for the
+other cases. Tree is a complete binary tree of 255 nodes, root call
+only. Median ns per leaf or per whole tree, not in-game timings:
+
+| Operation | Retail | Fixed |
+|---|---:|---:|
+| Orientation, recompute sphere | 16.106 | 257.503 |
+| Orientation, sphere already dirty | 2.808 | 2.438 |
+| Mark descendants with 0x39 | 598.926 | 674.023 |
+| Orientation, recompute root and mark descendants | 632.520 | 948.242 |
+
+Skipping recomputation removes the leaf penalty. This localizes an
+optimization candidate, not an arithmetic discrepancy. Preserve SSE
+operand order, NaN payloads, signed zero, intermediate rounding and
+dirty propagation in any change. No production code change here.

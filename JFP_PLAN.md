@@ -2,7 +2,7 @@
 
 **Decision to make:** can the reconstructed Win32 Jet serve as the behavioral reference for the next steps in [PORT_PLAN](PORT_PLAN.md)? Replacing the exports is not sufficient. Do not start the TNI reconstruction or qualify an x64 port on this evidence before JFP6. The [runbook](notes/JFP.md) owns commands and measurements; [MODLOG](MODLOG.md) records changes.
 
-**Position:** JFP0–3 and [JFP3 exit replay](notes/JFP.md#jfp3-fix) recorded. [JFP4.9](notes/JFP.md#jfp49) passed the scoped subsystem gate. [JFP5.12](notes/jfp/Game.md#fixed-view-controls) found a repeatable window-thread cost difference (D068), distinct from the unresolved presentation tail (D063). D066/67 have not recurred without hooks. **Hold unrestricted sign-off.** JFP6 has not started. See the [register](tools/jfp/differences.tsv) and [observations](tools/jfp/observations.tsv).
+**Position:** JFP0–3 and [JFP3 exit replay](notes/JFP.md#jfp3-fix) recorded. [JFP4.9](notes/JFP.md#jfp49) passed the scoped subsystem gate. [JFP5.13](notes/jfp/Game.md#subsecond-controls) localized the largest sampled CPU excess to Render3DCore (D068) and distinguished two types of presentation gaps (D063). D066/67 have not recurred without hooks. **Hold unrestricted sign-off.** JFP6 has not started. See the [register](tools/jfp/differences.tsv) and [observations](tools/jfp/observations.tsv).
 
 ## Scope and evidence
 
@@ -107,6 +107,14 @@ Reduce each integration failure to the narrowest boundary possible. Recheck repa
 3. [Run both WGL orders](notes/jfp/Game.md#fixed-view-series) with the stock daemon and the corrected local graph.
 4. [Match by work and load](notes/jfp/Game.md#matched-frame-cost) and check sensitivity to sampling rate.
 5. [Restore and decide](notes/jfp/Game.md#fixed-view-decision). Keep frame cost separate from presentation gaps.
+
+### JFP5.13 — localize frame cost and presentation gaps
+
+1. [Validate the observer](notes/jfp/Game.md#subsecond-controls) against archived and live frame counters.
+2. [Separate progress from waits](notes/jfp/Game.md#progress-inside-presentation-gaps) inside long WGL intervals.
+3. [Attribute CPU samples](notes/jfp/Game.md#sampled-frame-cost) in both orders and [isolate bounds work](notes/Render3DCore.md#jfp513-bounds-cost).
+4. [Cross-check without extra ETW](notes/jfp/Game.md#subsecond-decision) and restore the incoming lab.
+5. Preserve D063/66/67/68 and the limits of the attribution. No engine change or JFP6 approval.
 
 ## JFP6 — independent decision
 
