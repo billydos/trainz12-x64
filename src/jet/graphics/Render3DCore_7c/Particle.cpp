@@ -152,33 +152,7 @@ void InverseTransformBox(OrientedBox& box, const Matrix3& m, const Vector3& t)
 
 // ---- the original's small maths helpers (0x1004be00, 0x1004fe60, 0x1001af00, 0x1001ab30) ---------------------
 
-// 0x1004be00: out = quaternion q applied to vector v
-void RotateByQuaternion(float* out, const float* v, const float* q)
-{
-    const float fVar1 = q[1];
-    const float fVar9 = fmul(q[2], 2.0f);
-    const float fVar10 = fmul(fVar9, q[2]);
-    const float fVar8 = fmul(fVar1, 2.0f);
-    const float fVar5 = fmul(q[0], fVar8);
-    const float fVar13 = fmul(q[3], fVar8);
-    const float fVar7 = fmul(q[0], fVar9);
-    const float fVar6 = fmul(q[3], fVar9);
-    const float fVar2 = q[0];
-    const float fVar12 = q[3];
-    const float fVar11 = fmul(fVar2, 2.0f);
-
-    out[0] = fadd(fadd(fmul(fsub(1.0f, fadd(fmul(fVar8, fVar1), fVar10)), v[0]), fmul(fadd(fVar7, fVar13), v[2])),
-                 fmul(fsub(fVar5, fVar6), v[1]));
-    const float fVar12b = fmul(fVar11, fVar12);
-    const float fVar11b = fmul(fVar11, fVar2);
-    const float fVar2b = v[1];
-    const float fVar3 = v[2];
-    const float fVar4 = v[0];
-    out[1] = fadd(fadd(fmul(fsub(1.0f, fadd(fVar11b, fVar10)), fVar2b), fmul(fsub(fmul(fVar1, fVar9), fVar12b), fVar3)),
-                 fmul(fadd(fVar6, fVar5), fVar4));
-    out[2] = fadd(fadd(fmul(fsub(1.0f, fadd(fVar11b, fmul(fVar8, fVar1))), fVar3), fmul(fadd(fVar12b, fmul(fVar1, fVar9)), fVar2b)),
-                 fmul(fsub(fVar7, fVar13), fVar4));
-}
+using BoundsDetail::RotateByQuaternion;
 
 // 0x1004fe60: out = a * b
 void MultiplyQuaternions(float* out, const float* a, const float* b)

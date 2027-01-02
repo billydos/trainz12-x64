@@ -41,35 +41,74 @@ void __cdecl CopyX87(float& dst, const float& src)
     SolidsDetail::X87Copy(dst, src);
 }
 
-// 0x1004be00: out = q applied to v, with the original's grouped products (NaN payload parity).
-void __cdecl RotateByQuaternion(float* out, const float* v, const float* q)
+// 0x1004be00: rotate three components in parallel. Keep the SSE destination
+// of each product and sum: swapping operands changes competing NaN payloads.
+void __cdecl RotateByQuaternion(float* result, const float* v, const float* q)
 {
-    const float fVar1 = q[1];
-    const float fVar9 = MulSS(q[2], 2.0f);
-    const float fVar10 = MulSS(fVar9, q[2]);
-    const float fVar8 = MulSS(fVar1, 2.0f);
-    const float fVar5 = MulSS(q[0], fVar8);
-    const float fVar13 = MulSS(q[3], fVar8);
-    const float fVar7 = MulSS(q[0], fVar9);
-    const float fVar6 = MulSS(q[3], fVar9);
-    const float fVar2 = q[0];
-    const float fVar12 = q[3];
-    const float fVar11 = MulSS(fVar2, 2.0f);
+    const float two = 2.0f, one = 1.0f;
+    __asm {
+        mov eax, q
+        mov ecx, v
+        mov edx, result
+        movups xmm0, [eax]
+        movaps xmm1, xmm0
+        shufps xmm1, xmm1, 24h       // x y z x
+        movss xmm2, two
+        shufps xmm2, xmm2, 0
+        mulps xmm1, xmm2
+        movaps xmm2, xmm1
+        mulps xmm2, xmm0             // xx yy zz wx (all products doubled)
+        movaps xmm3, xmm0
+        shufps xmm3, xmm3, 0d0h      // x x y w
+        movaps xmm4, xmm1
+        shufps xmm4, xmm4, 0a9h      // 2y 2z 2z 2z
+        mulps xmm3, xmm4             // xy xz yz wz
+        shufps xmm0, xmm0, 0ffh
+        mulss xmm0, xmm4             // wy
 
-    out[0] = AddSS(AddSS(MulSS(SubSS(1.0f, AddSS(MulSS(fVar8, fVar1), fVar10)), v[0]),
-                         MulSS(AddSS(fVar7, fVar13), v[2])),
-                   MulSS(SubSS(fVar5, fVar6), v[1]));
-    const float fVar12b = MulSS(fVar11, fVar12);
-    const float fVar11b = MulSS(fVar11, fVar2);
-    const float fVar2b = v[1];
-    const float fVar3 = v[2];
-    const float fVar4 = v[0];
-    out[1] = AddSS(AddSS(MulSS(SubSS(1.0f, AddSS(fVar11b, fVar10)), fVar2b),
-                         MulSS(SubSS(MulSS(fVar1, fVar9), fVar12b), fVar3)),
-                   MulSS(AddSS(fVar6, fVar5), fVar4));
-    out[2] = AddSS(AddSS(MulSS(SubSS(1.0f, AddSS(fVar11b, MulSS(fVar8, fVar1))), fVar3),
-                         MulSS(AddSS(fVar12b, MulSS(fVar1, fVar9)), fVar2b)),
-                   MulSS(SubSS(fVar7, fVar13), fVar4));
+        // Diagonal: 1 - (yy + zz, xx + zz, xx + yy).
+        movaps xmm4, xmm2
+        shufps xmm4, xmm4, 01h
+        movaps xmm5, xmm2
+        shufps xmm5, xmm5, 5ah
+        addps xmm4, xmm5
+        movss xmm6, one
+        shufps xmm6, xmm6, 0
+        subps xmm6, xmm4
+
+        // Off-diagonal differences and sums; only xz + wy starts with xz.
+        movaps xmm4, xmm3
+        shufps xmm4, xmm2, 0ffh
+        shufps xmm4, xmm0, 08h       // wz wx wy wy
+        shufps xmm3, xmm3, 58h       // xy yz xz xz
+        movaps xmm5, xmm3
+        subps xmm5, xmm4
+        movaps xmm2, xmm4
+        shufps xmm2, xmm3, 0a4h      // wz wx xz xz
+        shufps xmm3, xmm4, 0a4h      // xy yz wy wy
+        addps xmm2, xmm3
+        movaps xmm3, xmm2
+        shufps xmm3, xmm5, 56h
+        shufps xmm3, xmm3, 58h       // xz+wy yz-wx wx+yz
+        shufps xmm5, xmm2, 08h
+        shufps xmm5, xmm5, 58h       // xy-wz wz+xy xz-wy
+
+        // Vector3 is only 12 bytes. Duplicate Z in the unused lane.
+        movss xmm0, [ecx + 8]
+        shufps xmm0, xmm0, 0
+        movlps xmm0, [ecx]
+        mulps xmm6, xmm0
+        movaps xmm1, xmm0
+        shufps xmm1, xmm1, 5ah       // z z y
+        shufps xmm0, xmm0, 01h       // y x x
+        mulps xmm3, xmm1
+        mulps xmm5, xmm0
+        addps xmm6, xmm3
+        addps xmm6, xmm5
+        movlps [edx], xmm6
+        movhlps xmm6, xmm6
+        movss [edx + 8], xmm6
+    }
 }
 
 // 0x1004fe60: out = a * b.
@@ -178,12 +217,74 @@ namespace {
 
 using BoundsDetail::AddSS;
 using BoundsDetail::CopyX87;
-using BoundsDetail::DivSS;
 using BoundsDetail::MulSS;
 using BoundsDetail::MultiplyQuaternions;
 using BoundsDetail::QuaternionToMatrix3;
 using BoundsDetail::RotateByQuaternion;
 using BoundsDetail::SubSS;
+
+// Both orientation setters sum squared components in Y, W, Z, X order.
+void RotateCenter(Vector3& center, const Vector3& from, const Vector3& to,
+                  const Quaternion& oldOrientation, const Quaternion& newOrientation)
+{
+    const float one = 1.0f, minusZero = -0.0f;
+    float inverse[4], delta[3], local[3];
+    __asm {
+        mov eax, oldOrientation
+        movups xmm0, [eax]
+        movaps xmm1, xmm0
+        mulps xmm1, xmm0
+        movaps xmm2, xmm1
+        shufps xmm2, xmm2, 55h
+        movaps xmm3, xmm1
+        shufps xmm3, xmm3, 0ffh
+        addss xmm2, xmm3
+        movhlps xmm3, xmm1
+        addss xmm2, xmm3
+        addss xmm2, xmm1
+        movss xmm1, one
+        divss xmm1, xmm2
+        shufps xmm1, xmm1, 0
+        movss xmm2, minusZero
+        shufps xmm2, xmm2, 0
+        movaps xmm3, xmm0
+        shufps xmm3, xmm3, 24h
+        subps xmm2, xmm3
+        movaps xmm3, xmm2
+        shufps xmm3, xmm0, 0fah     // -z -z w w
+        shufps xmm2, xmm3, 84h      // -x -y -z w
+        mulps xmm1, xmm2
+        movups inverse, xmm1
+
+        mov eax, center
+        mov ecx, from
+        movss xmm0, [eax]
+        movss xmm1, [eax + 4]
+        movss xmm2, [eax + 8]
+        subss xmm0, [ecx]
+        subss xmm1, [ecx + 4]
+        subss xmm2, [ecx + 8]
+        movss delta, xmm0
+        movss delta[4], xmm1
+        movss delta[8], xmm2
+    }
+    float rotated[3];
+    RotateByQuaternion(local, delta, inverse);
+    RotateByQuaternion(rotated, local, &newOrientation.x);
+    __asm {
+        mov eax, center
+        mov ecx, to
+        movss xmm0, [ecx]
+        movss xmm1, [ecx + 4]
+        movss xmm2, [ecx + 8]
+        addss xmm0, rotated
+        addss xmm1, rotated[4]
+        addss xmm2, rotated[8]
+        movss [eax], xmm0
+        movss [eax + 4], xmm1
+        movss [eax + 8], xmm2
+    }
+}
 
 // U1c's OrientedBox owns the transform, init and maximize bodies.
 void TransformOrig(OrientedBox& box, const Matrix3& m, const Vector3& t)
@@ -524,27 +625,7 @@ void __cdecl ParticleBoundingVolume::SetOrientationChanged(const Quaternion& old
 {
     if ((dirtyFlags & 2) == 0) {
         const Vector3& position = host->GetPosition();
-        Vector3 delta{SubSS(sphere.center.x, position.x), SubSS(sphere.center.y, position.y),
-                      SubSS(sphere.center.z, position.z)};
-
-        const float sum = AddSS(AddSS(AddSS(MulSS(oldOrientation.y, oldOrientation.y),
-                                            MulSS(oldOrientation.w, oldOrientation.w)),
-                                      MulSS(oldOrientation.z, oldOrientation.z)),
-                                MulSS(oldOrientation.x, oldOrientation.x));
-        const float inv = DivSS(1.0f, sum);
-        Quaternion inverse;
-        inverse.x = MulSS(inv, SubSS(-0.0f, oldOrientation.x));
-        inverse.y = MulSS(inv, SubSS(-0.0f, oldOrientation.y));
-        inverse.z = MulSS(inv, SubSS(-0.0f, oldOrientation.z));
-        inverse.w = MulSS(inv, oldOrientation.w);
-
-        float rotated[3];
-        RotateByQuaternion(rotated, &delta.x, &inverse.x);
-        float finalRotated[3];
-        RotateByQuaternion(finalRotated, rotated, &newOrientation.x);
-        sphere.center.x = AddSS(position.x, finalRotated[0]);
-        sphere.center.y = AddSS(position.y, finalRotated[1]);
-        sphere.center.z = AddSS(position.z, finalRotated[2]);
+        RotateCenter(sphere.center, position, position, oldOrientation, newOrientation);
     }
     SetParentDirtyFlags(0xf);
     dirtyFlags |= 0x29;
@@ -558,27 +639,7 @@ void __cdecl ParticleBoundingVolume::SetPositionOrientationChanged(const Vector3
                                                                    const Quaternion& newOrientation)
 {
     if ((dirtyFlags & 2) == 0) {
-        Vector3 delta{SubSS(sphere.center.x, oldPosition.x), SubSS(sphere.center.y, oldPosition.y),
-                      SubSS(sphere.center.z, oldPosition.z)};
-
-        const float sum = AddSS(AddSS(AddSS(MulSS(oldOrientation.y, oldOrientation.y),
-                                            MulSS(oldOrientation.w, oldOrientation.w)),
-                                      MulSS(oldOrientation.z, oldOrientation.z)),
-                                MulSS(oldOrientation.x, oldOrientation.x));
-        const float inv = DivSS(1.0f, sum);
-        Quaternion inverse;
-        inverse.x = MulSS(inv, SubSS(-0.0f, oldOrientation.x));
-        inverse.y = MulSS(inv, SubSS(-0.0f, oldOrientation.y));
-        inverse.z = MulSS(inv, SubSS(-0.0f, oldOrientation.z));
-        inverse.w = MulSS(inv, oldOrientation.w);
-
-        float rotated[3];
-        RotateByQuaternion(rotated, &delta.x, &inverse.x);
-        float finalRotated[3];
-        RotateByQuaternion(finalRotated, rotated, &newOrientation.x);
-        sphere.center.x = AddSS(newPosition.x, finalRotated[0]);
-        sphere.center.y = AddSS(newPosition.y, finalRotated[1]);
-        sphere.center.z = AddSS(newPosition.z, finalRotated[2]);
+        RotateCenter(sphere.center, oldPosition, newPosition, oldOrientation, newOrientation);
     }
     for (Particle* p = host->_parent; p; p = p->_parent) p->GetBoundingVolume()->dirtyFlags |= 0xf;
     dirtyFlags |= 0x39;

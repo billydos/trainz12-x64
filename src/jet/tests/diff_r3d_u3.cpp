@@ -666,6 +666,30 @@ static void Run(Kind kind, const SceneIn& scene, const void* input, const char* 
 
 // ---------------------------------------------------------------- test body
 
+static void TestCenterRotation()
+{
+    SceneIn scene{};
+    Bv volume{};
+    volume.host = &hostParticle;
+    volume.sphere.center = {1.0f, -0.0f, Bits(1)};
+    const Vec3 position{-0.0f, 1.0f, -1.0f};
+    const Vec4 identity{0, 0, 0, 1};
+    const Vec4 rotations[] = {
+        {Bits(1), -0.0f, 0.5f, 1.0f},
+        {Bits(0x7fc00011), Bits(0xffc00022), Bits(0x7fc00033), Bits(0xffc00044)},
+        {0, -0.0f, 0, -0.0f},
+    };
+    currentKind = "pbv";
+    for (const Vec4& q : rotations) {
+        Run(K_PBV, scene, &volume, "rotate clean sphere", [&](int side) {
+            api[side].setOrientationChanged(object, &identity, &q);
+        });
+        Run(K_PBV, scene, &volume, "inverse and translate clean sphere", [&](int side) {
+            api[side].setPositionOrientationChanged(object, &scene.hostPosition, &position, &q, &identity);
+        });
+    }
+}
+
 static void TestRound(int round)
 {
     const bool awkward = (round % 7) == 0;
@@ -1173,6 +1197,7 @@ int main(int argc, char** argv)
     LoadApi(0);
     LoadApi(1);
 
+    TestCenterRotation();
     for (int round = 0; round < rounds; ++round) TestRound(round);
 
     std::printf("%llu checks, %llu mismatches\n", checks, bad);
