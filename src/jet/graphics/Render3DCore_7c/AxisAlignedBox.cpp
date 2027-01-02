@@ -179,10 +179,12 @@ bool __cdecl AxisAlignedBox::IsWithin(const Plane* const planes) const
     const PlaneFields* base = reinterpret_cast<const PlaneFields*>(planes);
     for (int i = 0; i < 6; ++i) {
         const PlaneFields* plane = base + i;
-        const float x = plane->normal.x < 0.0f ? min.x : max.x;
-        const float y = plane->normal.y < 0.0f ? min.y : max.y;
-        const float z = plane->normal.z < 0.0f ? min.z : max.z;
-        const float dot = plane->normal.x * x + plane->normal.y * y + plane->normal.z * z;
+        const auto& n = plane->normal;
+        const float x = n.x < 0.0f ? min.x : max.x;
+        const float y = n.y < 0.0f ? min.y : max.y;
+        const float z = n.z < 0.0f ? min.z : max.z;
+        // Retail adds Z before Y; cancellation at a frustum edge can change the decision.
+        const float dot = n.x * x + n.z * z + n.y * y;
         if (dot < plane->d)
             return false;
     }

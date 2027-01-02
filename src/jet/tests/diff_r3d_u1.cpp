@@ -241,6 +241,13 @@ int main(int argc, char** argv)
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     Api api[2] = {Load(0), Load(1)};
 
+    // At 4096 the Y contribution is below half an ulp until X and Z cancel.
+    const Box edge = {{4095, 0, -4097}, {4096, 0.0001f, -4096}};
+    Plane clip[6]{};
+    clip[5] = {{1, 1, 1}, 0.0001f};
+    Check(api[0].isWithinPlanes(&edge, clip) == api[1].isWithinPlanes(&edge, clip),
+          "IsWithin(Plane*) cancellation at the last plane");
+
     Box boxes[2][3];
     alignas(16) unsigned char seed[2][sizeof(Box)];
     for (int side = 0; side < 2; ++side)
