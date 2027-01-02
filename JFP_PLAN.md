@@ -2,7 +2,7 @@
 
 **Decision to make:** can the reconstructed Win32 Jet serve as the behavioral reference for the next steps in [PORT_PLAN](PORT_PLAN.md)? Replacing the exports is not sufficient. Do not start the TNI reconstruction or qualify an x64 port on this evidence before JFP6. The [runbook](notes/JFP.md) owns commands and measurements; [MODLOG](MODLOG.md) records changes.
 
-**Position:** JFP0–3 and [JFP3 exit replay](notes/JFP.md#jfp3-fix) recorded. [JFP4.9](notes/JFP.md#jfp49) passed the scoped subsystem gate. [JFP5.14](notes/jfp/Game.md#bounds-replay) reduced window-thread CPU per frame with a Core-only change. A separate retail comparison still shows an excess (D068). D063/66/67 remain open. **Hold unrestricted sign-off.** JFP6 has not started. See the [register](tools/jfp/differences.tsv) and [observations](tools/jfp/observations.tsv).
+**Position:** JFP0–3 and [JFP3 exit replay](notes/JFP.md#jfp3-fix) recorded. [JFP4.9](notes/JFP.md#jfp49) passed the scoped subsystem gate. [JFP5.15](notes/Render3DCore.md#jfp515-residual-cost) localized residual Core cost to plane tests and bounds arithmetic. D068 remains open; D063/66/67 unchanged. **Hold unrestricted sign-off.** JFP6 has not started. See the [register](tools/jfp/differences.tsv) and [observations](tools/jfp/observations.tsv).
 
 ## Scope and evidence
 
@@ -123,6 +123,14 @@ Reduce each integration failure to the narrowest boundary possible. Recheck repa
 3. Check raw floating-point results, callers, ABI, standalone fixtures and timing in a separate Win32 cohort.
 4. [Replace only Core](notes/jfp/Game.md#bounds-replay) in both orders and compare separately with retail.
 5. [Restore and decide](notes/jfp/Game.md#bounds-replay-decision). Record the improvement without closing D068.
+
+### JFP5.15 — residual Core cost
+
+1. [Reconcile sampled addresses](notes/jfp/Game.md#residual-core-samples) with the post-JFP5.14 map.
+2. [Vary tree shape and propagation direction](notes/Render3DCore.md#dirty-propagation).
+3. [Separate child merging, local shapes and invalidated transforms](notes/Render3DCore.md#bounds-updates).
+4. [Compare arithmetic and plane tests](notes/Render3DCore.md#arithmetic-and-planes) with the retail instructions.
+5. [Record priorities and limits](notes/Render3DCore.md#residual-cost-decision). No production change or new game series.
 
 ## JFP6 — independent decision
 

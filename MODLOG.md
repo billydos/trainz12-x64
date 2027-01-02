@@ -4904,3 +4904,12 @@ These runs do not isolate a particular DLL or implicate the new server library.
 - [WGL replay](notes/jfp/Game.md#bounds-replay): −1.38% median paired
   window-thread CPU per internal frame after replacing only Core.
   Eight clean exits. Lab restored. D063/66/67/68 remain open.
+
+## Jet Functional Parity — JFP5.15 (2027-01-02)
+
+- [D068 localization](notes/jfp/Game.md#residual-core-samples):
+  the six-plane test had a repeatable sampled excess. Kept shared
+  getters and arithmetic separate from their possible callers.
+- [Bounds controls](notes/Render3DCore.md#jfp515-residual-cost):
+  large isolated costs on transformed boxes and child orientation,
+  not cached merging. No engine change or JFP6 approval.

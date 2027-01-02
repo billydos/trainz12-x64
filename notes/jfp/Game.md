@@ -1143,3 +1143,49 @@ Eight verified 0/0 exits and eight traces with zero reported loss.
 No new dump, hang or exception, no observer sessions left. Restored
 23 mutable files including the incoming daemon, seven fixed hashes,
 40,691 profile entries and eight Builtin archives. Hold JFP6.
+
+## Residual Core samples
+
+JFP5.15.1: reprocess the [direct retail comparison](#bounds-replay)
+`s514r/s` (34 matched bins). Use the loaded Core hashes and the
+corresponding retail instructions or local map **and** instructions.
+Assign each sampled IP once, only to a decoded instruction in the
+selected bodies. Keep folded and shared code separate. Same
+[window-thread estimator](#sampled-frame-cost); mean ms per Display
+increment, not inclusive costs or call counts. Positive bins count
+strictly higher local estimates.
+
+| Instruction group | Retail | Local | Local − retail | Positive bins |
+|---|---:|---:|---:|---:|
+| Descendant marking | 0.88578 | 0.50408 | -0.38170 | 0 |
+| Shared +4c getter | 0.00000 | 0.62893 | 0.62893 | 34 |
+| AABB six planes | 0.39577 | 0.61511 | 0.21934 | 34 |
+| Child AABB merge | 0.17075 | 0.07515 | -0.09560 | 0 |
+| AABB recalculation | 0.03277 | 0.04306 | 0.01030 | 26 |
+| OBB local to global and matrix build | 0.01417 | 0.06717 | 0.05300 | 34 |
+| OBB transform and local lambda | 0.01765 | 0.07700 | 0.05934 | 34 |
+| Global orientation | 0.02851 | 0.08623 | 0.05772 | 34 |
+| Global position | 0.00420 | 0.01306 | 0.00886 | 28 |
+| Quaternion multiply helper | 0.07820 | 0.08561 | 0.00742 | 21 |
+| Shared scalar helpers | 0.00000 | 0.42849 | 0.42849 | 34 |
+| Particle cull and model-view math | 3.06450 | 2.82236 | -0.24214 | 1 |
+| Position/orientation setters and rotation | 0.24886 | 0.11166 | -0.13720 | 0 |
+| Both AABB visibility wrappers | 0.05511 | 0.08018 | 0.02507 | 28 |
+| Other Core | 1.08407 | 1.06406 | -0.02001 | 16 |
+| All Core | 6.08035 | 6.70217 | 0.62182 | 34 |
+
+Zero samples at a separate helper do not mean zero equivalent work.
+Retail reads fields and performs much of the arithmetic in callers.
+Local `270b0` folds both Particle volume getters and ViewPort clear
+mode. Most of its samples land on `270b7` (return). Neither an IP
+there nor the hot `629a` in the plane loop identifies the latency
+of one instruction. Do not assign the whole getter cost to recursion.
+
+Sensitivity check: cross the three available traced retail runs
+`s513a/b`, `s514r` with the four optimized `s514n/p/s/t`, using the
+same camera and [window gates](#matched-frame-cost). Each pairing
+retained 31–34 bins. Across all 12 pairings the mean Core excess
+was 0.536–0.697 ms and the six-plane excess 0.164–0.219 ms. These
+are **seven reused launches**, not 12 new trials. The plane loop
+was higher in every retained comparison. See the [isolated controls](../Render3DCore.md#jfp515-residual-cost)
+before interpreting shared addresses. No game launch or system change.

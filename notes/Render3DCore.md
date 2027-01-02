@@ -440,3 +440,124 @@ Inventory: 2,500 Core exports, no forbidden original imports or IAT
 jumps. Map, signatures, live ABI, layout and RTTI checks ran with
 unchanged Core static/name/RTTI difference counts 25/155, 32/155 and
 68/376. Not an all-slot equivalence claim. See the [game comparison](jfp/Game.md#bounds-replay).
+
+## JFP5.15 residual cost
+
+Retail `2a2ddc2222b4` vs optimized `30a3a4bc148f`, isolated Win32
+Release 61388, same U3 loader and records. Private `jfp515-n44gbmr5`,
+fixture `jfp515-t8o3a4ok`. Pilot `36992b14db45` followed by longer
+batches `29fc97d44503` because short timings varied. Tables: median
+ns per operation across three processes × 15 alternating-order pairs
+in the longer run. Not normalized to cycles. Do not subtract timings
+of different inputs to estimate exclusive time.
+
+Check all 255 AABB records before timing, including flags and object
+links. Validate then normalize the side-specific vtable pointer;
+compare transformed boxes and test plane decisions. Warm each batch
+with eight operations. Tree flag and merge batches use 4,096 calls;
+whole-tree recalculation 256; nonempty leaf, direct transforms and
+child orientation miss 32,768; other cases 262,144. Identical inputs
+on both sides. [Game estimates](jfp/Game.md#residual-core-samples)
+are independent of these synthetic shapes.
+
+### Dirty propagation
+
+JFP5.15.2: retail `51fa0` follows head +14 and sibling +1c, loads
+volume +4c directly, ORs the flags and recurses. Local `30fe0` calls
+`270b0` at `30ff8` and recurses at `31002`. Parent walks `51f70`
+and `310c0` follow +10. Verify mask `39` hex, preserving `400` hex
+and excluding the starting node. Fan, complete binary tree and chain
+all have 254 other nodes.
+
+| Operation | Retail | Local |
+|---|---:|---:|
+| Fan | 576.660 | 569.409 |
+| Binary | 656.592 | 723.169 |
+| Chain | 1027.466 | 1017.749 |
+| Chain toward root | 339.795 | 330.981 |
+| Binary initially marked | 655.322 | 727.856 |
+| No children | 2.732 | 2.728 |
+
+The binary case was slower in 45/45 pairs, but not every topology
+showed a penalty. All timed iterations reapply the same mask after
+warmup; the initially marked case checks idempotence, **not** the
+cost of first invalidation. An already dirty child does not prove
+its descendants are dirty. No early-out or traversal change.
+
+### Bounds updates
+
+JFP5.15.3: `50900` first merges children via `52bf0`. A nonempty
+local OBB adds `4eb70` → `38a0` and AABB projection `d9f0`. Local
+`2cbd0` calls `2f310`, then `2fe80` jumps to `28f20`, which builds
+the matrix at `2a700` and calls `258f0`. Use position `(i%7,2,-1)`,
+quaternion `(0,0,0.6,0.8)`, local center `(1,2,-3)`, identity axes
+and extents `(2,3,4)` or an empty box. Force mask `08` for box only,
+`38` for box and world pose. Whole-tree calls include applying the
+mask to all descendants, setting the root bits and demanding its box.
+
+| Operation | Retail | Local |
+|---|---:|---:|
+| Cached box | 2.407 | 2.950 |
+| Merge 254 cached children | 1006.616 | 869.092 |
+| Empty leaf | 5.054 | 5.827 |
+| Nonempty leaf | 23.990 | 177.478 |
+| Nonempty leaf, pose dirty | 42.300 | 250.925 |
+| Empty binary tree | 2142.578 | 2309.766 |
+| Nonempty binary tree | 7794.922 | 46282.422 |
+| Nonempty binary tree, pose dirty | 13192.578 | 66145.703 |
+
+The large penalty requires actual transformed geometry in this
+comparison. It is not reproduced by merging cached children alone.
+
+### Arithmetic and planes
+
+JFP5.15.4: `52570` uses the parent orientation and `4fe60` before
+four x87 copies. Local `305d0` uses 16 `MulSS`, eight `AddSS` and
+four `SubSS` calls on the child path plus four `X87Copy` calls.
+Root and cached controls avoid quaternion multiplication. Retail
+`38a0` executes 36 scalar multiplies and 27 adds directly. Local
+`258f0` and its `22c90` lambda perform these through 63 helper calls
+across the center and three axes. The last axis has a different Y
+sum order. The shared `4e180/4e1a0/4e260/4e460/4e480` sample bucket
+includes unrelated callers; its 0.42849 ms is **not** potential savings.
+
+| Operation | Retail | Local |
+|---|---:|---:|
+| Cached orientation | 2.752 | 2.750 |
+| Child orientation miss | 15.860 | 98.679 |
+| Root orientation miss | 3.730 | 8.054 |
+| Child position miss | 7.951 | 10.331 |
+| Root position miss | 3.726 | 6.514 |
+| Matrix3 OBB transform | 7.581 | 128.403 |
+| Particle OBB local to global | 23.593 | 317.810 |
+| Six positive normals | 6.992 | 7.690 |
+| Six fixed sign patterns | 8.078 | 7.524 |
+| Varying signs across 128 frusta | 11.239 | 23.292 |
+| Reject first | 2.662 | 2.548 |
+| Reject last | 11.238 | 23.271 |
+
+The direct OBB test resets the box before each call. Its Matrix3
+is a quarter-turn about Z, translation `(5,-6,7)`. The particle
+test uses cached world fields. Timings include input reset; these
+are separate call sites, not nested measurements.
+
+`AxisAlignedBox::IsWithin` retail `e2c0` uses sign branches, local
+`6250` uses conditional moves selecting addresses before the loads.
+Test a unit cube, absolute normal `(0.5,0.25,0.75)`, threshold 1
+or 2 for rejection. Fixed patterns use the plane index as sign
+bits; varying patterns use `(37*i+13*j) XOR (i>>(j%4))` for frustum
+i and plane j. First/last rejection uses fixed signs. Fixed-sign
+timings varied between processes and do not show a universal slowdown.
+The varying-sign case was slower in 37/45 pairs. Sign distributions
+in the game were not captured.
+
+### Residual cost decision
+
+JFP5.15.5: `20270102T124052361614Z` U1, U1c, U3, U3b and U9a:
+607,638 checks, no mismatch. The six-plane test has the clearest
+method-specific game excess. Test its code generation first, keeping
+the [D064 cancellation case](#jfp510-culling) and rejection order.
+The next separate targets are the Matrix3 OBB transform and child
+global orientation. Preserve SSE operands, NaN and x87 behavior.
+No evidence to skip work or change algorithms. D068 remains open;
+no production changes or JFP6 decision.

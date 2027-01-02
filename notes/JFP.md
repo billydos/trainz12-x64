@@ -524,3 +524,9 @@ JFP5.14: [packed bounds rotation](Render3DCore.md#jfp514-bounds-rotation)
 matched retail on both orientation setters. [Core-only replay](jfp/Game.md#bounds-replay)
 reduced median paired thread CPU by 1.38%. A separate full retail pair
 still showed +2.11% on the local graph. No D068 closure or JFP6 approval.
+
+JFP5.15: [residual IP samples](jfp/Game.md#residual-core-samples)
+and [same-input controls](Render3DCore.md#jfp515-residual-cost)
+separate the six-plane loop, nonempty bounds updates and shared
+helpers. The cost of marking descendants depends on tree shape.
+No new mismatch or game launch; D068 remains open.
